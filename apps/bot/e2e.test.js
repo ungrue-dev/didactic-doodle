@@ -1,3 +1,4 @@
+import {once} from 'node:events';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -86,4 +87,31 @@ test('ineligible requests leave private storage unopened and CSP matches hosted 
  const {headers}=JSON.parse(await readFile(new URL('./vercel.json',import.meta.url),'utf8'));
  const policy=page.headers.get('content-security-policy');assert.equal(policy,headers[0].headers[0].value);
  assert.match(policy,/frame-ancestors 'none'/);assert.match(policy,/script-src 'self'/);assert(!policy.includes('unsafe-inline'));
+});
+
+test('Preview chat sends workload identity only to the configured bank', async t=>{
+  const env={VERCEL_ENV:'preview',BANK_URL:'https://bank.example',SESSION_DB:':memory:',SESSION_SECRET:'s'.repeat(40),BANK_SERVICE_KEY:'b'.repeat(40),OPENROUTER_API_KEY:'fixture',ALLOWED_KEY_CAP_USD:'1'};
+  let bankCalls=0,modelCalls=0;
+  const request=async(url,options)=>{
+    assert.equal(options.redirect,'error');
+    if(new URL(url).origin===env.BANK_URL){
+      assert.equal(options.headers['x-vercel-trusted-oidc-idp-token'],'fixture-workload');
+      assert.equal(options.headers.Authorization,'Bearer '+env.BANK_SERVICE_KEY);
+      bankCalls++;
+      return Response.json({sessionId:'fixture',sessionToken:'read',proposalToken:'propose'});
+    }
+    assert.equal(new URL(url).origin,'https://openrouter.ai');
+    assert.equal(options.headers['x-vercel-trusted-oidc-idp-token'],undefined);
+    modelCalls++;
+    if(String(url).endsWith('/key'))return Response.json({data:{limit:1,limit_remaining:1,limit_reset:null,include_byok_in_limit:true}});
+    if(String(url).endsWith('/decisions'))return Response.json({answers:{intent:{type:'choice',choice:'other'}}});
+    return Response.json({choices:[{message:{content:'Готово'}}]});
+  };
+  const server=app(makeHandler(env,request));server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>server.close());env.APP_ORIGIN='http://127.0.0.1:'+server.address().port;
+  const post=token=>fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{Origin:env.APP_ORIGIN,'Content-Type':'application/json',...(token?{'x-vercel-oidc-token':token}:{})},body:JSON.stringify({action:'chat',message:'Привет'})});
+  assert.equal((await post()).status,400);assert.equal(bankCalls,0);
+  const ok=await post('fixture-workload');assert.equal(ok.status,200);assert.equal((await ok.json()).message,'Готово');
+  assert.equal(bankCalls,1);assert.ok(modelCalls>=3);
+  env.BANK_URL='http://127.0.0.1';assert.equal((await post('fixture-workload')).status,400);assert.equal(bankCalls,1);
 });

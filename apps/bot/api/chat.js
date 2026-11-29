@@ -45,7 +45,17 @@ export function makeHandler(env=process.env, request=fetch){
  }
  const db=await (store??=sessionStore(env));
  let session=sid && await db.get(sid);
- const bankRequest=(path,token,payload,extra={})=>json(new URL('/v1/'+path,base),{Authorization:'Bearer '+token,...extra},payload);
+ const bankRequest=(path,token,payload,extra={})=>{
+   const url=new URL('/v1/'+path,base);
+   const headers={Authorization:'Bearer '+token,...extra};
+   if(env.VERCEL_ENV==='preview'){
+     check(base.protocol==='https:' && base.href===base.origin+'/' && url.origin===base.origin);
+     const identity=req.headers['x-vercel-oidc-token'];
+     check(typeof identity==='string' && identity.length>0);
+     headers['x-vercel-trusted-oidc-idp-token']=identity;
+   }
+   return json(url,headers,payload);
+ };
  if(!session){
    check(['chat','prepareIncoming'].includes(body.action));check(env.BANK_SERVICE_KEY?.length>=32);
    sid=randomUUID();await db.reserve?.(sid);
