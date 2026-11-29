@@ -1,0 +1,133 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {spawn} from 'node:child_process'
+import {once} from 'node:events'
+import {setTimeout as delay} from 'node:timers/promises'
+import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {start} from './loopback.mjs'
+
+import {fixtureModel} from './model-fixture.mjs'
+for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:30000}, async t => {
+  const demo = await start(0,{model:fixtureModel,seed:()=>42})
+  t.after(demo.close)
+  const profile = await mkdtemp(join(tmpdir(), 'vadarod-browser-'))
+  t.after(() => rm(profile,{recursive:true,force:true}))
+  const browser = process.env.CHROME_BIN || 'google-chrome'
+  const child = spawn(browser, [
+    '--headless','--disable-gpu','--disable-background-networking','--remote-debugging-port=0',
+    '--user-data-dir=' + profile, demo.url
+  ], {stdio:'ignore'})
+  let launchError
+  child.on('error', error => { launchError = error })
+  t.after(async () => {
+    if (child.exitCode === null && child.pid && !child.signalCode) {
+      const exited = once(child,'exit')
+      child.kill()
+      await exited
+    }
+  })
+  let port
+  for (let i=0; i<100 && !port; i++) {
+    if (launchError) throw launchError
+    if (child.exitCode !== null) throw Error('Chromium exited: '+child.exitCode)
+    try { port = (await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0] }
+    catch { await delay(50) }
+  }
+  assert.ok(port,'Chromium debugging port')
+  const tabs = await (await fetch('http://127.0.0.1:'+port+'/json/list')).json()
+  const tab = tabs.find(t => t.type === 'page')
+  assert.ok(tab)
+  const ws = new WebSocket(tab.webSocketDebuggerUrl)
+  await once(ws,'open')
+  t.after(() => ws.close())
+  let next = 0
+  async function command(method, params) {
+    const id = ++next
+    const result = new Promise((resolve,reject) => {
+      function reply(event) {
+        const data = JSON.parse(event.data)
+        if (data.id !== id) return
+        ws.removeEventListener('message',reply)
+        if (data.error) reject(Error(data.error.message))
+        else resolve(data.result)
+      }
+      ws.addEventListener('message',reply)
+    })
+    ws.send(JSON.stringify({id,method,params}))
+    return result
+  }
+  await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:kind==='mobile'})
+  await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:motion}]})
+  async function evaluate(expression) {
+    const result = await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true})
+    if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || 'evaluation failed')
+    return result.result.value
+  }
+  async function waitFor(expression) {
+    for(let i=0;i<100;i++) {
+      if(await evaluate(expression)) return
+      await delay(30)
+    }
+    throw Error('Timed out: '+expression)
+  }
+  async function capture(label) {
+    if (!process.env.SCREENSHOT_DIR) return
+    await mkdir(process.env.SCREENSHOT_DIR,{recursive:true})
+    const {data}=await command('Page.captureScreenshot',{format:'png'})
+    await writeFile(join(process.env.SCREENSHOT_DIR,kind+'-'+label+'.png'),Buffer.from(data,'base64'))
+  }
+  await waitFor('Boolean(document.querySelector("form"))')
+  assert.equal(await evaluate('document.documentElement.lang'),'ru')
+  await capture('start')
+  await evaluate(`window.responses=[];
+    const originalFetch=window.fetch.bind(window);
+    window.fetch=async (...args)=>{
+      const response=await originalFetch(...args);
+      if(args[0]==='/api/chat') {
+        const body=JSON.parse(args[1].body);
+        responses.push({body, data:await response.clone().json(),status:response.status});
+      }
+      return response
+    }; true`)
+  async function perform(expression) {
+    const index=await evaluate('responses.length')
+    await evaluate(expression)
+    await waitFor('responses.length > '+index)
+    assert.equal(await evaluate('responses['+index+'].status'),200)
+    return index
+  }
+  async function chat(message) {
+    return perform('document.querySelector("#msg").value='+JSON.stringify(message)+';document.querySelector("form").requestSubmit()')
+  }
+  async function balance() {
+    const i=await chat('баланс')
+    return evaluate('JSON.parse(responses['+i+'].data.message).accounts[0].balanceMinor')
+  }
+  const first=await balance()
+  const hist=await chat('история')
+  assert.ok(await evaluate('JSON.parse(responses['+hist+'].data.message).transactions.length > 0'))
+  const propose=await chat('Перевод 75 BYN')
+  assert.equal(await evaluate('responses['+propose+'].data.draft.amountMinor'),7500)
+  assert.equal(await balance(),first)
+  const click = text => '[...document.querySelectorAll("button")].reverse().find(b=>!b.disabled && b.textContent==='+JSON.stringify(text)+').click()'
+  const confirmed=await perform(click('Подтвердить'))
+  await waitFor('Boolean(document.querySelector("dialog[open]"))')
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog")).animationName'),motion==='reduce'?'none':'appear')
+  await capture('receipt')
+  await evaluate(click('Закрыть'))
+  const replay=await perform('fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(responses['+confirmed+'].body)}).then(()=>true)')
+  assert.deepEqual(await evaluate('responses['+replay+'].data.receipt'),await evaluate('responses['+confirmed+'].data.receipt'))
+  assert.equal(await balance(),first-7500)
+  await chat('Перевод 75 BYN')
+  const rejected=await perform(click('Отклонить'))
+  assert.equal(await evaluate('responses['+rejected+'].data.receipt.status'),'cancelled')
+  assert.equal(await balance(),first-7500)
+  await perform('document.querySelector("#incoming").click()')
+  const credit=await perform(click('Сгенерировать'))
+  const amount=await evaluate('responses['+credit+'].data.receipt.amountMinor')
+  assert.ok(Number.isSafeInteger(amount) && amount>0)
+  assert.equal(await balance(),first-7500+amount)
+  assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
+})

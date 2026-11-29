@@ -1,0 +1,108 @@
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
+function check(ok, status, code) {
+  if (!ok) throw Object.assign(new Error(code), { status })
+}
+const digest = value => createHash('sha256').update(value).digest('hex')
+const equal = (a,b) => typeof a === 'string' && typeof b === 'string' && timingSafeEqual(Buffer.from(digest(a)), Buffer.from(digest(b)))
+export function signature(secret, sessionId, action, key, expires) {
+  return createHmac('sha256', secret).update(JSON.stringify([sessionId, action, key, expires])).digest('hex')
+}
+function number(seed, index) {
+  return parseInt(digest(seed + ':' + index).slice(0,8),16)
+}
+export function fixtures(seed, now) {
+  const payees = ['Мастерская','Типография','Студия'].map((type,i)=>({
+    id:'p'+i, name:type+' «Демо-'+(100+number(seed,i)%900)+'»'
+  }))
+  const tx = ['outgoing','incoming'].map((direction,i)=>({
+    id:'t'+i,accountId:'main',payeeId:'p'+i,direction,currency:'BYN',
+    amountMinor:100+number(seed,i+3)%10000,at:new Date(now-(2-i)*3600000).toISOString()
+  })).reverse()
+  return {seed,customer:'ИП Демо-'+(1000+number(seed,6)%9000),payees,tx,
+    balance:100000+number(seed,7)%900000,drafts:{},receipts:{},keys:{}}
+}
+export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>randomInt(0x100000000)}) {
+  if (![serviceKey,approvalKey].every(x=>typeof x==='string' && /^[!-~]{32,256}$/.test(x)) || serviceKey===approvalKey) throw Error('Configure distinct server keys of at least 32 characters')
+  return async function handle({url,method,headers,body}) {
+    function send(status,data){return Response.json(data,{status,headers:{'Cache-Control':'no-store'}})}
+    try {
+      const {pathname,searchParams:q}=new URL(url,'http://demo.invalid')
+      let raw='', size=0
+      for await (const part of body || []) { size+=part.length; check(size<=8192,413,'body_too_large'); raw+=Buffer.from(part).toString('latin1') }
+      let b={}
+      if(raw) {try {b=JSON.parse(Buffer.from(raw,'latin1').toString())} catch {check(false,400,'invalid_json')} }
+      check(b && typeof b==='object' && !Array.isArray(b),400,'invalid_object')
+      const token=/^Bearer ([!-~]+)$/.exec(headers.get('authorization')||'')?.[1]
+      if(method==='POST' && pathname==='/v1/sessions'){
+        check(equal(token,serviceKey),401,'service_auth_required')
+        const id=randomUUID(), sessionToken=randomBytes(32).toString('hex'), proposalToken=randomBytes(32).toString('hex'), now=clock()
+        const state=fixtures(seed(),now)
+        await store.create(id,digest(sessionToken),digest(proposalToken),now,state)
+        return send(201,{sessionId:id,sessionToken,proposalToken,customer:state.customer})
+      }
+      check(typeof token==='string',401,'session_auth_required')
+      const write=method==='POST'
+      const outcome=await store.access(digest(token),clock(),write,row=>{
+        let result,status=200
+        check(row,401,'session_auth_required')
+        if(method==='POST') check(equal(digest(token),row.proposal),403,'proposal_credential_required')
+        const s=row.state
+        const [,version,resource,id,action,...extra]=pathname.split('/')
+        check(version==='v1' && !extra.length,404,'route_missing')
+        const key=headers.get('idempotency-key')
+        function approved(target) {
+          check(typeof key==='string' && /^[A-Za-z0-9_-]{8,100}$/.test(key),400,'idempotency_key_required')
+          const a=b.approval, now=clock()
+          check(a && Number.isSafeInteger(a.expires) && a.expires>=now && a.expires<=now+300000 &&
+            equal(a.signature,signature(approvalKey,row.id,target,key,a.expires)),403,'human_approval_required')
+          check(!Object.hasOwn(s.keys,'k:'+key) || s.keys['k:'+key]===target,409,'key_conflict')
+          s.keys['k:'+key]=target
+        }
+        if(method==='GET' && !id && resource==='accounts') result={customer:s.customer,accounts:[{id:'main',currency:'BYN',balanceMinor:s.balance}]}
+        else if(method==='GET' && !id && resource==='payees') result={payees:s.payees}
+        else if(method==='GET' && !id && resource==='transactions'){
+          const direction=q.get('direction')
+          check(!direction || ['incoming','outgoing'].includes(direction),400,'invalid_direction')
+          result={transactions:s.tx.filter(t=>(!direction || t.direction===direction) && (!q.has('payeeId') || t.payeeId===q.get('payeeId')))}
+        } else if(method==='POST' && resource==='drafts' && !id){
+          check(b.accountId==='main' && s.payees.some(p=>p.id===b.payeeId) && b.currency==='BYN' &&
+            Number.isSafeInteger(b.amountMinor) && b.amountMinor>0 && b.amountMinor<=1000000000,400,'invalid_payment')
+          check(Object.keys(s.drafts).length<100,409,'session_draft_limit')
+          const draft={id:randomUUID(),accountId:'main',payeeId:b.payeeId,currency:'BYN',amountMinor:b.amountMinor,status:'pending'}
+          s.drafts[draft.id]=draft; result=draft; status=201
+        } else if(resource==='drafts' && Object.hasOwn(s.drafts,id)){
+          const d=s.drafts[id]
+          if(method==='GET' && !action) result=d
+          else if(method==='POST' && action==='cancel'){
+            check(d.status!=='confirmed',409,'already_confirmed')
+            d.status='cancelled'; result=d
+          } else if(method==='POST' && action==='confirm'){
+            approved('confirm:'+id)
+            if(d.status==='confirmed') check(d.key===key,409,'already_confirmed')
+            else {
+              check(d.status==='pending',409,'draft_cancelled')
+              check(s.balance>=d.amountMinor,409,'insufficient_funds')
+              s.balance-=d.amountMinor; d.status='confirmed'; d.key=key
+              const tx={id:randomUUID(),direction:'outgoing',at:new Date(clock()).toISOString(),accountId:d.accountId,payeeId:d.payeeId,currency:'BYN',amountMinor:d.amountMinor}
+              s.tx.unshift(tx); d.receiptId=randomUUID()
+              s.receipts[d.receiptId]={id:d.receiptId,draftId:id,transaction:tx,balanceAfterMinor:s.balance}
+            }
+            result=s.receipts[d.receiptId]
+          } else check(false,404,'route_missing')
+        } else if(method==='GET' && resource==='receipts' && !action && Object.hasOwn(s.receipts,id)) result=s.receipts[id]
+        else if(method==='POST' && resource==='demo' && id==='incoming' && !action){
+          approved('incoming')
+          result=s.tx.find(t=>t.eventKey===key)
+          if(!result){
+            check(s.tx.length<250,409,'session_event_limit')
+            const n=number(s.seed,s.tx.length+20)
+            result={id:randomUUID(),eventKey:key,direction:'incoming',currency:'BYN',accountId:'main',payeeId:s.payees[n%3].id,amountMinor:100+n%50000,at:new Date(clock()).toISOString()}
+            s.tx.unshift(result); s.balance+=result.amountMinor
+          }
+        } else check(false,404,'route_missing')
+        return {status,result}
+      })
+      return send(outcome.status,outcome.result)
+    } catch(error){return send(error.status||500,{error:error.status?error.message:'internal_error'})}
+  }
+}

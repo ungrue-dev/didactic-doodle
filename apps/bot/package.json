@@ -1,0 +1,15 @@
+{
+  "name": "vadarod-chat",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test e2e.test.js"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  }
+}
