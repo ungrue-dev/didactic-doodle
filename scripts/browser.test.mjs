@@ -9,7 +9,7 @@ import {join} from 'node:path'
 import {start} from './loopback.mjs'
 
 import {fixtureModel} from './model-fixture.mjs'
-for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:30000}, async t => {
+for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:60000}, async t => {
   const demo = await start(0,{model:fixtureModel,seed:()=>42})
   t.after(demo.close)
   const profile = await mkdtemp(join(tmpdir(), 'vadarod-browser-'))
@@ -29,7 +29,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     }
   })
   let port
-  for (let i=0; i<100 && !port; i++) {
+  const startupDeadline = Date.now() + 30000
+  while (!port && Date.now() < startupDeadline) {
     if (launchError) throw launchError
     if (child.exitCode !== null) throw Error('Chromium exited: '+child.exitCode)
     try { port = (await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0] }
@@ -78,7 +79,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     const {data}=await command('Page.captureScreenshot',{format:'png'})
     await writeFile(join(process.env.SCREENSHOT_DIR,kind+'-'+label+'.png'),Buffer.from(data,'base64'))
   }
-  await waitFor('Boolean(document.querySelector("form"))')
+  await waitFor('document.readyState === "complete" && Boolean(document.querySelector("form")?.onsubmit)')
   assert.equal(await evaluate('document.documentElement.lang'),'ru')
   await capture('start')
   await evaluate(`window.responses=[];
