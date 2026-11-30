@@ -16,9 +16,17 @@ async function sendRequest(body){const r=await fetch('/api/chat',{method:'POST',
 const fields={accountName:'Название счёта',payeeName:'Получатель',balanceAfterMinor:'Остаток',transaction:'Операция',draftId:'Черновик',at:'Время',direction:'Направление',eventKey:'Номер события',id:'Номер',accountId:'Счёт',payeeId:'Код получателя',amountMinor:'Сумма',currency:'Валюта',status:'Статус',feeMinor:'Комиссия'};
 function show(parent,obj){for(const [k,v] of Object.entries(obj)){const row=add(parent,'div','');if(v&&typeof v==='object'){add(row,'strong',fields[k]||k);show(row,v)}else row.textContent=(fields[k]||k)+' · '+(k.endsWith('Minor')?new Intl.NumberFormat('ru-RU',{style:'currency',currency:obj.currency||'BYN'}).format(v/100):({pending:'На проверке',cancelled:'Отклонён',confirmed:'Подтверждён',incoming:'Поступление',outgoing:'Списание'}[v]||String(v)))}}
 function showReceipt(dialog,receipt,draft){
- const tx=receipt.transaction;
+ const tx=receipt.transaction||receipt;
  const money=new Intl.NumberFormat('ru-RU',{style:'currency',currency:tx.currency});
  add(dialog,'h2',money.format(tx.amountMinor/100));
+ if(tx.direction==='incoming'){
+   add(dialog,'strong','Учебное поступление зачислено');
+   add(dialog,'p','Счёт · '+(tx.accountName||tx.accountId));
+   add(dialog,'p','Отправитель · '+(tx.payeeName||tx.payeeId));
+   add(dialog,'p','Время · '+new Date(tx.at).toLocaleString('ru-RU'));
+   add(dialog,'p','Номер операции · '+tx.id);
+   return;
+ }
  add(dialog,'strong','Перевод выполнен');
  const matched=receipt.draftId===draft.id && tx.payeeId===draft.payeeId;
  add(dialog,'p','Получатель · '+(matched && draft.payeeName || tx.payeeId));
@@ -28,6 +36,20 @@ function showReceipt(dialog,receipt,draft){
  show(details,{id:receipt.id,draftId:receipt.draftId,transaction:{id:tx.id,accountId:tx.accountId,payeeId:tx.payeeId,at:tx.at}});
 }
 function openReceipt(receipt,draft){const dialog=add(document.body,'dialog','');dialog.setAttribute('aria-label','Квитанция');showReceipt(dialog,receipt,draft);add(dialog,'button','Закрыть').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();dialog.showModal()}
+function notifyIncome(tx){
+ const notice=document.querySelector('#income-notice'),open=document.querySelector('#income-open');
+ const amount=new Intl.NumberFormat('ru-RU',{style:'currency',currency:tx.currency}).format(tx.amountMinor/100);
+ document.querySelector('#income-amount').textContent='+'+amount;
+ document.querySelector('#income-announcement').textContent='Учебное поступление зачислено, '+amount;
+ open.onclick=()=>openReceipt(tx);
+ document.querySelector('#income-dismiss').onclick=()=>{
+   notice.hidden=true;
+   document.querySelector('#income-announcement').textContent='';
+   const trigger=document.querySelector('#incoming');
+   (trigger.hidden?document.querySelector('[data-view][aria-current]'):trigger).focus();
+ };
+ notice.hidden=false;
+}
 installViews(openReceipt);
 function editDraft(el,d,edit,options){
  const dialog=add(document.body,'dialog','');
@@ -195,9 +217,9 @@ document.querySelector('#incoming').onclick=async e=>{
      yes.disabled=no.disabled=true;box.setAttribute('aria-busy','true');
      try{
        const r=await post({action:'incoming',ticket});
-       box.querySelector('strong').textContent='Учебное поступление зачислено';
-       actions.remove();status.replaceChildren();show(status,r.receipt);
-       status.tabIndex=-1;status.focus();box.classList.add('income-complete');
+       const restore=box.contains(document.activeElement)||document.activeElement===document.body;
+       box.remove();notifyIncome(r.receipt);
+       if(restore && !b.hidden)b.focus();
      }catch(e){status.textContent=e.message;yes.disabled=no.disabled=false;yes.focus()}
      finally{box.removeAttribute('aria-busy')}
      box.scrollIntoView({block:'nearest'});

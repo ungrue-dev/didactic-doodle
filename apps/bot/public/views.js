@@ -55,11 +55,19 @@ export function installViews(openReceipt){
     title.tabIndex=-1;title.focus();
     const status=element(panel,'p','Загружаю…');status.setAttribute('role','status');
     try{
-      const response=await fetch('/api/activity?view='+view,{cache:'no-store'});
-      const data=await response.json();
+      async function read(kind){
+        const response=await fetch('/api/activity?view='+kind,{cache:'no-store'});
+        const data=await response.json();
+        if(!response.ok)throw Error(data.error);
+        return data[kind];
+      }
+      let rows;
+      if(view==='receipts'){
+        const [receipts,transactions]=await Promise.all([read('receipts'),read('transactions')]);
+        rows=[...receipts,...transactions.filter(tx=>tx.direction==='incoming' && tx.eventKey)]
+          .sort((a,b)=>(b.transaction||b).at.localeCompare((a.transaction||a).at));
+      }else rows=await read(view);
       if(current!==version)return;
-      if(!response.ok)throw Error(data.error);
-      const rows=data[view];
       if(!rows.length){status.textContent=view==='receipts'?'Квитанции появятся после подтверждения перевода.':'В этой сессии пока нет операций.';return}
       status.remove();
       const list=element(panel,'ul');
@@ -68,7 +76,7 @@ export function installViews(openReceipt){
         const item=element(list,'li');
         const money=new Intl.NumberFormat('ru-RU',{style:'currency',currency:tx.currency}).format(tx.amountMinor/100);
         const label=(tx.direction==='incoming'?'Поступление':'Списание')+' · '+money;
-        if(view==='receipts')element(item,'button',label).onclick=()=>openReceipt(row,{id:row.draftId,payeeId:tx.payeeId,payeeName:row.payeeName});
+        if(view==='receipts'||(tx.direction==='incoming' && tx.eventKey))element(item,'button',label).onclick=()=>openReceipt(row,{id:row.draftId,payeeId:tx.payeeId,payeeName:row.payeeName});
         else element(item,'strong',label);
         element(item,'small',[row.payeeName||tx.payeeId,tx.accountName||tx.accountId,new Date(tx.at).toLocaleString('ru-RU')].join(' · '));
       }

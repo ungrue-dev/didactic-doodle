@@ -59,7 +59,6 @@ footer form:has(#msg:focus-visible){border-color:#686b77}
 @media(prefers-reduced-motion:no-preference){
   .income-actions button{transition:transform 150ms ease-in-out}
   .income-actions button:active:not(:disabled){transform:translateY(1px)}
-  .income-complete [role=status]{animation:message-arrival 150ms ease-in-out}
 }
 
 aside,dialog,#activity{font-variant-numeric:tabular-nums}
@@ -121,4 +120,17 @@ header button:focus-visible { outline: 2px solid #a30744; outline-offset: 2px }
   header #incoming { grid-column: 3; grid-row: 1; font-size: 12px; padding: 7px 9px }
   header nav { grid-column: 1 / -1; grid-row: 2; gap: 3px }
   header nav button { flex: auto; min-height: 44px; padding: 6px; font-size: 13px }
+}
+
+#income-notice{position:fixed;z-index:2;inset:76px 16px auto auto;width:min(340px,calc(100% - 32px));padding:16px 18px;color:#12131d;background:white;border:1px solid #d9dadf;border-inline-start:3px solid #d80957;border-radius:12px;box-shadow:0 6px 24px #12131d16}
+#income-notice strong{font-size:22px;font-variant-numeric:tabular-nums}
+#income-notice p{margin:2px 0 10px}
+#income-notice div{display:flex;flex-wrap:wrap;gap:8px}
+#income-notice button{padding:6px 9px;font-size:14px}
+#income-dismiss{border-color:transparent}
+#income-announcement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:640px){#income-notice{inset:8px 8px auto auto;width:min(340px,calc(100% - 16px))}#income-notice button{min-height:44px}}
+@media(prefers-reduced-motion:no-preference){
+ #income-notice{animation:income-arrival 200ms ease-out}
+ @keyframes income-arrival{from{opacity:0;transform:translateY(-8px)}}
 }
