@@ -43,12 +43,50 @@ function recipientReference(message){
 function words(text){
  return text.normalize('NFKC').toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 }
+const categoryForms={мастерская:'мастерская',мастерской:'мастерская',мастерскую:'мастерская',типография:'типография',типографии:'типография',типографию:'типография',студия:'студия',студии:'студия',студию:'студия'};
+const categoryPattern=Object.keys(categoryForms).join('|');
+const namePattern=new RegExp('^('+categoryPattern+')(?:\\s*(?:демо\\s*)?(\\d{3}))?$','u');
+function shortName(text){
+ // Preserve digits exactly; only normalize punctuation used in directory names.
+ const normalized=text.normalize('NFKC').toLowerCase().replace(/[«»„“”"‐‑–—-]/gu,' ').trim().replace(/\s+/gu,' ');
+ const match=namePattern.exec(normalized);
+ return match && {category:categoryForms[match[1]],suffix:match[2]};
+}
+function directoryMatches(name,payees){
+ return payees.filter(p=>{
+   const entry=shortName(p.name);
+   return entry && entry.category===name.category && (!name.suffix || entry.suffix===name.suffix);
+ });
+}
+function hintMatches(text,payees,pending){
+ const hint=text.trim().toLowerCase();
+ if(pending && /^\d{3}$/.test(hint))return payees.filter(p=>shortName(p.name)?.suffix===hint);
+ if(!/^[а-яё]{5,12}$/u.test(hint))return [];
+ function near(form){
+   if(form.startsWith(hint))return true;
+   if(Math.abs(form.length-hint.length)>1)return false;
+   let i=0,j=0,diffs=0;
+   while(i<form.length && j<hint.length){
+     if(form[i]===hint[j]){i++;j++;continue}
+     if(++diffs>1)return false;
+     if(form.length>=hint.length)i++;
+     if(hint.length>=form.length)j++;
+   }
+   return diffs+form.length-i+hint.length-j<=1;
+ }
+ return payees.filter(p=>Object.keys(categoryForms).some(form=>categoryForms[form]===shortName(p.name)?.category && near(form)));
+}
+function shortAliases(payee){
+ const entry=shortName(payee.name);
+ if(!entry?.suffix)return [];
+ return Object.keys(categoryForms).filter(form=>categoryForms[form]===entry.category).map(form=>form+' '+entry.suffix);
+}
 function groundedRecipient(clause,payees,contextId){
  const input=' '+words(clause)+' ';
  if(/ (?:не|или|либо|вместо|кроме|возможно|наверное) /u.test(input))return undefined;
  const named=payees.filter(p=>{
    const brand=/«([^»]+)»/u.exec(p.name)?.[1];
-   return [p.id,p.name,brand].filter(Boolean).some(alias=>input.includes(' '+words(alias)+' '));
+   return [p.id,p.name,brand,...shortAliases(p)].filter(Boolean).some(alias=>input.includes(' '+words(alias)+' '));
  });
  if(named.length>1)return undefined;
  if(contextId){
@@ -61,7 +99,7 @@ function groundedRecipient(clause,payees,contextId){
  const brand=/«([^»]+)»/u.exec(payee.name)?.[1];
  const inflected=payee.name.replace(/^Мастерская /u,'мастерской ').replace(/^Типография /u,'типографии ').replace(/^Студия /u,'студии ');
  const accusative=payee.name.replace(/^Мастерская /u,'мастерскую ').replace(/^Типография /u,'типографию ').replace(/^Студия /u,'студию ');
- for(const alias of [payee.name,inflected,accusative,payee.id,brand].filter(Boolean)){
+ for(const alias of [payee.name,inflected,accusative,payee.id,brand,...shortAliases(payee)].filter(Boolean)){
    const needle=' '+words(alias)+' ';
    const pos=input.indexOf(needle);
    if(pos<0)continue;
@@ -133,6 +171,25 @@ export function makeHandler(env=process.env, request=fetch){
    res.setHeader('Set-Cookie','vsession='+tokens.seal({sid,kind:'session',until:Date.now()+86400000})+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400'+(origin.protocol==='https:'?'; Secure':''));
  }
  const bank=(path,payload,extra)=>bankRequest(path,payload===undefined?session.sessionToken:session.proposalToken,payload,extra);
+ async function remember(data){
+   const next={...data,revision:randomUUID()};
+   await db.remember(sid,next,session.revision||'');
+   session=next;
+ }
+ async function showPayees(result){
+   const rows=result.payees.slice(0,10);
+   check(rows.every(p=>typeof p.id==='string' && new RegExp(id.pattern).test(p.id) && typeof p.name==='string' && p.name.length<=100));
+   await remember({...session,recipients:rows.map(p=>p.id),listedUntil:Date.now()+120000});
+   return send(200,{message:rows.map((p,i)=>(i+1)+'. '+p.name).join('\n')||'Список получателей пуст.'});
+ }
+ async function review(args,account,payee,requestId,i){
+       const draftKey=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify(['draft',sid,requestId,i])).digest('hex');
+       const draft=await bank('drafts',args,{'Idempotency-Key':draftKey});
+       check(Object.keys(proposal).every(k=>draft[k]===args[k]) && draft.status==='pending' && typeof draft.id==='string' && new RegExp(id.pattern).test(draft.id));
+       return {draft:{...draft,accountName:account.name,payeeName:payee.name,feeMinor:0},ticket:tokens.seal({sid,kind:'draft',key:draft.id,draftId:draft.id,until:Date.now()+300000})};
+ }
+ const {pending,listedUntil,...rest}=session;
+ if(pending || listedUntil)await remember(rest);
  if(body.action==='prepareIncoming')return send(200,{ticket:tokens.seal({sid,kind:'incoming',key:randomUUID(),until:Date.now()+300000})});
  if(['confirm','cancel','incoming'].includes(body.action)){
    const incoming=body.action==='incoming';check(incoming?card.kind==='incoming':card.kind==='draft'&&card.draftId);
@@ -147,19 +204,62 @@ export function makeHandler(env=process.env, request=fetch){
    }
    return send(200,{receipt:await bank(path,payload,{'Idempotency-Key':card.key})});
  }
+ if(/^кому ты можешь перевести деньги[?!.]?$/iu.test(body.message.trim()))return showPayees(await bank('payees'));
+ const reply=shortName(body.message);
+ let transfer=/^(.+?)\s+(?:переведи|отправь)\s+(\d{1,7})(?:[.,](\d{1,2}))?\s+(доллар(?:ов|а)?|usd|byn|рублей|рубля|рубль)[.!]?$/iu.exec(body.message.trim());
+ if(!transfer){
+   const reverse=/^(?:переведи|отправь)\s+(\d{1,7})(?:[.,](\d{1,2}))?\s+(доллар(?:ов|а)?|usd|byn|рублей|рубля|рубль)\s+(?:получателю\s+)?(.+?)[.!]?$/iu.exec(body.message.trim());
+   if(reverse)transfer=[reverse[0],reverse[4],reverse[1],reverse[2],reverse[3]];
+ }
+ const requested=transfer && shortName(transfer[1]);
+ const continuing=!transfer && Boolean(pending && pending.until>Date.now());
+ const recipientHint=transfer?transfer[1]:body.message;
+ if(!transfer && !continuing && /^\d{3}$/u.test(recipientHint.trim()))return send(200,{message:clarify});
+ if(reply || (transfer && (requested || /^[а-яё]{2,20}$/iu.test(transfer[1]))) || (continuing && !/^(баланс|история|получатели|операции|счета)$/iu.test(recipientHint.trim()) && /^(?:[а-яё]{2,20}|\d{3})$/iu.test(recipientHint.trim()))){
+   const name=reply||requested;
+   const {payees}=await bank('payees');
+   let matches=name?directoryMatches(name,payees):hintMatches(recipientHint,payees,continuing);
+   if(!transfer && !continuing)return send(200,{message:'Укажите получателя, сумму и валюту перевода в одном сообщении.'});
+   if(continuing)matches=matches.filter(p=>pending.ids.includes(p.id));
+   if(!matches.length || matches.length>2){
+     if(continuing && /^(?:ему|туда|ей)$/iu.test(recipientHint.trim())){
+       await remember({...session,pending});
+       return send(200,{message:'Осталось указать категорию и номер получателя для '+(pending.amountMinor/100)+' '+pending.currency+'.'});
+     }
+     return send(200,{message:clarify});
+   }
+   const currency=continuing?pending.currency:/^(?:usd|доллар)/iu.test(transfer[4])?'USD':'BYN';
+   const {accounts}=await bank('accounts');
+   const sources=accounts.filter(a=>a.status==='open' && a.currency===currency);
+   if(sources.length!==1 || (continuing && sources[0].id!==pending.accountId))return send(200,{message:'Уточните счёт списания, получателя и сумму перевода.'});
+   const amountMinor=continuing?pending.amountMinor:Number(transfer[2])*100+Number((transfer[3]||'').padEnd(2,'0'));
+   const payee=matches[0],args={payeeId:payee.id,accountId:sources[0].id,currency,amountMinor};
+   validate('propose',args);
+   if(!name?.suffix || matches.length!==1){
+     if(!continuing && !(listedUntil>Date.now() && matches.every(p=>session.recipients?.includes(p.id))))return send(200,{message:clarify});
+     const ids=matches.map(p=>p.id);
+     await remember({...session,pending:{ids,accountId:args.accountId,currency,amountMinor,until:continuing?pending.until:Date.now()+120000,key:continuing?pending.key:randomUUID()}});
+     return send(200,{message:'Какого получателя вы имеете в виду: '+matches.map(p=>p.name).join(' или ')+'? Для черновика на '+(amountMinor/100)+' '+currency+' со счёта «'+sources[0].name+'» напишите категорию и номер.'});
+   }
+   return send(200,{message:'Проверьте условия перевода.',...await review(args,sources[0],payee,continuing?pending.key:body.requestId||randomUUID(),0)});
+ }
  const index=recipientReference(body.message);
  const listed=session.recipients;
  const target=index===undefined?undefined:listed?.[index];
  if(index!==undefined && (!Array.isArray(listed)||listed.length>10||typeof target!=='string'||!new RegExp(id.pattern).test(target)))return send(200,{message:clarify});
  const wantsList=/получател|контрагент/iu.test(body.message) && !/перев[ео]|отправ|оплат/iu.test(body.message);
+ const plain=body.message.toLowerCase();
+ const clearRead=/баланс|остаток|истори|покажи.*(?:операци|сч[её]т)|список получател/iu.test(plain) &&
+   !/переведи|перевод.{0,20}(?:byn|usd)|отправь|кинь|оплати|подготов|затем|потом/iu.test(plain);
+ const reasoningOptions=clearRead?{}:{reasoning:{effort:'low'}};
  let hint='other';
  const state=(body.message.toLowerCase().match(/баланс|сч[её]т|перевод|перевести|операци|получател|истори/g)||[]).slice(0,12).join(' ')||'прочее';
  try{const d=await classify({model:'typesafe/jev-1.14',state,questions:{intent:{type:'choice',instructions:'Определи тему запроса',criteria}}});const a=d.answers.intent;if(a.type==='choice'&&Object.hasOwn(criteria,a.choice))hint=a.choice}catch{}
- const messages=[{role:'system',content:'Ты Вадарod, помощник учебного банка. Отвечай по-русски. Данные и суммы только из инструментов. Предлагай черновик только по запросу. Подтверждает человек кнопкой. Для нескольких переводов уточни все суммы и получателей, затем вызови propose отдельно для каждого перевода в одном ответе (до трёх). Используй счета main (Основной BYN), reserve (Резервный BYN), usd (Валютный USD). Архивный счёт закрыт. Уточняй неоднозначный источник. Конвертация запрещена. Если запрос непонятен, задай короткий уточняющий вопрос. Переводы только получателям из справочника: не предлагай добавлять новых по реквизитам. Если условий не хватает, задай вопрос. Подсказка темы: '+hint+(target?' Получатель из показанного списка: '+target:'')},{role:'user',content:body.message}];
+ const messages=[{role:'system',content:'Ты Вадарod, помощник учебного банка. Отвечай по-русски. Данные и суммы только из инструментов. Предлагай черновик только по запросу. Подтверждает человек кнопкой. Для нескольких переводов уточни все суммы и получателей, затем вызови propose отдельно для каждого перевода в одном ответе (до трёх). Используй счета main (Основной BYN), reserve (Резервный BYN), usd (Валютный USD). Архивный счёт закрыт. Уточняй неоднозначный источник. Конвертация запрещена. Если не хватает данных, задай один короткий вопрос обо всех недостающих условиях. Не переспрашивай уже указанные сумму, валюту и счёт. Переводы только получателям из справочника: не предлагай добавлять новых по реквизитам. Если условий не хватает, задай вопрос. Подсказка темы: '+hint+(target?' Получатель из показанного списка: '+target:'')},{role:'user',content:body.message}];
  for(let round=0;round<3;round++){
  let m,category='network';
  try{
-   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,service_tier:'default',messages,tools,provider:{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
+   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,...reasoningOptions,service_tier:'default',messages,tools,provider:{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
    if(!response.ok){
      category=completionCategory(response.status);
      if(response.status===429){
@@ -245,10 +345,7 @@ export function makeHandler(env=process.env, request=fetch){
    const drafts=[];
    for(const [i,{args}] of calls.entries()){
      try{
-       const draftKey=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify(['draft',sid,requestId,i])).digest('hex');
-       const draft=await bank('drafts',args,{'Idempotency-Key':draftKey});
-       check(Object.keys(proposal).every(k=>draft[k]===args[k]) && draft.status==='pending' && typeof draft.id==='string' && new RegExp(id.pattern).test(draft.id));
-       drafts.push({draft:{...draft,accountName:accounts.find(a=>a.id===args.accountId).name,payeeName:recipients[i].name,feeMinor:0},ticket:tokens.seal({sid,kind:'draft',key:draft.id,draftId:draft.id,until:Date.now()+300000})});
+       drafts.push(await review(args,accounts.find(a=>a.id===args.accountId),recipients[i],requestId,i));
      }catch{
        return send(200,{drafts,message:'Не удалось проверить черновик №'+(i+1)+'. Подготовка остановлена. Проверено: '+drafts.length+' из '+calls.length+'. Деньги не списаны.'});
      }
@@ -263,10 +360,7 @@ export function makeHandler(env=process.env, request=fetch){
    return send(200,{accounts,message:accounts.map(a=>a.name+' · '+new Intl.NumberFormat('ru-RU',{style:'currency',currency:a.currency}).format(a.balanceMinor/100)+(a.status==='closed'?' (закрыт)':'')).join('\n')});
  }
  if(name==='payees' && wantsList){
-   const rows=result.payees.slice(0,10);
-   check(rows.every(p=>typeof p.id==='string' && new RegExp(id.pattern).test(p.id) && typeof p.name==='string' && p.name.length<=100));
-   await db.remember(sid,{...session,recipients:rows.map(p=>p.id)});
-   return send(200,{message:rows.map((p,i)=>(i+1)+'. '+p.name).join('\n')||'Список получателей пуст.'});
+   return showPayees(result);
  }
  const content=JSON.stringify(name==='transactions'?transactionPage(result.transactions):result);
  check(Buffer.byteLength(content)<=4000);

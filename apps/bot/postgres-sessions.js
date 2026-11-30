@@ -37,8 +37,8 @@ export function postgresSessions(env){
         WHERE id=$1 AND data IS NULL AND expires>now()`,[id,data]);
       if(!row.rowCount)throw Error('Session reservation expired');
     },
-    async remember(id,data){
-      const r=await pool.query('UPDATE vadarod_chat.sessions SET data=$2 WHERE id=$1 AND expires>now() AND data IS NOT NULL',[id,data]);
+    async remember(id,data,revision){
+      const r=await pool.query("UPDATE vadarod_chat.sessions SET data=$2 WHERE id=$1 AND expires>now() AND COALESCE(data->>'revision','')=$3 AND data IS NOT NULL",[id,data,revision]);
       if(!r.rowCount)throw Error('Session expired');
     },
     async get(id){

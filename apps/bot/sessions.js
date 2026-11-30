@@ -25,7 +25,10 @@ async function openStore(env) {
     }
     return {
       async get(id){const data=await command(['GET','vadarod:chat:'+id]);return data && JSON.parse(data)},
-      async remember(id,data){if(await command(['SET','vadarod:chat:'+id,JSON.stringify(data),'XX','KEEPTTL'])!=='OK')throw Error('Session expired')},
+      async remember(id,data,revision){
+        const script="local s=redis.call('GET',KEYS[1]); if not s or (cjson.decode(s).revision or '')~=ARGV[1] then return 0 end; redis.call('SET',KEYS[1],ARGV[2],'KEEPTTL'); return 1";
+        if(await command(['EVAL',script,1,'vadarod:chat:'+id,revision,JSON.stringify(data)])!==1)throw Error('Session changed');
+      },
       async put(id,data){await command(['SET','vadarod:chat:'+id,JSON.stringify(data),'EX',86400])}
     };
   }
@@ -34,7 +37,7 @@ async function openStore(env) {
   db.exec('CREATE TABLE IF NOT EXISTS chat_sessions(id TEXT PRIMARY KEY,data TEXT NOT NULL,expires INTEGER NOT NULL)');
   return {
     get(id){const row=db.prepare('SELECT data FROM chat_sessions WHERE id=? AND expires>?').get(id,Date.now());return row && JSON.parse(row.data)},
-    remember(id,data){if(!db.prepare('UPDATE chat_sessions SET data=? WHERE id=? AND expires>?').run(JSON.stringify(data),id,Date.now()).changes)throw Error('Session expired')},
+    remember(id,data,revision){if(!db.prepare("UPDATE chat_sessions SET data=? WHERE id=? AND expires>? AND COALESCE(json_extract(data,'$.revision'),'')=?").run(JSON.stringify(data),id,Date.now(),revision).changes)throw Error('Session expired')},
     put(id,data){
       db.prepare('DELETE FROM chat_sessions WHERE expires<=?').run(Date.now());
       db.prepare('INSERT INTO chat_sessions VALUES (?,?,?)').run(id,JSON.stringify(data),Date.now()+86400000)

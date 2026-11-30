@@ -1,5 +1,6 @@
 import {once} from 'node:events';
 import test from 'node:test';
+import {DatabaseSync} from 'node:sqlite';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -14,12 +15,14 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>1207});
  const origin=await listen(ledger);t.after(()=>ledger.close());
  const env={BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'s'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
+ let ambiguousDirectory=false;
  let draftPosts=0;
  let slowJev=false,proposeWrong=false,lostConfirmation=false,transactionPage;
  const fake=async(url,o)=>{
    if(new URL(url).origin===origin){
      if(new URL(url).pathname==='/v1/drafts' && o.method==='POST')draftPosts++;
      const response=await fetch(url,o);
+     if(ambiguousDirectory && new URL(url).pathname==='/v1/payees'){const data=await response.json();data.payees.push({id:'extra',name:'Мастерская «Демо-777»'});return Response.json(data)}
      if(lostConfirmation && new URL(url).pathname.endsWith('/confirm')){lostConfirmation=false;throw Error('fixture lost reply')}
      return response;
    }
@@ -32,7 +35,15 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.deepEqual(body.provider,{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
    assert.deepEqual(body.tools.map(x=>x.function.name),['accounts','transactions','payees','status','propose']);
+   const user=body.messages.find(m=>m.role==='user').content;
+   if(['баланс','История','История USD','Список получателей'].includes(user))assert.equal(Object.hasOwn(body,'reasoning'),false);
+   if(user.includes('перевод') || user.includes('как обычно') || user.includes('сёв щас'))assert.deepEqual(body.reasoning,{effort:'low'});
    const last=body.messages.at(-1);
+   if(user==='Помоги разобраться в записях'){
+     assert.deepEqual(body.reasoning,{effort:'low'});
+     if(last.role==='tool'){assert.equal(body.messages.at(-2).reasoning_details[0].data,'private-fixture');return Response.json({choices:[{message:{content:'Готово'}}]})}
+     return Response.json({choices:[{message:{reasoning_details:[{type:'reasoning.encrypted',data:'private-fixture'}],tool_calls:[{id:'t',type:'function',function:{name:'accounts',arguments:'{}'}}]}}]});
+   }
    const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
    if(last.content.includes('с резервного;')){
      const args=[{accountId:'reserve',payeeId:'p1',amountMinor:700,currency:'BYN'},{accountId:'usd',payeeId:'p2',amountMinor:900,currency:'USD'}];
@@ -91,6 +102,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);
  const ask=async(message,cookie=a.cookie)=>(await post({action:'chat',message},cookie)).json();
  slowJev=true;const started=Date.now();assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);assert(Date.now()-started<5000);
+ assert.deepEqual(await ask('Помоги разобраться в записях'),{message:'Готово'});
  const prior=draftPosts;
  for(const msg of ['слушай кинь пж 13 рублей с резервного, как обычно','кинь 13 BYN с резервного в ООО «Космоогурец»','13 BYN с резервного получателю p0 или получателю p1','кинь 13 BYN с резервного в ООО Космоогурец. Реквизитов у меня нет.']){
    const r=await ask(msg);assert.match(r.message,/только получателю из этого списка/);assert(!r.ticket && !r.draft && !r.drafts);
@@ -98,6 +110,31 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.match((await ask('ну там это на сёв щас пжжж 13?? не то')).message,/Уточните/);
  assert.equal(draftPosts,prior);
  const list=await ask('Список получателей');assert.match(list.message,/^1\..+\n2\./);
+ const directoryQuestion='кому ты можешь перевести деньги?';
+ const directory=await ask(directoryQuestion);
+ const suffix=/Демо-(\d{3})/.exec(directory.message)[1],short='мастерская '+suffix;
+ const prepare=async phrase=>{await ask(directoryQuestion);return ask(phrase)};
+ const usdInstruction='мастерской переведи 100 долларов';
+ const beforeFollow=draftPosts;
+ const suggestion=await ask(usdInstruction);assert(suggestion.message.includes('Мастерская «Демо-'+suffix+'»'));assert.match(suggestion.message,/100 USD/);
+ assert(!suggestion.draft);assert(!(await ask(short,b.cookie)).draft);
+ const byNumber=await ask(suffix);assert(!byNumber.draft);assert(byNumber.message.includes('Демо-'+suffix));
+ const picked=await ask(short);assert.deepEqual([picked.draft.payeeId,picked.draft.accountId,picked.draft.amountMinor,picked.draft.currency,picked.draft.status],['p0','usd',10000,'USD','pending']);
+ assert.equal(draftPosts,beforeFollow+1);assert(!(await ask(short)).draft);
+ for(const phrase of ['мастеркской переведи 100 долларов','мастер переведи 100 долларов']){
+   const question=await prepare(phrase);assert(!question.draft);assert(question.message.includes('Демо-'+suffix));
+   const unclear=await ask('ему');assert(!unclear.draft);assert.match(unclear.message,/100 USD/);assert((await ask(short)).draft);
+ }
+ await prepare(usdInstruction);assert(!(await ask('мастерская 000')).draft);
+ await prepare(usdInstruction);await balance(a.cookie);assert(!(await ask(short)).draft);
+ await prepare(usdInstruction);
+ const fixtureDb=new DatabaseSync(env.SESSION_DB);
+ fixtureDb.exec("UPDATE chat_sessions SET data=json_set(data,'$.pending.until',0) WHERE json_type(data,'$.pending')='object'");fixtureDb.close();
+ assert(!(await ask(short)).draft);
+ assert(!(await prepare('космоогурец переведи 100 долларов')).draft);
+ ambiguousDirectory=true;
+ const ambiguous=await prepare('мастер переведи 100 долларов');assert(!ambiguous.draft);assert(ambiguous.message.includes(' или '));
+ ambiguousDirectory=false;await balance(a.cookie);
  const known=list.message.split('\n')[0].replace(/^1\. /,'');
  const explicit=await ask('кинь пж 13 BYN с резервного в '+known);
  assert.equal(explicit.draft.payeeName,known);assert.equal(explicit.draft.payeeId,'p0');
