@@ -1,6 +1,7 @@
 import {createHmac,timingSafeEqual} from 'node:crypto';
 
 const tokenFields={
+  archive:['kind','sid','until'],
   session:['kind','sid','until'],
   incoming:['kind','sid','until','key'],
   draft:['kind','sid','until','key','draftId']
@@ -15,7 +16,7 @@ export function codec(secret){
   function valid(data,kind){
     if(!Object.hasOwn(tokenFields,kind)||!exactFields(data,tokenFields[kind])||data.kind!==kind||
       !validId(data.sid)||!Number.isSafeInteger(data.until)||data.until<=Date.now()||
-      (kind!=='session'&&!validId(data.key))||(kind==='draft'&&!validId(data.draftId)))throw Error('Invalid token');
+      (kind!=='session'&&kind!=='archive'&&!validId(data.key))||(kind==='draft'&&!validId(data.draftId)))throw Error('Invalid token');
   }
   function sign(kind,payload){return createHmac('sha256',secret).update(kind+'.'+payload).digest('base64url')}
   return {

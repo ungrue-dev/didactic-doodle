@@ -219,7 +219,13 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  await ask('отмена',flow.cookie);
  assert.equal(await balance(flow.cookie),flow.initial);
  const threadClient=await start();
- const historyPost=async body=>(await post(body,threadClient.cookie)).json();
+ let archiveCookie='';
+ const historyPost=async body=>{
+   const response=await post(body,[threadClient.cookie,archiveCookie].filter(Boolean).join('; '));
+   const owner=response.headers.getSetCookie().find(v=>v.startsWith('varchive='));
+   if(owner)archiveCookie=owner.split(';')[0];
+   return response.json();
+ };
  assert.deepEqual(await historyPost({action:'listChats'}),{chats:[]});
  const firstThread=(await historyPost({action:'newChat'})).chat;
  const secondThread=(await historyPost({action:'newChat'})).chat;
@@ -248,6 +254,11 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const saved=(await historyPost({action:'getChat',chatId:firstThread.id})).messages;
  assert.deepEqual(saved.at(-1),{role:'assistant',text:'Подготовлен учебный черновик.'});
  assert(!JSON.stringify(saved).includes(completed.ticket));assert.equal(await balance(threadClient.cookie),threadClient.initial);
+ const withoutBank=await post({action:'getChat',chatId:firstThread.id},archiveCookie);
+ assert.deepEqual((await withoutBank.json()).messages,saved);
+ const renewed=await post({action:'chat',chatId:firstThread.id,message:'баланс'},archiveCookie);
+ assert.equal(renewed.status,200);
+ assert(renewed.headers.getSetCookie().some(value=>value.startsWith('vsession=')));
  const inquiryPosts=draftPosts;
  assert.deepEqual(await ask('А если я напишу “оплати поставщику”, деньги сразу спишутся?'),{message:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'});
  assert.match((await ask('Как работает черновик?')).message,/ожидает решения/);

@@ -176,7 +176,7 @@ export function makeHandler(env=process.env, request=fetch){
  let record,financialRead=false;
  const send=async(status,data)=>{
    if(record && status===200){
-     try{if(!await record(data,financialRead)){status=404;data={error:'Чат больше недоступен.'}}}
+     try{if(!await record(data,financialRead)){data={...data,historySaved:false,historyError:'archive_limit'}}}
      catch{data={...data,historySaved:false}}
    }
    res.statusCode=status;res.end(JSON.stringify(data));
@@ -190,7 +190,11 @@ export function makeHandler(env=process.env, request=fetch){
  const isChat=body.action==='chat',prepare=body.action==='prepareIncoming';
  const historyAction=['listChats','newChat','getChat'].includes(body.action);
  if(isChat)check(Object.keys(body).every(k=>['action','message','requestId','chatId'].includes(k)) && (!Object.hasOwn(body,'chatId') || threadId(body.chatId)) && (!Object.hasOwn(body,'requestId') || (typeof body.requestId==='string' && /^[a-f0-9-]{36}$/i.test(body.requestId)))&&typeof body.message==='string'&&body.message.trim()&&body.message.length<=1200);
- else if(historyAction)check(body.action==='getChat'?exactFields(body,['action','chatId']) && threadId(body.chatId):exactFields(body,['action']));
+ else if(historyAction){
+   const fields=body.action==='getChat'?['action','chatId']:['action'];
+   if(Object.hasOwn(body,'cursor')){check(body.action!=='newChat' && Number.isSafeInteger(body.cursor) && body.cursor>=0 && body.cursor<=100);fields.push('cursor')}
+   check(exactFields(body,fields) && (body.action!=='getChat'||threadId(body.chatId)));
+ }
  else if(body.action==='editOptions')check(exactFields(body,['action','ticket']));
  else if(body.action==='replaceDraft'){
    check(exactFields(body,['action','ticket','terms']));
@@ -198,8 +202,38 @@ export function makeHandler(env=process.env, request=fetch){
  }
  else if(prepare)check(exactFields(body,['action']));
  else check(['confirm','cancel','incoming'].includes(body.action)&&exactFields(body,['action','ticket']));
- const cookie=req.headers.cookie?.split(';').map(c=>c.trim()).find(c=>c.startsWith('vsession='))?.slice(9);
- const identity=cookie===undefined?undefined:tokens.open(cookie,'session');
+ const cookies=(req.headers.cookie||'').split(';').map(c=>c.trim());
+ const getCookie=name=>cookies.find(c=>c.startsWith(name+'='))?.slice(name.length+1);
+ const issued=[];
+ function issue(name,value,age){
+   issued.push(name+'='+value+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+age+(origin.protocol==='https:'?'; Secure':''));
+   res.setHeader('Set-Cookie',issued.length===1?issued[0]:issued);
+ }
+ if(historyAction || (isChat && body.chatId)){
+   let owner;
+   const token=getCookie('varchive');
+   if(token)owner=tokens.open(token,'archive').sid;
+   if(!owner && body.action==='newChat')owner=randomUUID();
+   if(!owner)return body.action==='listChats'?send(200,{chats:[]}):send(404,{error:'Чат не найден.'});
+   issue('varchive',tokens.seal({sid:owner,kind:'archive',until:Date.now()+31536000000}),31536000);
+   const history=chatHistory(env,request,owner);
+   if(body.action==='listChats')return send(200,await history.list(body.cursor||0));
+   if(body.action==='newChat'){
+     const chat=await history.create();
+     return chat?send(200,{chat}):send(409,{code:'archive_limit',error:'Сохранено 100 чатов. Существующие чаты доступны.'});
+   }
+   if(body.action==='getChat'){
+     const result=await history.read(body.chatId,body.cursor||0);
+     return result?send(200,result):send(404,{error:'Чат не найден.'});
+   }
+   const remaining=await history.capacity(body.chatId);
+   if(remaining<0)return send(404,{error:'Чат не найден.'});
+   if(!remaining)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
+   record=(response,read)=>history.append(body.chatId,body.requestId,body.message,response,read);
+ }
+ const cookie=getCookie('vsession');
+ let identity;
+ if(cookie)try{identity=tokens.open(cookie,'session')}catch(error){if(!(isChat && body.chatId))throw error}
  let sid=identity?.sid,until=identity?.until??Date.now()+86400000;
  const card=isChat||prepare||historyAction?undefined:tokens.open(body.ticket,body.action==='incoming'?'incoming':'draft');
  if(card)check(card.sid===sid);
@@ -235,27 +269,15 @@ export function makeHandler(env=process.env, request=fetch){
    return boundedJson(response,64000);
  };
  if(!session){
-   if(body.action==='listChats')return send(200,{chats:[]});
-   if(body.chatId)return send(404,{error:'Чат не найден.'});
+   until=Date.now()+86400000;
    check(['chat','prepareIncoming','newChat'].includes(body.action));check(env.BANK_SERVICE_KEY?.length>=32);
    sid=randomUUID();await db.reserve?.(sid);
    session=await bankRequest('sessions',env.BANK_SERVICE_KEY,{});
    check(session.sessionId && session.sessionToken && session.proposalToken);
    await db.put(sid,session);
-   res.setHeader('Set-Cookie','vsession='+tokens.seal({sid,kind:'session',until})+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400'+(origin.protocol==='https:'?'; Secure':''));
+   issue('vsession',tokens.seal({sid,kind:'session',until}),86400);
  }
  const bank=(path,payload,extra)=>bankRequest(path,payload===undefined?session.sessionToken:session.proposalToken,payload,extra);
- if(historyAction || (isChat && body.chatId)){
-   const history=chatHistory(env,request,sid,until);
-   if(body.action==='listChats')return send(200,{chats:await history.list()});
-   if(body.action==='newChat')return send(200,{chat:await history.create()});
-   if(body.action==='getChat'){
-     const result=await history.read(body.chatId);
-     return result?send(200,result):send(404,{error:'Чат не найден.'});
-   }
-   if(!await history.exists(body.chatId))return send(404,{error:'Чат не найден.'});
-   record=(response,read)=>history.append(body.chatId,body.requestId,body.message,response,read);
- }
  const memoryScope=body.chatId?sid+':'+body.chatId:sid;
  const saveMemory=isChat?await chatMemory(env,request,memoryScope,session):null;
  async function remember(data){

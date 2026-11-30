@@ -15,6 +15,7 @@ export function fixtureRedis(){
        const ttl=await command(['TTL',key]);
        if(ttl<=0 || ttl>120)throw Error('Missing TTL');
      }
+     if(key.startsWith('vadarod:history:') && args[0]==='EVAL' && result===1 && await command(['TTL',key])!==-1)throw Error('Archive must persist');
      return Response.json({result});
    }
    if(key.startsWith('vadarod:history:')){
@@ -22,14 +23,15 @@ export function fixtureRedis(){
      if(args[0]==='HGET')return Response.json({result:hash.get(args[2])??null});
      if(args[0]==='HEXISTS')return Response.json({result:Number(hash.has(args[2]))});
      const index=JSON.parse(hash.get('index')||'[]'),id=args[4];
-     if(args[1].includes('EXPIREAT')){
+     if(args[1].includes('local meta=cjson.decode(ARGV[1])')){
+       if(index.length>=100)return Response.json({result:0});
        const chat=JSON.parse(id);index.unshift(chat);hash.set(chat.id,'[]');
-       if(index.length>20)hash.delete(index.pop().id);
      }else if(args[1].includes('table.insert(turns')){
        if(!hash.has(id))return Response.json({result:0});
        const turns=JSON.parse(hash.get(id)),turn=JSON.parse(args[5]);
        if(!turns.some(x=>x.id===turn.id)){
-         turns.push(turn);hash.set(id,JSON.stringify(turns.slice(-25)));
+         if(turns.length>=100)return Response.json({result:0});
+         turns.push(turn);hash.set(id,JSON.stringify(turns));
          const chat=index.splice(index.findIndex(x=>x.id===id),1)[0];
          if(turns.length===1)chat.title=args[6];chat.updatedAt=args[7];index.unshift(chat);
        }

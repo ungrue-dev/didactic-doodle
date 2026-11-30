@@ -4,10 +4,9 @@ import {redisTransport} from './chat-memory.js';
 const newThread=`
 local index=cjson.decode(redis.call('HGET',KEYS[1],'index') or '[]')
 local meta=cjson.decode(ARGV[1])
+if #index>=100 then return 0 end
 table.insert(index,1,meta)
-if #index>20 then redis.call('HDEL',KEYS[1],table.remove(index).id) end
 redis.call('HSET',KEYS[1],'index',cjson.encode(index),meta.id,'[]')
-redis.call('EXPIREAT',KEYS[1],ARGV[2])
 return 1`;
 const appendPair=`
 local raw=redis.call('HGET',KEYS[1],ARGV[1])
@@ -15,8 +14,8 @@ if not raw then return 0 end
 local turns=cjson.decode(raw)
 local turn=cjson.decode(ARGV[2])
 for _,v in ipairs(turns) do if v.id==turn.id then return 1 end end
+if #turns>=100 then return 0 end
 table.insert(turns,turn)
-if #turns>25 then table.remove(turns,1) end
 local index=cjson.decode(redis.call('HGET',KEYS[1],'index'))
 for i,meta in ipairs(index) do
  if meta.id==ARGV[1] then
@@ -37,23 +36,24 @@ function safeText(value){
  if(/баланс|остаток|квитанци|реквизит|balanceMinor|receipt/i.test(text) && /\d/.test(text))return 'Сведения о счёте скрыты.';
  return text.slice(0,600);
 }
-export function chatHistory(env,request,sid,until){
+export function chatHistory(env,request,sid){
  const {command}=redisTransport(env,request);
- const key='vadarod:history:v1:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+sid;
+ const key='vadarod:history:v2:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+sid;
  return {
-   async list(){return JSON.parse(await command(['HGET',key,'index'],16384)||'[]')},
+   async list(cursor){const rows=JSON.parse(await command(['HGET',key,'index'],65536)||'[]');return {chats:rows.slice(cursor,cursor+20),...(rows.length>cursor+20?{nextCursor:cursor+20}:{})}},
    async create(){
      const chat={id:randomUUID(),title:'Новый чат',updatedAt:new Date().toISOString()};
-     await command(['EVAL',newThread,1,key,JSON.stringify(chat),Math.floor(until/1000)]);
+     if(!await command(['EVAL',newThread,1,key,JSON.stringify(chat)]))return null;
      return chat;
    },
-   async exists(id){return await command(['HEXISTS',key,id])===1},
-   async read(id){
-     const [index,raw]=await command(['EVAL',readThread,1,key,id],262144);
+   async capacity(id){const raw=await command(['HGET',key,id],1048576);return raw?100-JSON.parse(raw).length:-1},
+   async read(id,cursor){
+     const [index,raw]=await command(['EVAL',readThread,1,key,id],1048576);
      if(!raw)return null;
      const chat=JSON.parse(index).find(c=>c.id===id);
      if(!chat)return null;
-     return {chat,messages:JSON.parse(raw).flatMap(t=>[{role:'user',text:t.user},{role:'assistant',text:t.assistant}])};
+     const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=Math.max(0,end-25);
+     return {chat,...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:'assistant',text:t.assistant}])};
    },
    async append(id,requestId,message,response,financialRead){
      const user=safeText(message);
