@@ -205,7 +205,7 @@ export function makeHandler(env=process.env, request=fetch){
    return send(200,{receipt:await bank(path,payload,{'Idempotency-Key':card.key})});
  }
  if(/^кому ты можешь перевести деньги[?!.]?$/iu.test(body.message.trim()))return showPayees(await bank('payees'));
- const reply=shortName(body.message);
+ 
  let transfer=/^(.+?)\s+(?:переведи|отправь)\s+(\d{1,7})(?:[.,](\d{1,2}))?\s+(доллар(?:ов|а)?|usd|byn|рублей|рубля|рубль)[.!]?$/iu.exec(body.message.trim());
  if(!transfer){
    const reverse=/^(?:переведи|отправь)\s+(\d{1,7})(?:[.,](\d{1,2}))?\s+(доллар(?:ов|а)?|usd|byn|рублей|рубля|рубль)\s+(?:получателю\s+)?(.+?)[.!]?$/iu.exec(body.message.trim());
@@ -213,6 +213,13 @@ export function makeHandler(env=process.env, request=fetch){
  }
  const requested=transfer && shortName(transfer[1]);
  const continuing=!transfer && Boolean(pending && pending.until>Date.now());
+ const answer=continuing?body.message.trim().replace(/[.!?]+$/u,'').trim():body.message;
+ const affirmed=continuing && /^да(?:\s*,|\s|$)/iu.test(answer);
+ const reply=shortName(affirmed?answer.replace(/^да(?:\s*,\s*|\s+|$)/iu,''):answer);
+ if(affirmed && !reply?.suffix){
+   await remember({...session,pending});
+   return send(200,{message:'Осталось указать категорию и номер получателя для '+(pending.amountMinor/100)+' '+pending.currency+'.'});
+ }
  const recipientHint=transfer?transfer[1]:body.message;
  if(!transfer && !continuing && /^\d{3}$/u.test(recipientHint.trim()))return send(200,{message:clarify});
  if(reply || (transfer && (requested || /^[а-яё]{2,20}$/iu.test(transfer[1]))) || (continuing && !/^(баланс|история|получатели|операции|счета)$/iu.test(recipientHint.trim()) && /^(?:[а-яё]{2,20}|\d{3})$/iu.test(recipientHint.trim()))){

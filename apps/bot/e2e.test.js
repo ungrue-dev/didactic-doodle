@@ -125,6 +125,16 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    const question=await prepare(phrase);assert(!question.draft);assert(question.message.includes('Демо-'+suffix));
    const unclear=await ask('ему');assert(!unclear.draft);assert.match(unclear.message,/100 USD/);assert((await ask(short)).draft);
  }
+ await prepare('мастер переведи 100 долларов');
+ const affirmativePosts=draftPosts;
+ for(const response of ['да','Да, не '+short+'.','Да, '+short+' или типография 000.']){
+   const result=await ask(response);assert(!result.draft);assert.match(result.message,/категорию и номер/);
+ }
+ assert.equal(draftPosts,affirmativePosts);
+ const affirmedDraft=(await ask('Да, '+short+'!')).draft;
+ assert.deepEqual([affirmedDraft.payeeId,affirmedDraft.accountId,affirmedDraft.amountMinor,affirmedDraft.status],['p0','usd',10000,'pending']);
+ await prepare(usdInstruction);assert(!(await ask('Да, мастерская 000.')).draft);
+ assert.equal(draftPosts,affirmativePosts+1);
  await prepare(usdInstruction);assert(!(await ask('мастерская 000')).draft);
  await prepare(usdInstruction);await balance(a.cookie);assert(!(await ask(short)).draft);
  await prepare(usdInstruction);
