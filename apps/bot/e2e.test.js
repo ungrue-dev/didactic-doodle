@@ -44,6 +44,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    if(['баланс','История','История USD','Список получателей'].includes(user))assert.equal(Object.hasOwn(body,'reasoning'),false);
    if(user.includes('перевод') || user.includes('как обычно') || user.includes('сёв щас'))assert.deepEqual(body.reasoning,{effort:'low'});
    completionCount++;
+   const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
    const last=body.messages.at(-1);
    if(body.tool_choice==='none'){
      assert.equal(JSON.parse(last.content).draftCreated,false);
@@ -66,7 +67,6 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      if(last.role==='tool'){assert.equal(body.messages.at(-2).reasoning_details[0].data,'private-fixture');return Response.json({choices:[{message:{content:'Готово'}}]})}
      return Response.json({choices:[{message:{reasoning_details:[{type:'reasoning.encrypted',data:'private-fixture'}],tool_calls:[{id:'t',type:'function',function:{name:'accounts',arguments:'{}'}}]}}]});
    }
-   const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
    if(user==='Подготовь черновик на 42 USD с валютного счёта получателю p0.'){
      if(last.role==='user')return Response.json({choices:[{message:{tool_calls:['accounts','payees'].map(name=>({id:name,type:'function',function:{name,arguments:'{}'}}))}}]});
      const reads=body.messages.slice(-2);
