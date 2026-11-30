@@ -262,13 +262,17 @@ export function makeHandler(env=process.env, request=fetch){
  
  async function retainAmountChoice(){
    const input=body.message;
-   if(!/^(?:переведи|отправь|подготовь)\s/iu.test(input) || /[?«»“”;]|\sи\s|\n/iu.test(input))return;
+   if(!/^(?:переведи|отправь|подготовь)\s/iu.test(input) || /[?;]|\sи\s|\n/iu.test(input))return;
    const matches=[...input.matchAll(monetaryTerm)];
    if(matches.length!==2)return;
    const {payees}=await bank('payees');
    const recipientText=input.replace(/(?<=USD|BYN)\s+(?:или|либо)\s+(?=\d)/iu,' ');
    const payee=payees.find(p=>p.id===groundedRecipient(recipientText,payees));
    if(!payee)return;
+   // Only quotation marks inside one exact directory-name span belong to the recipient.
+   const namesInQuotes=[payee.name,payee.name.replace('«','„').replace('»','“'),payee.name.replace('«','“').replace('»','”')];
+   const displayed=namesInQuotes.find(name=>input.includes(name));
+   if(/["'«»„“”‘’]/u.test(displayed?input.replace(displayed,' '):input))return;
    const currency=/^(?:usd|доллар)/iu.test(matches[0][3])?'USD':'BYN';
    const choices=matches.map((_,i)=>{
      const other=matches[1-i];
@@ -284,7 +288,7 @@ export function makeHandler(env=process.env, request=fetch){
    await remember({...session,amountChoice:{payeeId:payee.id,accountId:sources[0].id,currency,choices,until:Date.now()+120000,key:randomUUID()}});
  }
  let typed;
- const numeric=/^(\d{1,8}(?:[.,]\d{1,2})?)(?:\s*(USD|BYN))?$/iu.exec(body.message.trim());
+ const numeric=/^(\d{1,8}(?:[.,]\d{1,2})?)(?:\s*(USD|BYN|доллар(?:ов|а)?|рублей|рубля|рубль))?[.!]?$/iu.exec(body.message.trim());
  if(numeric && amountChoice?.until>Date.now()){
    const {currency,choices,accountId,payeeId,key}=amountChoice;
    const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);

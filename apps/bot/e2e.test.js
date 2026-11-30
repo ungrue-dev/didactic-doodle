@@ -59,7 +59,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      return Response.json({choices:[{message:{reasoning_details:[{type:'reasoning.encrypted',data:'private-fixture'}],tool_calls:[{id:'t',type:'function',function:{name:'accounts',arguments:'{}'}}]}}]});
    }
    const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
-   if(body.messages[0].content.includes('Выбран получатель') && /^42(?: USD)?$/.test(user))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:4200});
+   if(body.messages[0].content.includes('Выбран получатель') && /^(?:42(?: USD| доллара)?[.!]?|42[.,]50 доллара\.)$/u.test(user))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:user.includes('50')?4250:4200});
    if(user.startsWith('Переведи получателю p0 с валютного 10 USD.'))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:1000});
    if(body.messages[0].content.includes('Выбран получатель') && last.role==='user')return tool('payees');
    if(body.messages[0].content.includes('Выбран получатель'))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:10000});
@@ -177,6 +177,19 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  for(const phrase of [freshName,'Переведи, пожалуйста, 100 долларов '+freshName]){
    const {draft}=await ask(phrase,b.cookie);
    assert.deepEqual([draft.status,draft.payeeId,draft.accountId,draft.amountMinor],['pending','p0','usd',10000]);
+ }
+ for(const [answer,quotes,expected] of [['42 доллара','«»',4200],['42.','„“',4200],['42,50 доллара.','“”',4250],['41.','«»',null],['42 рубля','«»',null],['42?','«»',null],['42 или 10','«»',null],['42.','outer',null]]){
+   const fresh=await start();
+   const directory=(await ask('кому ты можешь перевести деньги?',fresh.cookie)).message;
+   const name=/Мастерская «Демо-\d{3}»/u.exec(directory)[0];
+   const recipient=quotes==='outer'?'“'+name+'”':name.replace('«',quotes[0]).replace('»',quotes[1]);
+   const phrase='Переведи получателю '+recipient+' с валютного 10 USD. Поправка: '+(expected===4250?'42,50':'42')+' USD.';
+   const before=draftPosts;
+   assert(!(await ask(phrase,fresh.cookie)).draft);assert.equal(draftPosts,before);
+   const result=await ask(answer,fresh.cookie);
+   if(expected)assert.deepEqual([result.draft.payeeName,result.draft.accountId,result.draft.currency,result.draft.amountMinor,result.draft.status],[name,'usd','USD',expected,'pending']);
+   else assert(!result.draft);
+   assert.equal(draftPosts,before+(expected?1:0));
  }
  const conflict='Переведи получателю p0 с валютного 10 USD. Поправка: 42 USD.';
  for(const selection of ['42','42 USD']){
