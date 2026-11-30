@@ -117,12 +117,25 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert(!JSON.stringify(expected).includes(saved.ticket));
   await evaluate('localStorage.setItem("vadarod.activeChat",'+JSON.stringify(old.id)+')');
   await command('Network.deleteCookies',{name:'vsession',url:demo.url});
+  // Simulate the same fixed archive round-trip cost on each revision.
+  await command('Page.addScriptToEvaluateOnNewDocument',{source:`
+    window.archiveReads=0;
+    const nativeFetch=window.fetch.bind(window);
+    window.fetch=async(...args)=>{
+      const body=args[0]==='/api/chat' && JSON.parse(args[1].body);
+      if(body && ['listChats','getChat','openArchive'].includes(body.action)){
+        window.archiveReads++;await new Promise(done=>setTimeout(done,100));
+      }
+      return nativeFetch(...args);
+    };
+  `});
   await command('Page.reload',{});
   await waitFor('document.querySelectorAll("#log article").length===52');
   assert.deepEqual(await evaluate('[...document.querySelectorAll("#log article.mine")].map(el=>el.textContent)'),expected.filter(m=>m.role==='user').map(m=>m.text));
   assert.equal(await evaluate('document.querySelectorAll("#log button").length'),0);
   await openThreads();
   await waitFor('document.querySelectorAll("#thread-list button").length===21');
+  console.log('Archive browser benchmark',kind,await evaluate('({reads:window.archiveReads,elapsedMs:Math.round(performance.now())})'));
   await capture('persistent-chat-history');
   if(kind==='mobile'){
     for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
