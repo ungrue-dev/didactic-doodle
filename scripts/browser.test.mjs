@@ -108,7 +108,25 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const saved=await api({action:'chat',chatId:old.id,message:firstMessage,requestId:crypto.randomUUID()});
   assert.equal(saved.draft.status,'pending');
   for(let n=0;n<25;n++)await api({action:'chat',chatId:old.id,message:'История',requestId:crypto.randomUUID()});
-  for(let n=0;n<20;n++)await api({action:'newChat'});
+  for(const message of ['баланс','история']){
+    const {chat}=await api({action:'newChat'});
+    await api({action:'chat',chatId:chat.id,message,requestId:crypto.randomUUID()});
+  }
+  const titles=()=>evaluate('[...document.querySelectorAll("#thread-list button")].map(b=>b.textContent)');
+  const order=['история','баланс',firstMessage];
+  await command('Page.reload',{});
+  await waitFor('document.querySelectorAll("#thread-list button").length===3');
+  await openThreads();
+  assert.deepEqual(await titles(),order);
+  await evaluate('document.querySelector("#thread-list button:last-child").click()');
+  const selected='#thread-list button:last-child[aria-current="page"]';
+  await waitFor('document.querySelector('+JSON.stringify(selected)+') && document.querySelectorAll("#log article").length===52');
+  assert.deepEqual(await titles(),order);
+  await command('Page.reload',{});
+  await waitFor('document.querySelector('+JSON.stringify(selected)+') && document.querySelectorAll("#log article").length===52');
+  assert.deepEqual(await titles(),order);
+  assert.equal(await evaluate('document.querySelectorAll("#thread-list [aria-current]").length'),1);
+  for(let n=0;n<18;n++)await api({action:'newChat'});
   const firstPage=await api({action:'listChats'});assert.equal(firstPage.nextCursor,20);
   assert(!(firstPage.chats.some(chat=>chat.id===old.id)));
   const latest=await api({action:'getChat',chatId:old.id});assert.equal(latest.nextCursor,25);

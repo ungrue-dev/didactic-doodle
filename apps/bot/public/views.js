@@ -134,7 +134,7 @@ export function installHistory({post,activate,blocked,showError}){
       const messages=result.messages||[];
       if(result.chats)entries=result.chats;
       ++listVersion;active=result.chat.id;persist(active);
-      entries=[result.chat,...entries.filter(item=>item.id!==active)];
+      if(createNew)entries=[result.chat,...entries.filter(item=>item.id!==active)];
       if(!preserveBlank)activate(messages,errors.get(active));
       render();note('');closeDrawer();
     }catch(error){
