@@ -110,7 +110,12 @@ export function installHistory({post,activate,blocked,showError}){
       const button=element(list,'button',entry.title||'Новый чат');
       button.title=button.textContent;
       if(entry.id===active)button.setAttribute('aria-current','page');
-      button.onclick=()=>select(entry.id);
+      button.onclick=()=>{
+        if(entry.id===active && !create.disabled){
+          document.querySelector('[data-view=chat]').click();closeDrawer();return;
+        }
+        select(entry.id);
+      };
     }
   }
   async function refresh(){
@@ -126,9 +131,10 @@ export function installHistory({post,activate,blocked,showError}){
       if(inflight.has(id))await inflight.get(id);
       const result=await post(createNew?{action:'newChat'}:{action:'getChat',chatId:id});
       if(own!==generation)return;
-      active=result.chat.id;persist(active);
+      ++listVersion;active=result.chat.id;persist(active);
       entries=[result.chat,...entries.filter(item=>item.id!==active)];
-      if(!preserveBlank)activate(result.messages||[],errors.get(active));render();note('');closeDrawer();
+      if(!preserveBlank)activate(result.messages||[],errors.get(active));
+      render();note('');closeDrawer();
     }catch(error){if(own===generation){note(error.message,()=>select(id,createNew));showError(error.message)}}
     finally{if(own===generation){blocked(false);create.disabled=false}}
   }
