@@ -1,8 +1,27 @@
 *{box-sizing:border-box}body{margin:0;color:#241e2b;background:#faf8f5;font:16px/1.55 Inter,system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}header{display:flex;align-items:baseline;gap:1em;padding:16px clamp(16px,5vw,72px);border-bottom:1px solid #ddd6d3}header strong{font:700 30px Georgia,serif}header span,small{color:#756770}main{flex:1;overflow:auto;padding:32px max(18px,calc((100vw - 720px)/2))}#intro{margin-top:8vh}h1{font:normal clamp(42px,7vw,76px)/1.05 Georgia,serif;margin:.25em 0}nav{display:flex;gap:8px;flex-wrap:wrap}button{cursor:pointer;background:white;color:inherit;border:1px solid #c9bdc2;border-radius:14px;padding:10px 16px;font:inherit}button:disabled{opacity:.5}article{white-space:pre-wrap;overflow-wrap:anywhere;margin:16px 0}.mine{background:#f1e6eb;border-radius:16px;padding:12px 16px;margin-left:auto;width:fit-content}aside{background:white;border:1px solid #c9bdc2;border-radius:16px;padding:16px}aside button:first-of-type,form button{background:#891044;color:white}footer{background:#faf8f5;width:min(100%,756px);margin:auto;padding:12px 18px;text-align:center}form{border:1px solid #b9aeb4;background:white;border-radius:18px;padding:9px}form label{position:absolute;clip-path:inset(50%)}form div{display:flex}input{border:0;flex:1;min-width:0;font:inherit;padding:8px}footer small{font-size:12px}
 
-body{color:#12131d;background:#f0f1f3}footer{background:#f0f1f3}header strong{color:#12131d;font-family:Inter,system-ui,sans-serif;letter-spacing:-.06em}.mine{background:#ffd8e6}aside button:first-of-type,form button{background:#d80957}button:focus-visible,input:focus-visible{outline:3px solid #de769d}aside button{margin:12px 8px 0 0}dialog{position:fixed;inset:0 0 0 auto;margin:0;width:min(420px,100vw);height:100dvh;max-height:none;max-width:none;border:0;padding:32px;color:#12131d;animation:appear .12s ease-out}dialog::backdrop{background:#12131d55}@keyframes appear{from{opacity:0}to{opacity:1}}@media(prefers-reduced-motion:reduce){dialog{animation:none}}@media(max-width:480px){dialog{width:100vw}}
+body{color:#12131d;background:#f0f1f3}footer{background:#f0f1f3}header strong{color:#12131d;font-family:Inter,system-ui,sans-serif;letter-spacing:-.06em}.mine{background:#ffd8e6}aside button:first-of-type,form button{background:#d80957}button:focus-visible,input:focus-visible{outline:3px solid #de769d}aside button{margin:12px 8px 0 0}dialog{position:fixed;inset:0 0 0 auto;margin:0;width:min(420px,100vw);height:100dvh;max-height:none;max-width:none;border:0;padding:32px;color:#12131d}dialog::backdrop{background:#12131d55}@media(max-width:480px){dialog{width:100vw}}
 
 [hidden]{display:none!important}header{flex-wrap:wrap;align-items:center;gap:8px 16px}header nav button{border:0;background:transparent;border-radius:4px}header nav [aria-current]{color:#a30744;text-decoration:underline;text-underline-offset:5px}#log{border:0;background:transparent;box-shadow:none}#log article:not(.mine){white-space:normal}#log article p{margin:.5em 0}#activity ul{list-style:none;padding:0}#activity li{padding:12px 0;border-bottom:1px solid #ccc}#activity li small{display:block}#activity h1{font:600 clamp(28px,5vw,40px)/1.2 system-ui}button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #d80957;outline-offset:2px}@media(max-width:640px){header{padding:10px 16px}header nav{order:1;width:100%;gap:0}header nav button{padding:8px}header strong{font-size:22px}header span{display:none}main{padding-top:16px}}
 
 #msg:focus-visible{outline:none}
 footer form:has(#msg:focus-visible){border-color:#686b77}
+
+/* Timing adapted from Figma's Components companion (CC BY 4.0):
+   https://www.figma.com/community/file/1627053215388532830
+   https://creativecommons.org/licenses/by/4.0/
+   The 150ms ease-in-out button transition becomes a 6px message/card entrance.
+   Receipts travel 18px from their opening edge over 220ms. */
+@media (prefers-reduced-motion: no-preference) {
+  #log .mine, #log .answer, #log aside { animation: message-arrival 150ms ease-in-out; }
+  dialog[open] { --receipt-x: 18px; --receipt-y: 0px; animation: appear 220ms ease-in-out; }
+  @media (max-width: 480px) {
+    dialog[open] { --receipt-x: 0px; --receipt-y: 18px; }
+  }
+}
+@keyframes message-arrival {
+  from { opacity: .65; transform: translateY(6px); }
+}
+@keyframes appear {
+  from { opacity: .65; transform: translate(var(--receipt-x), var(--receipt-y)); }
+}

@@ -126,6 +126,19 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const confirmed=await perform(click('Подтвердить'))
   await waitFor('Boolean(document.querySelector("dialog[open]"))')
   assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog")).animationName'),motion==='reduce'?'none':'appear')
+  for (const preference of ['reduce', 'no-preference']) {
+    await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:preference}]})
+    const styles=await evaluate(`['dialog[open]','#log .answer','#log aside'].map(selector=>{
+      const style=getComputedStyle(document.querySelector(selector))
+      return [style.animationName,style.animationDuration]
+    })`)
+    assert.deepEqual(styles,preference==='reduce' ? Array(3).fill(['none','0s'])
+      : [['appear','0.22s'],['message-arrival','0.15s'],['message-arrival','0.15s']])
+    if(preference==='no-preference'){
+      assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog")).getPropertyValue("--receipt-y").trim()'),kind==='mobile'?'18px':'0px')
+    }
+  }
+  await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:motion}]})
   await capture('receipt')
   await evaluate(click('Закрыть'))
   await view('receipts')
