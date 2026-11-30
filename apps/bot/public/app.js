@@ -19,10 +19,11 @@ function showReceipt(dialog,receipt,draft){
  const tx=receipt.transaction||receipt;
  const money=new Intl.NumberFormat('ru-RU',{style:'currency',currency:tx.currency});
  add(dialog,'h2',money.format(tx.amountMinor/100));
- if(tx.direction==='incoming'){
-   add(dialog,'strong','Учебное поступление зачислено');
+ if(!receipt.transaction){
+   const incoming=tx.direction==='incoming';
+   add(dialog,'strong',incoming?'Учебное поступление зачислено':'Учебное списание');
    add(dialog,'p','Счёт · '+(tx.accountName||tx.accountId));
-   add(dialog,'p','Отправитель · '+(tx.payeeName||tx.payeeId));
+   add(dialog,'p',(incoming?'Отправитель · ':'Получатель · ')+(tx.payeeName||tx.payeeId));
    add(dialog,'p','Время · '+new Date(tx.at).toLocaleString('ru-RU'));
    add(dialog,'p','Номер операции · '+tx.id);
    return;
@@ -206,30 +207,46 @@ form.onsubmit=async event=>{
 };
 document.querySelectorAll('#intro nav button').forEach(b=>b.onclick=()=>{input.value=b.textContent;form.requestSubmit()});
 
-document.querySelector('#incoming').onclick=async e=>{
- const owner=historyUI.id;
- const b=e.currentTarget;b.disabled=true;
- try{
-   const {ticket}=await post({action:'prepareIncoming'});if(owner!==historyUI.id && owner!==null)return;const box=add(log,'aside','');
-   box.className='income-card';box.setAttribute('aria-label','Демо-поступление');
-   add(box,'strong','Сгенерировать учебное поступление?');
-   const actions=add(box,'div','');actions.className='income-actions';
-   const yes=add(actions,'button','Сгенерировать'),no=add(actions,'button','Отклонить');
-   yes.dataset.action='generate';
-   const status=add(box,'div','');status.setAttribute('role','status');
-   no.onclick=()=>{box.remove();b.focus()};
-   yes.onclick=async()=>{
-     yes.disabled=no.disabled=true;box.setAttribute('aria-busy','true');
-     try{
-       const r=await post({action:'incoming',ticket});
-       const restore=box.contains(document.activeElement)||document.activeElement===document.body;
-       box.remove();notifyIncome(r.receipt);
-       if(restore && !b.hidden)b.focus();
-     }catch(e){status.textContent=e.message;yes.disabled=no.disabled=false;yes.focus()}
-     finally{box.removeAttribute('aria-busy')}
-     box.scrollIntoView({block:'nearest'});
-   };
-   no.focus();
-   scroll();
- }catch(e){add(log,'p',e.message);scroll()}finally{b.disabled=false}
+document.querySelector('#incoming').onclick=event=>{
+ const trigger=event.currentTarget;
+ const existing=document.querySelector('#income-prompt');
+ if(existing){existing.querySelector('button:not(:disabled)')?.focus();return}
+ document.querySelector('#income-notice').hidden=true;
+ const box=add(document.body,'dialog','');
+ box.id='income-prompt';box.className='income-card';box.setAttribute('aria-labelledby','income-question');
+ add(box,'strong','Сгенерировать учебное поступление?').id='income-question';
+ const actions=add(box,'div','');actions.className='income-actions';
+ const yes=add(actions,'button','Сгенерировать'),no=add(actions,'button','Отклонить');
+ yes.dataset.action='generate';yes.disabled=true;
+ const status=add(box,'div','Подготавливаю…');status.setAttribute('role','status');
+ let ticket;
+ function close(){
+   const restore=box.contains(document.activeElement)||document.activeElement===document.body;
+   box.close();box.remove();
+   if(restore)(trigger.hidden?document.querySelector('[data-view][aria-current]'):trigger).focus();
+ }
+ no.onclick=close;
+ box.oncancel=e=>{e.preventDefault();if(!no.disabled)close()};
+ async function prepare(){
+   yes.disabled=true;status.textContent='Подготавливаю…';
+   try{
+     ({ticket}=await post({action:'prepareIncoming'}));
+     if(!box.isConnected)return;
+     yes.textContent='Сгенерировать';status.textContent='';
+   }catch(error){status.textContent=error.message;yes.textContent='Повторить подготовку'}
+   finally{yes.disabled=false}
+ }
+ yes.onclick=async()=>{
+   if(!ticket){await prepare();return}
+   if(yes.disabled)return;
+   yes.disabled=no.disabled=true;box.setAttribute('aria-busy','true');
+   try{
+     const result=await post({action:'incoming',ticket});
+     close();notifyIncome(result.receipt);
+   }catch(error){
+     status.textContent=error.message;
+     yes.textContent='Повторить зачисление';yes.disabled=no.disabled=false;yes.focus();
+   }finally{box.removeAttribute('aria-busy')}
+ };
+ box.showModal();no.focus();prepare();
 };

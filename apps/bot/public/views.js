@@ -37,6 +37,10 @@ export function markdown(parent,text){
     inline(bullet?element(block,'li'):block,bullet?bullet[2]:line);
   }
 }
+function emphasizeText(button){
+  for(const animation of button.getAnimations())if(animation.id==='text-activation')animation.cancel();
+  button.animate([{color:'#d80936',offset:0},{color:'#d80936',offset:.35},{color:getComputedStyle(button).color}],{id:'text-activation',duration:260,easing:'ease-out'});
+}
 export function installViews(openReceipt){
   const panel=document.querySelector('#activity'),intro=document.querySelector('#intro'),log=document.querySelector('#log');
   const tabs=[...document.querySelectorAll('[data-view]')];
@@ -79,8 +83,12 @@ export function installViews(openReceipt){
         const item=element(list,'li');
         const money=new Intl.NumberFormat('ru-RU',{style:'currency',currency:tx.currency}).format(tx.amountMinor/100);
         const label=(tx.direction==='incoming'?'Поступление':'Списание')+' · '+money;
-        if(view==='receipts'||(tx.direction==='incoming' && tx.eventKey))element(item,'button',label).onclick=()=>openReceipt(row,{id:row.draftId,payeeId:tx.payeeId,payeeName:row.payeeName});
-        else element(item,'strong',label);
+        const link=element(item,'button',label);
+        link.className='activity-text';
+        link.onclick=()=>{
+          emphasizeText(link);
+          openReceipt(row,{id:row.draftId,payeeId:tx.payeeId,payeeName:row.payeeName});
+        };
         element(item,'small',[row.payeeName||tx.payeeId,tx.accountName||tx.accountId,new Date(tx.at).toLocaleString('ru-RU')].join(' · '));
       }
     }catch(error){
@@ -89,7 +97,7 @@ export function installViews(openReceipt){
       element(panel,'button','Повторить').onclick=()=>select(view);
     }
   }
-  for(const button of tabs)button.onclick=()=>select(button.dataset.view);
+  for(const button of tabs)button.onclick=()=>{select(button.dataset.view);if(button.dataset.view!=='chat')emphasizeText(button)};
 }
 
 export function installHistory({post,activate,blocked,showError}){

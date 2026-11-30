@@ -143,3 +143,10 @@ dialog.thread-drawer[open]{animation:rail-entry var(--motion-panel) var(--motion
 #activity>ul,.draft-editor form{animation:message-arrival var(--motion-quick) var(--motion-ease)}
 .waiting::after{content:'';display:inline-block;width:5px;height:5px;margin-inline-start:6px;border-radius:50%;background:#a30744;vertical-align:middle;animation:activity-breathe 1s ease-in-out infinite alternate}
 @keyframes activity-breathe{from{opacity:.4;transform:scale(.8)}to{opacity:.9;transform:scale(1)}}
+
+#income-prompt[open]{position:fixed;inset:0;margin:auto;height:fit-content;width:min(355px,calc(100% - 32px));padding:16px 18px;background:white;border:1px solid #d9dadf;border-inline-start:3px solid #d80957;border-radius:12px;box-shadow:0 6px 24px #12131d16;animation:message-arrival var(--motion-quick) var(--motion-ease)}
+#income-prompt [data-action=generate]{background:#ba104a;color:white}
+header nav button:is([data-view=transactions],[data-view=receipts]),#activity .activity-text{background:transparent;border:0;border-radius:0;text-underline-offset:4px}
+header nav button:is([data-view=transactions],[data-view=receipts])[aria-current],header nav button:is([data-view=transactions],[data-view=receipts]):hover,#activity .activity-text:hover{text-decoration:underline}
+#activity .activity-text{display:block;min-height:36px;padding:4px 0;font:inherit;font-weight:550;text-align:start;color:#292631;text-decoration:underline;text-decoration-color:#b5a8ad}
+@media(max-width:640px){#activity .activity-text{min-height:44px}}

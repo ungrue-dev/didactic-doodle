@@ -230,7 +230,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     document.querySelector('#msg').value='баланс';document.querySelector('form').requestSubmit();true`)
   await waitFor('responses.length===2 && document.querySelector("#log .answer")')
   assert.equal(await evaluate('bootOverlap'),false)
-  await evaluate('[...document.querySelectorAll("aside button")].find(b=>b.textContent==="Отклонить").click()')
+  await evaluate('document.querySelector("#income-prompt .income-actions button:last-child").click()')
   const first=await balance()
   const hist=await chat('история')
   assert.ok(await evaluate('JSON.parse(responses['+hist+'].data.message).transactions.length > 0'))
@@ -283,6 +283,9 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('document.activeElement.closest("#activity li")!==null'),true)
   await view('transactions')
   await waitFor('document.querySelectorAll("#activity li").length>=3')
+  assert.equal(await evaluate('document.querySelectorAll("#activity li").length===document.querySelectorAll("#activity li button.activity-text").length'),true)
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("[data-view=transactions]")).backgroundColor'),'rgba(0, 0, 0, 0)')
+  assert.equal(await evaluate('document.querySelector("[data-view=transactions]").getAnimations().some(a=>a.id==="text-activation")'),true)
   assert.ok(await evaluate('document.querySelector("#activity").textContent.includes("75,00")'))
   const isolated=await evaluate('fetch("/api/activity?view=receipts",{credentials:"omit"}).then(r=>r.json())')
   assert.deepEqual(isolated,{receipts:[]})
@@ -298,7 +301,9 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   for(const [w,h] of sizes){
     await command('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:1,mobile:kind==='mobile'})
     await perform('document.querySelector("#incoming").click()')
-    await waitFor('document.querySelector(".income-actions")')
+    await waitFor('document.querySelector("#income-prompt .income-actions")')
+    assert.equal(await evaluate('document.querySelector("#income-prompt").matches(":modal") && !document.querySelector("#log .income-actions")'),true)
+    assert.equal(await evaluate('responses.filter(r=>r.body.action==="incoming").length'),0)
     const layout=await evaluate(`(()=>{
       const card=document.querySelector(".income-card"),heading=card.querySelector("strong").getBoundingClientRect();
       const [yes,no]=[...card.querySelectorAll("button")].map(b=>b.getBoundingClientRect());
@@ -310,6 +315,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     await waitFor('document.activeElement.id==="incoming" && !document.querySelector(".income-actions")')
   }
   await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:kind==='mobile'})
+  assert.equal(await balance(),first-7500)
   await perform('document.querySelector("#incoming").click()')
   const credit=await perform(click('Сгенерировать'))
   await waitFor('!document.querySelector("#income-notice").hidden && document.activeElement.id==="incoming"')
