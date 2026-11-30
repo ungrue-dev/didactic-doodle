@@ -101,12 +101,68 @@ for(const engine of ['sqlite','postgres']) test(engine+' isolated HTTP payment, 
   const onlyUsd=(await req('transactions?accountId=usd&direction=outgoing'))[1].transactions
   assert.deepEqual(onlyUsd,[fxResult[1].transaction])
   assert.equal((await call('receipts/'+fxResult[1].id,other.sessionToken))[0],404)
+  const fresh=async()=>(await req('drafts',pay))[1]
+  const replace=(d,terms,host=server)=>call('drafts/'+d.id+'/replace',a.proposalToken,terms,undefined,host)
+  const revised={accountId:'usd',payeeId:'p2',currency:'USD',amountMinor:27}
+  const original=await fresh(), unrelated=await fresh(), snapshot=await balances()
+  const editPath='drafts/'+original.id+'/replace'
+  assert.equal((await call(editPath,a.sessionToken,revised))[0],403)
+  assert.equal((await call(editPath,other.proposalToken,revised))[0],404)
+  for(const invalid of [{...revised,extra:true},{...revised,amountMinor:0},{...revised,currency:'BYN'}]){
+    assert.equal((await replace(original,invalid))[0],400)
+    assert.deepEqual((await req('drafts/'+original.id))[1],original)
+  }
+  const edits=await Promise.all([replace(original,revised),replace(original,revised,replica)])
+  assert.deepEqual(edits.map(r=>r[0]).sort(),[200,201])
+  const edited=edits[0][1]
+  assert.deepEqual(edits[1][1],edited)
+  assert.notEqual(edited.id,original.id)
+  assert.deepEqual((await req('drafts/'+original.id))[1],{...original,status:'cancelled',replacedBy:edited.id})
+  assert.equal((await replace(original,pay))[1].error,'replacement_conflict')
+  assert.equal((await confirm(original,'obsolete-card',server))[1].error,'draft_cancelled')
+  assert.deepEqual((await req('drafts/'+unrelated.id))[1],unrelated)
+  assert.deepEqual(await balances(),snapshot)
+  assert.equal((await confirm(edited,'edited-card',server))[0],200)
+  assert.equal((await replace(original,revised))[1].error,'replacement_unavailable')
+  assert.equal((await replace(edited,revised))[1].error,'already_confirmed')
+  assert.deepEqual(await balances(),{...snapshot,usd:snapshot.usd-27})
+  const rejected=await fresh()
+  await req('drafts/'+rejected.id+'/cancel',{})
+  assert.equal((await replace(rejected,revised))[1].error,'draft_cancelled')
+  for(const decision of ['cancel','confirm']){
+    const candidate=await fresh()
+    const [decisionResult,editResult]=await Promise.all([
+      decision==='confirm'?confirm(candidate,'decide-race',replica):call('drafts/'+candidate.id+'/cancel',a.proposalToken,{},undefined,replica),
+      replace(candidate,revised)])
+    const old=(await req('drafts/'+candidate.id))[1]
+    if(editResult[0]===201){
+      assert.equal(old.replacedBy,editResult[1].id)
+      assert.equal(old.status,'cancelled')
+      assert.equal(decisionResult[0],decision==='confirm'?409:200)
+    }else{
+      assert.equal(decisionResult[0],200)
+      assert.equal(editResult[0],409)
+      assert.equal(old.status,decision==='confirm'?'confirmed':'cancelled')
+      assert.equal(old.replacedBy,undefined)
+    }
+  }
+  const afterRace=await balances()
   if(engine==='sqlite'){
     const [,stale]=await req('drafts',pay)
     now=stale.expiresAt
+    assert.equal((await replace(stale,revised))[1].error,'draft_expired')
     const exp=now+1000, retry='expiry-test'
     const approval={expires:exp,signature:signature(human,a.sessionId,'confirm:'+stale.id,retry,exp)}
     assert.equal((await req('drafts/'+stale.id+'/confirm',{approval},retry))[1].error,'draft_expired')
-    assert.deepEqual(await balances(),{...before,reserve:0,usd:before.usd-99})
+    assert.deepEqual(await balances(),afterRace)
   }
+  const last=await fresh()
+  let limit
+  for(let i=0;i<=100;i++){
+    const response=await req('drafts',pay)
+    if(response[0]!==201){limit=response;break}
+  }
+  assert.deepEqual(limit,[409,{error:'session_draft_limit'}])
+  assert.deepEqual(await replace(last,revised),limit)
+  assert.deepEqual((await req('drafts/'+last.id))[1],last)
 })

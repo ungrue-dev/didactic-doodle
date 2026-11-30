@@ -2,7 +2,16 @@ import {markdown,installViews} from './views.js';
 const log=document.querySelector('#log'),form=document.querySelector('form'),input=document.querySelector('#msg');
 const add=(parent,tag,value)=>{const e=document.createElement(tag);e.textContent=value;parent.append(e);return e};
 const scroll=()=>log.lastElementChild?.scrollIntoView({block:'end'});
-async function post(body){const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Сервис недоступен.'),{code:d.code});return d}
+// Both entry points may create the first session. Dispatch them in order so
+// the second request carries the cookie installed by the first response.
+let sessionRequest=Promise.resolve();
+function post(body){
+ if(!['chat','prepareIncoming'].includes(body.action))return sendRequest(body);
+ const result=sessionRequest.then(()=>sendRequest(body));
+ sessionRequest=result.catch(()=>{});
+ return result;
+}
+async function sendRequest(body){const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Сервис недоступен.'),{code:d.code});return d}
 const fields={accountName:'Название счёта',payeeName:'Получатель',balanceAfterMinor:'Остаток',transaction:'Операция',draftId:'Черновик',at:'Время',direction:'Направление',eventKey:'Номер события',id:'Номер',accountId:'Счёт',payeeId:'Код получателя',amountMinor:'Сумма',currency:'Валюта',status:'Статус',feeMinor:'Комиссия'};
 function show(parent,obj){for(const [k,v] of Object.entries(obj)){const row=add(parent,'div','');if(v&&typeof v==='object'){add(row,'strong',fields[k]||k);show(row,v)}else row.textContent=(fields[k]||k)+' · '+(k.endsWith('Minor')?new Intl.NumberFormat('ru-RU',{style:'currency',currency:obj.currency||'BYN'}).format(v/100):({pending:'На проверке',cancelled:'Отклонён',confirmed:'Подтверждён',incoming:'Поступление',outgoing:'Списание'}[v]||String(v)))}}
 function showReceipt(dialog,receipt,draft){
@@ -19,10 +28,90 @@ function showReceipt(dialog,receipt,draft){
 }
 function openReceipt(receipt,draft){const dialog=add(document.body,'dialog','');dialog.setAttribute('aria-label','Квитанция');showReceipt(dialog,receipt,draft);add(dialog,'button','Закрыть').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();dialog.showModal()}
 installViews(openReceipt);
-function card(d){const el=add(log,'aside','');add(el,'strong','Учебный перевод');show(el,d.draft);
- for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){const b=add(el,'button',label);b.onclick=async()=>{const buttons=[...el.querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);try{const r=await post({action,ticket:d.ticket});add(el,'strong',action==='confirm'?'Квитанция':'Отмена');if(action==='confirm'){openReceipt(r.receipt,d.draft)}else show(el,r.receipt)}catch(e){add(el,'p',e.message);buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x===buttons[0]);if(e.code==='insufficient_funds')input.focus()}scroll()}}}
+function editDraft(el,d,edit,options){
+ const dialog=add(document.body,'dialog','');
+ dialog.className='draft-editor';
+ dialog.setAttribute('aria-label','Изменить черновик');
+ add(dialog,'h2','Изменить черновик');
+ const editor=add(dialog,'form','');
+ function field(label,tag){
+   const wrapper=add(editor,'label',label);
+   return add(wrapper,tag,'');
+ }
+ const account=field('Счёт списания','select');
+ for(const row of options.accounts)add(account,'option',row.name+' · '+row.currency).value=row.id;
+ account.value=d.draft.accountId;
+ const payee=field('Получатель','select');
+ for(const row of options.payees)add(payee,'option',row.name).value=row.id;
+ payee.value=d.draft.payeeId;
+ const amount=field('Сумма','input');
+ amount.inputMode='decimal';amount.required=true;amount.maxLength=12;
+ amount.value=(d.draft.amountMinor/100).toFixed(2).replace('.',',');
+ const hint=add(editor,'p','После сохранения проверьте новые условия и подтвердите перевод отдельно.');
+ hint.setAttribute('role','status');
+ const save=add(editor,'button','Сохранить изменения');
+ const back=add(editor,'button','Назад');back.type='button';
+ back.onclick=()=>dialog.close();
+ dialog.onclose=()=>{dialog.remove();if(edit.isConnected&&!edit.disabled)edit.focus()};
+ let attempt,pending=false;
+ dialog.oncancel=event=>{if(pending||attempt)event.preventDefault()};
+ editor.onsubmit=async event=>{
+   event.preventDefault();if(pending)return;
+   if(!attempt){
+     const parts=/^(\d{1,8})(?:[.,](\d{1,2}))?$/.exec(amount.value.trim());
+     const minor=parts?Number(parts[1])*100+Number((parts[2]||'').padEnd(2,'0')):0;
+     if(minor<1||minor>1000000000){hint.textContent='Введите сумму от 0,01 до 10 000 000 с точностью до копеек.';amount.focus();return}
+     const source=options.accounts.find(row=>row.id===account.value);
+     if(!source||!payee.value){hint.textContent='Выберите открытый счёт и получателя.';return}
+     attempt={accountId:source.id,currency:source.currency,payeeId:payee.value,amountMinor:minor};
+   }
+   pending=true;
+   for(const node of [amount,account,payee,save,back])node.disabled=true;
+   try{
+     const next=await post({action:'replaceDraft',ticket:d.ticket,terms:attempt});
+     dialog.close();el.replaceChildren();card(next,el);
+     const title=el.querySelector('strong');title.tabIndex=-1;title.focus();
+   }catch(error){
+     if(error.code==='draft_unavailable'){dialog.close();el.replaceChildren();const note=add(el,'p',error.message);note.tabIndex=-1;note.focus();return}
+     if(error.code==='edit_invalid'){
+       attempt=undefined;
+       for(const node of [amount,account,payee,back])node.disabled=false;
+       hint.textContent=error.message;
+     }else{
+       hint.textContent='Статус сохранения неизвестен. Повторите с теми же условиями или закройте редактор и проверьте историю.';
+       save.textContent='Повторить сохранение';
+       for(const b of el.querySelectorAll('button'))b.disabled=true;
+       back.disabled=false;back.textContent='Закрыть';
+       back.onclick=()=>{
+         dialog.close();
+         edit.disabled=false;edit.textContent='Проверить сохранение';
+         edit.onclick=()=>{document.body.append(dialog);dialog.showModal();save.focus()};
+         edit.focus();
+       };
+     }
+     save.disabled=false;save.focus();
+   }finally{pending=false}
+ };
+ dialog.showModal();amount.focus();
+}
+function card(d,el=add(log,'aside','')){add(el,'strong','Учебный перевод');show(el,d.draft);
+ for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){const b=add(el,'button',label);b.onclick=async()=>{const buttons=[...el.querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);try{const r=await post({action,ticket:d.ticket});add(el,'strong',action==='confirm'?'Квитанция':'Отмена');if(action==='confirm'){openReceipt(r.receipt,d.draft)}else show(el,r.receipt)}catch(e){add(el,'p',e.message);buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x===buttons[0]);if(e.code==='insufficient_funds')input.focus()}scroll()} }
+ const edit=add(el,'button','Изменить');
+ edit.onclick=async()=>{
+   const buttons=[...el.querySelectorAll('button')],prior=buttons.map(b=>b.disabled);
+   buttons.forEach(b=>b.disabled=true);
+   try{
+     const options=await post({action:'editOptions',ticket:d.ticket});
+     buttons.forEach((b,i)=>b.disabled=prior[i]);
+     editDraft(el,d,edit,options);
+   }catch(error){
+     if(error.code!=='draft_unavailable')buttons.forEach((b,i)=>b.disabled=prior[i]);
+     add(el,'p',error.message);
+   }
+ };
+}
 let busy=false;
-form.onsubmit=async e=>{e.preventDefault();const message=input.value.trim();if(!message||busy)return;busy=true;input.value='';document.querySelector('#intro').hidden=true;add(log,'article',message).className='mine';const line=add(log,'article','Проверяю…');scroll();try{const d=await post({action:'chat',message,requestId:crypto.randomUUID()});markdown(line,d.message||'');line.classList.add('answer');if(d.draft)card(d);else if(Array.isArray(d.drafts))d.drafts.forEach(card)}catch(e){line.textContent=e.message}finally{busy=false;scroll();input.focus()}};
+form.onsubmit=async e=>{e.preventDefault();const message=input.value.trim();if(!message||busy)return;busy=true;input.value='';document.querySelector('#intro').hidden=true;add(log,'article',message).className='mine';const line=add(log,'article','Проверяю…');scroll();try{const d=await post({action:'chat',message,requestId:crypto.randomUUID()});markdown(line,d.message||'');line.classList.add('answer');if(d.draft)card(d);else if(Array.isArray(d.drafts))d.drafts.forEach(draft=>card(draft))}catch(e){line.textContent=e.message}finally{busy=false;scroll();input.focus()}};
 document.querySelectorAll('#intro nav button').forEach(b=>b.onclick=()=>{input.value=b.textContent;form.requestSubmit()});
 
 document.querySelector('#incoming').onclick=async e=>{

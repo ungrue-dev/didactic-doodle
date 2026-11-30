@@ -17,10 +17,12 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const env={BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'s'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
  let ambiguousDirectory=false;
  let draftPosts=0,completionCount=0;
+ let replaceContract;
  let slowJev=false,proposeWrong=false,lostConfirmation=false,transactionPage;
  const fake=async(url,o)=>{
    if(new URL(url).origin===origin){
      if(new URL(url).pathname==='/v1/drafts' && o.method==='POST')draftPosts++;
+     if(new URL(url).pathname.endsWith('/replace') && replaceContract)return replaceContract(url,o);
      const response=await fetch(url,o);
      if(ambiguousDirectory && new URL(url).pathname==='/v1/payees'){const data=await response.json();data.payees.push({id:'extra',name:'Мастерская «Демо-777»'});return Response.json(data)}
      if(lostConfirmation && new URL(url).pathname.endsWith('/confirm')){lostConfirmation=false;throw Error('fixture lost reply')}
@@ -103,6 +105,36 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const draft=async()=>{const r=await post({action:'chat',message:'Перевод 75 BYN с основного получателю p0'},a.cookie);assert.equal(r.status,200);return r.json()};
  const review=await draft();assert.equal(review.draft.status,'pending');assert.equal(review.draft.currency,'BYN');assert(review.draft.payeeName);
  assert.equal(await balance(a.cookie),a.initial);
+ {
+ const editOptions={action:'editOptions',ticket:review.ticket};
+ assert.equal((await post(editOptions,b.cookie)).status,400);
+ const directory=await (await post(editOptions,a.cookie)).json();
+ assert.ok(directory.accounts.every(account=>account.id!=='archive'));
+ const terms={accountId:'usd',currency:'USD',payeeId:'p1',amountMinor:1299};
+ const replace={action:'replaceDraft',ticket:review.ticket,terms};
+ let calls=0,firstKey;
+ replaceContract=(url,options)=>{
+   ++calls;
+   assert.equal(new URL(url).pathname,'/v1/drafts/'+review.draft.id+'/replace');
+   assert.deepEqual(JSON.parse(options.body),terms);
+   const key=options.headers['Idempotency-Key'];
+   if(firstKey)assert.equal(key,firstKey);else firstKey=key;
+   if(calls===1)throw Error('fixture lost replacement response');
+   return Response.json({id:'4f17dfa8-82fb-4f68-b700-a3465c11cdd6',...terms,status:'pending'});
+ };
+ assert.equal((await post(replace,b.cookie)).status,400);
+ for(const bad of [{currency:'BYN'},{payeeId:'missing'},{accountId:'archive'},{amountMinor:0},{amountMinor:1.2}]){
+   assert.ok((await post({...replace,terms:{...terms,...bad}},a.cookie)).status>=400);
+ }
+ assert.equal(calls,0);
+ assert.equal((await post(replace,a.cookie)).status,400);
+ const revised=await (await post(replace,a.cookie)).json();
+ assert.equal(revised.draft.id,'4f17dfa8-82fb-4f68-b700-a3465c11cdd6');
+ assert.equal(revised.draft.amountMinor,1299);assert.notEqual(revised.ticket,review.ticket);
+ replaceContract=()=>Response.json({error:'draft_cancelled'},{status:409});
+ assert.equal((await (await post(replace,a.cookie)).json()).code,'draft_unavailable');
+ replaceContract=undefined;
+ }
  const confirm={action:'confirm',ticket:review.ticket};
  assert.equal((await post(confirm,b.cookie)).status,400);
  assert.equal((await post(confirm,a.cookie,'https://invalid.example')).status,403);

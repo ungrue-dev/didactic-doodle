@@ -28,6 +28,21 @@ function sourceAccount(accounts, id, currency) {
   check(account.currency===currency,400,'currency_mismatch')
   return account
 }
+const termFields=['accountId','payeeId','currency','amountMinor']
+function sameTerms(draft,terms) {
+  return termFields.every(field=>draft[field]===terms[field])
+}
+function validateTerms(state,accounts,terms) {
+  sourceAccount(accounts,terms.accountId,terms.currency)
+  check(state.payees.some(p=>p.id===terms.payeeId) && Number.isSafeInteger(terms.amountMinor) &&
+    terms.amountMinor>0 && terms.amountMinor<=1000000000,400,'invalid_payment')
+}
+function createDraft(state,{accountId,payeeId,currency,amountMinor},now) {
+  check(Object.keys(state.drafts).length<100,409,'session_draft_limit')
+  const draft={id:randomUUID(),accountId,payeeId,currency,amountMinor,status:'pending',expiresAt:now+300000}
+  state.drafts[draft.id]=draft
+  return draft
+}
 export function fixtures(seed, now) {
   const payees = ['Мастерская','Типография','Студия'].map((type,i)=>({
     id:'p'+i, name:type+' «Демо-'+(100+number(seed,i)%900)+'»'
@@ -86,21 +101,16 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           check(accountId===null || accounts.some(a=>a.id===accountId),400,'invalid_account')
           result={transactions:s.tx.filter(t=>(accountId===null || t.accountId===accountId) && (!direction || t.direction===direction) && (!q.has('payeeId') || t.payeeId===q.get('payeeId')))}
         } else if(method==='POST' && resource==='drafts' && !id){
-          const source=sourceAccount(accounts,b.accountId,b.currency)
-          check(s.payees.some(p=>p.id===b.payeeId) &&
-            Number.isSafeInteger(b.amountMinor) && b.amountMinor>0 && b.amountMinor<=1000000000,400,'invalid_payment')
+          validateTerms(s,accounts,b)
           if(key!==null){
             check(/^[A-Za-z0-9_-]{8,100}$/.test(key),400,'invalid_idempotency_key')
             const existing=s.drafts[s.draftKeys?.['k:'+key]]
             if(existing){
-              check(existing.accountId===source.id && existing.payeeId===b.payeeId &&
-                existing.currency===source.currency && existing.amountMinor===b.amountMinor,409,'key_conflict')
+              check(sameTerms(existing,b),409,'key_conflict')
               return {status:200,result:existing}
             }
           }
-          check(Object.keys(s.drafts).length<100,409,'session_draft_limit')
-          const draft={id:randomUUID(),accountId:source.id,payeeId:b.payeeId,currency:source.currency,amountMinor:b.amountMinor,status:'pending',expiresAt:clock()+300000}
-          s.drafts[draft.id]=draft
+          const draft=createDraft(s,b,clock())
           if(key!==null){
             s.draftKeys??={}
             s.draftKeys['k:'+key]=draft.id
@@ -109,7 +119,24 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
         } else if(resource==='drafts' && Object.hasOwn(s.drafts,id)){
           const d=s.drafts[id]
           if(method==='GET' && !action) result=d
-          else if(method==='POST' && action==='cancel'){
+          else if(method==='POST' && action==='replace'){
+            check(Object.keys(b).length===termFields.length && termFields.every(field=>Object.hasOwn(b,field)),400,'invalid_payment')
+            const now=clock()
+            check(d.expiresAt===undefined || now<d.expiresAt,409,'draft_expired')
+            if(d.replacedBy){
+              const successor=s.drafts[d.replacedBy]
+              check(successor && sameTerms(successor,b),409,'replacement_conflict')
+              check(successor.status==='pending' && now<successor.expiresAt,409,'replacement_unavailable')
+              return {status:200,result:successor}
+            }
+            check(d.status!=='confirmed',409,'already_confirmed')
+            check(d.status==='pending',409,'draft_cancelled')
+            validateTerms(s,accounts,b)
+            result=createDraft(s,b,now)
+            d.status='cancelled'
+            d.replacedBy=result.id
+            status=201
+          } else if(method==='POST' && action==='cancel'){
             check(d.status!=='confirmed',409,'already_confirmed')
             d.status='cancelled'; result=d
           } else if(method==='POST' && action==='confirm'){
