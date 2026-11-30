@@ -59,6 +59,8 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      return Response.json({choices:[{message:{reasoning_details:[{type:'reasoning.encrypted',data:'private-fixture'}],tool_calls:[{id:'t',type:'function',function:{name:'accounts',arguments:'{}'}}]}}]});
    }
    const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
+   if(body.messages[0].content.includes('Выбран получатель') && /^42(?: USD)?$/.test(user))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:4200});
+   if(user.startsWith('Переведи получателю p0 с валютного 10 USD.'))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:1000});
    if(body.messages[0].content.includes('Выбран получатель') && last.role==='user')return tool('payees');
    if(body.messages[0].content.includes('Выбран получатель'))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:10000});
    if(last.role==='tool' && last.content.startsWith('Черновики не созданы.')){
@@ -176,6 +178,21 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    const {draft}=await ask(phrase,b.cookie);
    assert.deepEqual([draft.status,draft.payeeId,draft.accountId,draft.amountMinor],['pending','p0','usd',10000]);
  }
+ const conflict='Переведи получателю p0 с валютного 10 USD. Поправка: 42 USD.';
+ for(const selection of ['42','42 USD']){
+   const before=draftPosts;
+   assert.match((await ask(conflict)).message,/10 или 42/);assert.equal(draftPosts,before);
+   const {draft}=await ask(selection);
+   assert.deepEqual([draft.accountId,draft.payeeId,draft.amountMinor,draft.status],['usd','p0',4200,'pending']);
+   assert.equal(draftPosts,before+1);
+ }
+ await ask(conflict);assert(!(await ask('42',b.cookie)).draft);
+ await balance(a.cookie);assert(!(await ask('42')).draft);
+ await ask(conflict);assert(!(await ask('10 или 42')).draft);
+ await ask(conflict);
+ const choiceDb=new DatabaseSync(env.SESSION_DB);
+ choiceDb.exec("UPDATE chat_sessions SET data=json_set(data,'$.amountChoice.until',0) WHERE json_type(data,'$.amountChoice')='object'");choiceDb.close();
+ assert(!(await ask('42 USD')).draft);
  const beforeMismatch=draftPosts;
  assert.deepEqual(await ask('Тест получателю p0 10 USD. Поправка: 42 USD.'),{message:'Какую сумму перевести — 10 или 42 USD?'});
  for(const amount of ['десять USD','USD','10 либо 20 USD','примерно 10 USD','- 10 USD','0 USD','10 000 001 USD','42,001 USD']){
