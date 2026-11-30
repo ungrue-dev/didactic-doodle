@@ -20,6 +20,9 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.notEqual(new URL(url).pathname,'/api/v1/key');
    const body=JSON.parse(o.body);
    if(url.endsWith('/decisions')){assert(!body.state.includes('7500'));return Response.json({answers:{intent:{type:'choice',choice:'transfer'}}})}
+   assert.equal(body.service_tier,'flex');
+   assert.equal(body.model,'deepseek/deepseek-v4-flash-0731');
+   assert.deepEqual(body.provider,{require_parameters:true,allow_fallbacks:false,max_price:{prompt:0.05,completion:0.15}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
    assert.deepEqual(body.tools.map(x=>x.function.name),['accounts','transactions','payees','status','propose']);
    const last=body.messages.at(-1);

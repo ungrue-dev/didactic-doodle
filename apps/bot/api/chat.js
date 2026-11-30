@@ -98,7 +98,7 @@ export function makeHandler(env=process.env, request=fetch){
  for(let round=0;round<3;round++){
  let m,category='network';
  try{
-   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,messages,tools,provider:{require_parameters:true,allow_fallbacks:false,max_price:{prompt:0.05,completion:0.15}}});
+   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,service_tier:'flex',messages,tools,provider:{require_parameters:true,allow_fallbacks:false,max_price:{prompt:0.05,completion:0.15}}});
    if(!response.ok){
      category=completionCategory(response.status);
      await response.body?.cancel();
