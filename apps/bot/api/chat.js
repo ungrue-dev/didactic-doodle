@@ -31,13 +31,44 @@ function completionCategory(status){
  return ({401:'auth',403:'auth',402:'credits',404:'route',429:'rate'})[status]||'rejected';
 }
 class InsufficientFunds extends Error {}
-const clarify='Уточните имя получателя или попросите показать список получателей.';
+const clarify='Уточните получателя: укажите точное название из списка или попросите показать получателей. Перевод доступен только получателю из этого списка.';
 function recipientReference(message){
  const matches=[...message.toLowerCase().matchAll(/(?<![\p{L}\d])(перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят)[а-яё]*|(?<![\p{L}\d])(\d+)-(?:му|й|го|ому)(?![\p{L}\d])/gu)];
  if(!matches.length)return undefined;
  if(matches.length!==1)return -1;
  const [,word,number]=matches[0];
  return number?Number(number)-1:['перв','втор','трет','четверт','пят','шест','седьм','восьм','девят','десят'].indexOf(word.replace('ё','е'));
+}
+// Match identifiers as complete phrases. A category such as «мастерская» is not an identity.
+function words(text){
+ return text.normalize('NFKC').toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+}
+function groundedRecipient(clause,payees,contextId){
+ const input=' '+words(clause)+' ';
+ if(/ (?:не|или|либо|вместо|кроме|возможно|наверное) /u.test(input))return undefined;
+ const named=payees.filter(p=>{
+   const brand=/«([^»]+)»/u.exec(p.name)?.[1];
+   return [p.id,p.name,brand].filter(Boolean).some(alias=>input.includes(' '+words(alias)+' '));
+ });
+ if(named.length>1)return undefined;
+ if(contextId){
+   // Only a direct dative selection refers to the last numbered list.
+   const direct=/ (?:первому|второму|третьему|четвертому|пятому|шестому|седьмому|восьмому|девятому|десятому|\d+ му)(?: получателю)? (?=(?:\d+|byn |usd |с |из |$))/u.test(input);
+   return direct && !named.length ? contextId : undefined;
+ }
+ if(named.length!==1)return undefined;
+ const payee=named[0];
+ const brand=/«([^»]+)»/u.exec(payee.name)?.[1];
+ const inflected=payee.name.replace(/^Мастерская /u,'мастерской ').replace(/^Типография /u,'типографии ').replace(/^Студия /u,'студии ');
+ for(const alias of [payee.name,inflected,payee.id,brand].filter(Boolean)){
+   const needle=' '+words(alias)+' ';
+   const pos=input.indexOf(needle);
+   if(pos<0)continue;
+   const before=input.slice(0,pos).trim(),after=input.slice(pos+needle.length).trim();
+   const addressed=/(?:^| )(?:получателю|для|кому|в|на|переведи|отправь|кинь|оплати)$/u.test(before) || /(?:^| )\d+(?: (?:byn|usd|рублей|рубля|рубль))?$/u.test(before);
+   if(addressed && /^(?:$|\d|с |со |из |на сумму |пожалуйста$|пж$)/u.test(after))return payee.id;
+ }
+ return undefined;
 }
 function transactionPage(records){
  const page={transactions:[],omitted:records.length};
@@ -123,7 +154,7 @@ export function makeHandler(env=process.env, request=fetch){
  let hint='other';
  const state=(body.message.toLowerCase().match(/баланс|сч[её]т|перевод|перевести|операци|получател|истори/g)||[]).slice(0,12).join(' ')||'прочее';
  try{const d=await classify({model:'typesafe/jev-1.14',state,questions:{intent:{type:'choice',instructions:'Определи тему запроса',criteria}}});const a=d.answers.intent;if(a.type==='choice'&&Object.hasOwn(criteria,a.choice))hint=a.choice}catch{}
- const messages=[{role:'system',content:'Ты Вадарod, помощник учебного банка. Отвечай по-русски. Данные и суммы только из инструментов. Предлагай черновик только по запросу. Подтверждает человек кнопкой. Для нескольких переводов уточни все суммы и получателей, затем вызови propose отдельно для каждого перевода в одном ответе (до трёх). Используй счета main (Основной BYN), reserve (Резервный BYN), usd (Валютный USD). Архивный счёт закрыт. Уточняй неоднозначный источник. Конвертация запрещена. Если условий не хватает, задай вопрос. Подсказка темы: '+hint+(target?' Получатель из показанного списка: '+target:'')},{role:'user',content:body.message}];
+ const messages=[{role:'system',content:'Ты Вадарod, помощник учебного банка. Отвечай по-русски. Данные и суммы только из инструментов. Предлагай черновик только по запросу. Подтверждает человек кнопкой. Для нескольких переводов уточни все суммы и получателей, затем вызови propose отдельно для каждого перевода в одном ответе (до трёх). Используй счета main (Основной BYN), reserve (Резервный BYN), usd (Валютный USD). Архивный счёт закрыт. Уточняй неоднозначный источник. Конвертация запрещена. Если запрос непонятен, задай короткий уточняющий вопрос. Переводы только получателям из справочника: не предлагай добавлять новых по реквизитам. Если условий не хватает, задай вопрос. Подсказка темы: '+hint+(target?' Получатель из показанного списка: '+target:'')},{role:'user',content:body.message}];
  for(let round=0;round<3;round++){
  let m,category='network';
  try{
@@ -152,7 +183,15 @@ export function makeHandler(env=process.env, request=fetch){
    else if(category==='malformed' && error instanceof TypeError)category='network';
    return send(503,{code:'model_'+category,error:completionErrors[category]});
  }
- if(!m.tool_calls?.length)return send(200,{message:String(m.content||'Уточните запрос.').slice(0,2400)});
+ if(!m.tool_calls?.length){
+   if(/(?:кинь|скинь|отправь|переведи|перечисли|оплати|заплати|новый поставщик|реквизит)/iu.test(body.message) || /(?:пришлите|сообщите|укажите|предоставьте|отправьте).{0,50}реквизит/iu.test(m.content||'')){
+     const {payees}=await bank('payees');
+     if(!groundedRecipient(body.message,payees,target))return send(200,{message:clarify});
+     return send(200,{message:'Уточните сумму, валюту и счёт списания для выбранного получателя.'});
+   }
+   if(!m.content?.trim())return send(200,{message:'Уточните, что нужно сделать: показать баланс, получателей или подготовить перевод?'});
+   return send(200,{message:m.content.slice(0,2400)});
+ }
  check(m.tool_calls.length<=3);messages.push(m);
  const calls=m.tool_calls.map(call=>{
    const name=call.function.name,args=JSON.parse(call.function.arguments);
@@ -166,6 +205,7 @@ export function makeHandler(env=process.env, request=fetch){
    const recipients=calls.map(c=>payees.find(p=>p.id===c.args.payeeId));
    if(recipients.some(p=>!p || (target && p.id!==target)))return send(200,{message:clarify});
    const clauses=body.message.split(/;|\n|\s+и\s+/iu);
+   if(clauses.length!==calls.length || calls.some((c,i)=>groundedRecipient(clauses[i],payees,target)!==c.args.payeeId))return send(200,{message:clarify});
    const names={main:/основн|\bmain\b/iu,reserve:/резервн|\breserve\b/iu,usd:/валютн|долларов.*сч[её]т/iu,archive:/архивн|\barchive\b/iu};
    const explicit=text=>accounts.filter(a=>names[a.id]?.test(text));
    const named=explicit(body.message);
