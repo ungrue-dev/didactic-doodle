@@ -55,9 +55,9 @@ export function chatHistory(env,request,sid){
      const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=includeIndex?0:Math.max(0,end-25);
      return {chat,...(includeIndex?{chats}:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:'assistant',text:t.assistant}])};
    },
-   async append(id,requestId,message,response,financialRead){
+   async append(id,requestId,message,response,financialRead,archiveQuestion){
      const user=safeText(message);
-     const assistant=response.draft||response.drafts?'Подготовлен учебный черновик.':response.receipt?'Квитанция учебной операции.':response.accounts||financialRead?'Показаны сведения учебного банка.':safeText(response.message);
+     const assistant=response.draft||response.drafts?'Подготовлен учебный черновик.':response.receipt?'Квитанция учебной операции.':response.accounts?'Показаны сведения учебного банка.':financialRead?(archiveQuestion||'Показаны сведения учебного банка.'):safeText(response.message);
      const turn={id:requestId||randomUUID(),user,assistant};
      return await command(['EVAL',appendPair,1,key,id,JSON.stringify(turn),user.slice(0,60)||'Новый чат',new Date().toISOString()])===1;
    }

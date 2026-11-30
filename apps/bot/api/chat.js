@@ -175,10 +175,10 @@ export function makeHandler(env=process.env, request=fetch){
  let store;
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
- let record,financialRead=false;
+ let record,archiveQuestion,financialRead=false;
  const send=async(status,data)=>{
    if(record && status===200){
-     try{if(!await record(data,financialRead)){data={...data,historySaved:false,historyError:'archive_limit'}}}
+     try{if(!await record(data,financialRead,archiveQuestion)){data={...data,historySaved:false,historyError:'archive_limit'}}}
      catch{data={...data,historySaved:false}}
    }
    res.statusCode=status;res.end(JSON.stringify(data));
@@ -237,7 +237,7 @@ export function makeHandler(env=process.env, request=fetch){
    const remaining=await history.capacity(body.chatId);
    if(remaining<0)return send(404,{error:'Чат не найден.'});
    if(!remaining)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
-   record=(response,read)=>history.append(body.chatId,body.requestId,body.message,response,read);
+   record=(response,read,question)=>history.append(body.chatId,body.requestId,body.message,response,read,question);
  }
  const cookie=getCookie('vsession');
  let identity;
@@ -564,6 +564,13 @@ export function makeHandler(env=process.env, request=fetch){
    }
    if(!m.content?.trim())return send(200,{message:'Уточните, что нужно сделать: показать баланс, получателей или подготовить перевод?'});
    if(m.content.trim().endsWith('?')){
+     if(financialRead){
+       // Archive only field labels from the final question, never the financial tool output.
+       const question=m.content.trim().split(/[.!?\n]/u).map(part=>part.trim()).filter(Boolean).at(-1)||'';
+       const fields=[[/получател|кому/iu,'получателя'],[/сумм|сколько/iu,'сумму'],[/валют/iu,'валюту'],[/сч[её]т.*списа|с какого сч[её]та/iu,'счёт списания']];
+       const requested=fields.filter(([match])=>match.test(question)).map(([,label])=>label);
+       if(requested.length)archiveQuestion='Уточните '+requested.join(', ')+'.';
+     }
      const options=await retainAmountChoice();
      if(options && !showsChoices(m.content.trim(),options))return send(200,{message:choiceQuestion(options)});
    }

@@ -52,6 +52,10 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      return Response.json({choices:[{message:{content}}]});
    }
    if(user==='А если я напишу “оплати поставщику”, деньги сразу спишутся?')return Response.json({choices:[{message:{content:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'}}]});
+   if(user==='Помоги с оплатой'){
+     if(last.role==='user')return tool('accounts',{});
+     return Response.json({choices:[{message:{content:'Остаток 987654 BYN. Какую сумму перевести?'}}]});
+   }
    if(user==='Как работает черновик?'){
      assert.match(body.messages[0].content,/«да» не отправляет/);
      assert.match(body.tools.find(t=>t.function.name==='propose').function.description,/для проверки человеком/);
@@ -242,7 +246,8 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      if(fragment==='7к')assert.doesNotMatch(reply.message,/получател|сумму/iu);
    }
    assert(!(await scoped(isolated.id,'с основного')).draft);
-   await historyPost({action:'openArchive',chatId:iterative.id});
+   const reload=await historyPost({action:'openArchive',chatId:iterative.id});
+   assert.match(reload.messages.at(-1).text,/счёт списания/);
    await scoped(iterative.id,'баланс');
    if(correction){
      assert.match((await scoped(iterative.id,'7к или 6к')).message,/одну точную сумму/);
@@ -252,6 +257,10 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.deepEqual([draft.accountId,draft.payeeId,draft.amountMinor,draft.currency,draft.status],['main','p0',correction?600000:700000,'BYN','pending']);
    assert.equal(draftPosts,before+1);
  }
+ await scoped(isolated.id,'Помоги с оплатой');
+ const redacted=await historyPost({action:'getChat',chatId:isolated.id});
+ assert.equal(redacted.messages.at(-1).text,'Уточните сумму.');
+ assert(!JSON.stringify(redacted).includes('987654'));
  const beforeThreadDrafts=draftPosts;
  const setup=await scoped(firstThread.id,'переведи деньги');
  assert.match(setup.message,/сумму/);
