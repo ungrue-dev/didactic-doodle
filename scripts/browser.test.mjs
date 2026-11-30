@@ -108,6 +108,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
         return reply
       }
     }
+    await command('Page.enable',{})
     await command('Page.addScriptToEvaluateOnNewDocument',{source:'('+fixture.toString()+')()'})
     await command('Page.reload',{})
   }
@@ -140,6 +141,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
       await waitFor('!document.querySelector(".thread-drawer") && document.activeElement.id==="drawer-open"')
       await openThreads()
     }
+    assert.ok(await evaluate('!!document.querySelector("#thread-list button")'),await evaluate('document.querySelector("#thread-status").textContent'))
     await evaluate('document.querySelector("#thread-list button").click()')
     await waitFor('document.querySelector("#log strong")?.textContent==="Архив" && !document.querySelector(".thread-drawer")')
     assert.equal(await evaluate('document.querySelectorAll("#log button").length'),0)
