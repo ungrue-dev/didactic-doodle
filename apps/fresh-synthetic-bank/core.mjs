@@ -10,6 +10,24 @@ export function signature(secret, sessionId, action, key, expires) {
 function number(seed, index) {
   return parseInt(digest(seed + ':' + index).slice(0,8),16)
 }
+const accountCatalog = [
+  {id:'main',name:'Основной',currency:'BYN',status:'open'},
+  {id:'reserve',name:'Резервный',currency:'BYN',status:'open'},
+  {id:'usd',name:'Валютный',currency:'USD',status:'open'},
+  {id:'archive',name:'Архивный',currency:'BYN',status:'closed'}
+]
+function accountsFor(state) {
+  // Keep the original main balance as its single source of truth during rollout.
+  state.otherBalances ??= {reserve:20000+number(state.seed,8)%100000,usd:10000+number(state.seed,9)%50000,archive:0}
+  return accountCatalog.map(account=>({...account,balanceMinor:account.id==='main'?state.balance:state.otherBalances[account.id]}))
+}
+function sourceAccount(accounts, id, currency) {
+  const account=accounts.find(a=>a.id===id)
+  check(account,400,'invalid_account')
+  check(account.status==='open',409,'account_closed')
+  check(account.currency===currency,400,'currency_mismatch')
+  return account
+}
 export function fixtures(seed, now) {
   const payees = ['Мастерская','Типография','Студия'].map((type,i)=>({
     id:'p'+i, name:type+' «Демо-'+(100+number(seed,i)%900)+'»'
@@ -47,6 +65,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
         check(row,401,'session_auth_required')
         if(method==='POST') check(equal(digest(token),row.proposal),403,'proposal_credential_required')
         const s=row.state
+        const accounts=accountsFor(s)
         const [,version,resource,id,action,...extra]=pathname.split('/')
         check(version==='v1' && !extra.length,404,'route_missing')
         const key=headers.get('idempotency-key')
@@ -58,18 +77,35 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           check(!Object.hasOwn(s.keys,'k:'+key) || s.keys['k:'+key]===target,409,'key_conflict')
           s.keys['k:'+key]=target
         }
-        if(method==='GET' && !id && resource==='accounts') result={customer:s.customer,accounts:[{id:'main',currency:'BYN',balanceMinor:s.balance}]}
+        if(method==='GET' && !id && resource==='accounts') result={customer:s.customer,accounts}
         else if(method==='GET' && !id && resource==='payees') result={payees:s.payees}
         else if(method==='GET' && !id && resource==='transactions'){
           const direction=q.get('direction')
           check(!direction || ['incoming','outgoing'].includes(direction),400,'invalid_direction')
-          result={transactions:s.tx.filter(t=>(!direction || t.direction===direction) && (!q.has('payeeId') || t.payeeId===q.get('payeeId')))}
+          const accountId=q.get('accountId')
+          check(accountId===null || accounts.some(a=>a.id===accountId),400,'invalid_account')
+          result={transactions:s.tx.filter(t=>(accountId===null || t.accountId===accountId) && (!direction || t.direction===direction) && (!q.has('payeeId') || t.payeeId===q.get('payeeId')))}
         } else if(method==='POST' && resource==='drafts' && !id){
-          check(b.accountId==='main' && s.payees.some(p=>p.id===b.payeeId) && b.currency==='BYN' &&
+          const source=sourceAccount(accounts,b.accountId,b.currency)
+          check(s.payees.some(p=>p.id===b.payeeId) &&
             Number.isSafeInteger(b.amountMinor) && b.amountMinor>0 && b.amountMinor<=1000000000,400,'invalid_payment')
+          if(key!==null){
+            check(/^[A-Za-z0-9_-]{8,100}$/.test(key),400,'invalid_idempotency_key')
+            const existing=s.drafts[s.draftKeys?.['k:'+key]]
+            if(existing){
+              check(existing.accountId===source.id && existing.payeeId===b.payeeId &&
+                existing.currency===source.currency && existing.amountMinor===b.amountMinor,409,'key_conflict')
+              return {status:200,result:existing}
+            }
+          }
           check(Object.keys(s.drafts).length<100,409,'session_draft_limit')
-          const draft={id:randomUUID(),accountId:'main',payeeId:b.payeeId,currency:'BYN',amountMinor:b.amountMinor,status:'pending'}
-          s.drafts[draft.id]=draft; result=draft; status=201
+          const draft={id:randomUUID(),accountId:source.id,payeeId:b.payeeId,currency:source.currency,amountMinor:b.amountMinor,status:'pending',expiresAt:clock()+300000}
+          s.drafts[draft.id]=draft
+          if(key!==null){
+            s.draftKeys??={}
+            s.draftKeys['k:'+key]=draft.id
+          }
+          result=draft; status=201
         } else if(resource==='drafts' && Object.hasOwn(s.drafts,id)){
           const d=s.drafts[id]
           if(method==='GET' && !action) result=d
@@ -81,11 +117,16 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
             if(d.status==='confirmed') check(d.key===key,409,'already_confirmed')
             else {
               check(d.status==='pending',409,'draft_cancelled')
-              check(s.balance>=d.amountMinor,409,'insufficient_funds')
-              s.balance-=d.amountMinor; d.status='confirmed'; d.key=key
-              const tx={id:randomUUID(),direction:'outgoing',at:new Date(clock()).toISOString(),accountId:d.accountId,payeeId:d.payeeId,currency:'BYN',amountMinor:d.amountMinor}
+              check(d.expiresAt===undefined || clock()<d.expiresAt,409,'draft_expired')
+              const source=sourceAccount(accounts,d.accountId,d.currency)
+              check(source.balanceMinor>=d.amountMinor,409,'insufficient_funds')
+              const balanceAfterMinor=source.balanceMinor-d.amountMinor
+              if(source.id==='main') s.balance=balanceAfterMinor
+              else s.otherBalances[source.id]=balanceAfterMinor
+              d.status='confirmed'; d.key=key
+              const tx={id:randomUUID(),direction:'outgoing',at:new Date(clock()).toISOString(),accountId:d.accountId,payeeId:d.payeeId,currency:d.currency,amountMinor:d.amountMinor}
               s.tx.unshift(tx); d.receiptId=randomUUID()
-              s.receipts[d.receiptId]={id:d.receiptId,draftId:id,transaction:tx,balanceAfterMinor:s.balance}
+              s.receipts[d.receiptId]={id:d.receiptId,draftId:id,transaction:tx,balanceAfterMinor}
             }
             result=s.receipts[d.receiptId]
           } else check(false,404,'route_missing')
