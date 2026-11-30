@@ -317,7 +317,7 @@ export function makeHandler(env=process.env, request=fetch){
    return {currency,choices};
  }
  let typed;
- const startPayment=/^(?:переведи|отправь|подготовь\s+(?:чек|перевод|черновик))(?:\s+деньги)?(?:\s+(.+?))?[.!]?$/iu.exec(body.message.trim());
+ const startPayment=/^(?:переведи|отправь|новый\s+перевод|подготовь\s+(?:чек|перевод|черновик))(?:\s+деньги)?(?:\s+(.+?))?[.!]?$/iu.exec(body.message.trim());
  const collecting=collection?.until>Date.now();
  if(collecting && /^(?:отмена|отмени|отмени перевод|отменить перевод)[.!]?$/iu.test(body.message.trim()))return send(200,{message:'Подготовка перевода отменена.'});
  if(startPayment || collecting){
@@ -325,7 +325,7 @@ export function makeHandler(env=process.env, request=fetch){
    const fragment=startPayment?startPayment[1]:body.message;
    const yes=collecting && !startPayment && collection.confirmUnit && /^да[.!]?$/iu.test(body.message.trim());
    const update=yes?{currency:'BYN',confirmUnit:false}:fragment?paymentSlots(fragment,accounts,payees):{};
-   if(update && startPayment && /^подготовь чек/iu.test(body.message) && /(?:^|\s)бун(?:\s|$)/iu.test(body.message)){
+   if(update && startPayment && !update.accountId && /(?:^|\s)бун(?:\s|$)/iu.test(body.message)){
      delete update.currency;update.confirmUnit=true;
    }
    if(update?.currency)update.confirmUnit=false;

@@ -185,13 +185,19 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.equal(draftPosts,before+1);
  }
  const checkPrompt='подготовь чек 100 бун мастерской демо '+workshop[1];
- assert.match((await ask(checkPrompt,flow.cookie)).message,/BYN\?/);
+ assert.match((await ask(checkPrompt,flow.cookie)).message,/BYN\)\?/);
  assert.match((await ask('да',flow.cookie)).message,/счёт списания/);
  const checked=(await ask('с основного',flow.cookie)).draft;
  assert.equal(checked.amountMinor,10000);assert.equal(checked.status,'pending');
  await ask('переведи деньги',flow.cookie);await ask('100 BYN с основного',flow.cookie);
  assert(!(await ask(chosen,b.cookie)).draft);
  await ask('отмена',flow.cookie);assert(!(await ask(chosen,flow.cookie)).draft);
+ await ask('переведи деньги',flow.cookie);await ask('100 BYN с основного',flow.cookie);
+ await redis.expire();assert(!(await ask(chosen,flow.cookie)).draft);
+ await ask('переведи деньги',flow.cookie);await ask('100 BYN с основного',flow.cookie);
+ assert.match((await ask('новый перевод',flow.cookie)).message,/сумму/);
+ assert(!(await ask(chosen,flow.cookie)).draft);
+ await ask('отмена',flow.cookie);
  assert.equal(await balance(flow.cookie),flow.initial);
  const inquiryPosts=draftPosts;
  assert.deepEqual(await ask('А если я напишу “оплати поставщику”, деньги сразу спишутся?'),{message:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'});
