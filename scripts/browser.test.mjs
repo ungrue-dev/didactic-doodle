@@ -320,7 +320,22 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const money=await evaluate('new Intl.NumberFormat("ru-RU",{style:"currency",currency:'+JSON.stringify(tx.currency)+'}).format('+amount+'/100)')
   assert.equal(await evaluate('document.querySelector("#income-amount").textContent'),'+'+money)
   assert.equal(await evaluate('document.querySelector("#income-announcement[role=status]").textContent'),'Учебное поступление зачислено, '+money)
-  assert.equal(await evaluate('getComputedStyle(document.querySelector("#income-notice")).animationName'),motion==='reduce'?'none':'income-arrival')
+  // The receipt plays once at both desktop and mobile motion settings.
+  const frames=await evaluate(`(()=>{
+    const notice=document.querySelector('#income-notice');
+    const tracks=notice.getAnimations({subtree:true});
+    return [0,200,500].map(ms=>{
+      for(const track of tracks){track.pause();track.currentTime=ms}
+      const style=selector=>getComputedStyle(notice.querySelector(selector));
+      return {y:new DOMMatrix(getComputedStyle(notice).transform).m42,
+        ring:parseFloat(style('circle').strokeDashoffset),check:parseFloat(style('path').strokeDashoffset),
+        amount:Number(style('strong').opacity),actions:Number(style('div').opacity)}
+    })
+  })()`)
+  assert.ok(frames[0].y>frames[1].y && frames[1].y>frames[2].y)
+  assert.ok(frames[1].ring>0 && frames[1].ring<1 && frames[1].check===1)
+  assert.ok(frames[1].amount>frames[1].actions)
+  assert.deepEqual(frames[2],{y:0,ring:0,check:0,amount:1,actions:1})
   async function verifyIncomeReceipt(){
     await waitFor('document.querySelector("dialog[open]")')
     assert.equal(await evaluate('document.querySelector("dialog h2").textContent'),money)

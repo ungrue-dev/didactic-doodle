@@ -48,6 +48,11 @@ function notifyIncome(tx){
    const trigger=document.querySelector('#incoming');
    (trigger.hidden?document.querySelector('[data-view][aria-current]'):trigger).focus();
  };
+ if(!notice.hidden){
+   for(const animation of notice.getAnimations({subtree:true})){
+     animation.currentTime=0;animation.play();
+   }
+ }
  notice.hidden=false;
 }
 installViews(openReceipt);
