@@ -153,6 +153,37 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     await waitFor('!document.querySelector(".thread-drawer") && document.activeElement.id==="drawer-open"');
     await openThreads();
   }
+  const archiveCalls=()=>evaluate('performance.getEntriesByType("resource").filter(e=>e.name.endsWith("/api/chat")).length');
+  const callsBeforeBlank=await archiveCalls();
+  await evaluate('document.querySelector("#new-chat").click()');
+  assert.equal(await evaluate('localStorage.getItem("vadarod.activeChat")'),null);
+  assert.equal(await evaluate('document.querySelectorAll("#thread-list [aria-current]").length'),0);
+  assert.equal(await evaluate('document.querySelectorAll("#thread-list button").length'),21);
+  assert.equal(await archiveCalls(),callsBeforeBlank);
+  await command('Page.reload',{});
+  await waitFor('document.querySelectorAll("#thread-list button").length===21 && !document.querySelector("#new-chat").disabled');
+  assert.equal(await evaluate('document.querySelectorAll("#thread-list [aria-current]").length'),0);
+  await evaluate(`window.blankActions=[];
+    const defaultFetch=window.fetch.bind(window);
+    window.fetch=async(url,init)=>{
+      const action=url==='/api/chat' && JSON.parse(init.body).action;
+      if(action)window.blankActions.push(action);
+      if(action==='newChat' && window.blankActions.length===1)return Response.json({error:'Повторите отправку.'},{status:503});
+      if(action==='chat')return Response.json({error:'Не удалось отправить.'},{status:503});
+      return defaultFetch(url,init)
+    };
+    document.querySelector('#msg').value='баланс';document.querySelector('form').requestSubmit();
+    document.querySelector('form').requestSubmit();true`);
+  await waitFor('!document.querySelector("form button").disabled');
+  assert.deepEqual(await evaluate('blankActions'),['newChat']);
+  assert.equal(await evaluate('document.querySelector("#msg").value'),'баланс');
+  await evaluate('document.querySelector("form").requestSubmit();document.querySelector("form").requestSubmit()');
+  await waitFor('blankActions.includes("chat") && !document.querySelector("form button").disabled');
+  assert.deepEqual(await evaluate('blankActions'),['newChat','newChat','chat']);
+  assert.equal(await evaluate('document.querySelector("#msg").value'),'баланс');
+  assert.equal(await evaluate('document.querySelectorAll("#thread-list button").length'),22);
+  await evaluate('window.fetch=defaultFetch;true');
+  await openThreads();
   await evaluate('document.querySelector("#new-chat").click()');
   await waitFor('!document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer") && !document.querySelector("#log article")');
   await capture('start')

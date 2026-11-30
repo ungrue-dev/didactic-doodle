@@ -137,15 +137,19 @@ export function installHistory({post,activate,blocked,showError}){
       if(createNew)entries=[result.chat,...entries.filter(item=>item.id!==active)];
       if(!preserveBlank)activate(messages,errors.get(active));
       render();note('');closeDrawer();
+      return active;
     }catch(error){
       if(own===generation){
         if(error.status===404 && saved()===id){persist(null);await refresh();if(own!==generation)return}
-        note(error.message,()=>select(id,createNew));showError(error.message);
+        note(error.message,createNew?null:()=>select(id));showError(error.message);
       }
     }
     finally{if(own===generation){blocked(false);create.disabled=false}}
   }
-  create.onclick=()=>select(null,true);
+  create.onclick=()=>{
+    ++generation;active=null;persist(null);
+    activate([]);render();note('');closeDrawer();
+  };
   async function start(){
     blocked(true);create.disabled=true;note('Загружаю чаты…');
     try{
@@ -157,7 +161,7 @@ export function installHistory({post,activate,blocked,showError}){
   const ready=start();
   return {
     ready, get id(){return active},
-    async ensure(){await ready;if(!active)await select(null,true,true);return active},
+    async ensure(){await ready;return active||select(null,true,true)},
     track(id,work){inflight.set(id,work);work.finally(()=>{if(inflight.get(id)===work)inflight.delete(id)})},
     failed(id,message){errors.set(id,message);if(id!==active)note((entries.find(e=>e.id===id)?.title||'Чат')+' — '+message)},
     async changed(){try{await refresh()}catch(error){note(error.message,()=>this.changed())}}

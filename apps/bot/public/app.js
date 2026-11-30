@@ -169,6 +169,7 @@ form.onsubmit=async event=>{
      await historyUI.changed();
    }catch(error){
      line.textContent=error.message;historyUI.failed(chatId,error.message);
+     if(line.isConnected && historyUI.id===chatId && !input.value)input.value=message;
    }finally{
      sending.delete(chatId);updateComposer();
      if(line.isConnected && !log.hidden){scroll();if(!document.querySelector('dialog[open]') && document.activeElement===document.body)input.focus()}
