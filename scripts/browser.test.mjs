@@ -186,6 +186,19 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const rejected=await perform(click('Отклонить'))
   assert.equal(await evaluate('responses['+rejected+'].data.receipt.status'),'cancelled')
   assert.equal(await balance(),first-7500)
+  if(kind==='desktop')for(const [w,h] of [[1280,720],[1600,900],[1024,576]]){
+    await command('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:1,mobile:false})
+    await perform('document.querySelector("#incoming").focus();document.querySelector("#incoming").click()')
+    await waitFor('[...document.querySelectorAll("aside button")].some(b=>b.textContent==="Сгенерировать" && !b.disabled)')
+    console.log('income baseline',w,h,await evaluate(`(()=>{
+      const box=[...document.querySelectorAll('aside')].at(-1);
+      const rect=n=>{let r=n.getBoundingClientRect();return [Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)]};
+      return {heading:rect(box.querySelector('strong')),buttons:[...box.querySelectorAll('button')].map(rect),focus:document.activeElement.id}
+    })()`))
+    await evaluate(`const cancelIncome=[...document.querySelectorAll('aside')].at(-1).querySelectorAll('button')[1];cancelIncome.focus();cancelIncome.click()`.replace('const cancelIncome','var cancelIncome'))
+    console.log('income focus after cancel',await evaluate('document.activeElement.localName'))
+  }
+  await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:kind==='mobile'})
   await perform('document.querySelector("#incoming").click()')
   const credit=await perform(click('Сгенерировать'))
   const amount=await evaluate('responses['+credit+'].data.receipt.amountMinor')
