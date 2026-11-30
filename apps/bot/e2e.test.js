@@ -259,6 +259,16 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const renewed=await post({action:'chat',chatId:firstThread.id,message:'баланс'},archiveCookie);
  assert.equal(renewed.status,200);
  assert(renewed.headers.getSetCookie().some(value=>value.startsWith('vsession=')));
+ for(let i=0;i<20;i++)await historyPost({action:'newChat'});
+ const firstPage=await historyPost({action:'listChats'});
+ assert.equal(firstPage.chats.length,20);
+ const older=await historyPost({action:'listChats',cursor:firstPage.nextCursor});
+ assert(older.chats.some(chat=>chat.id===firstThread.id));
+ for(let i=0;i<25;i++)await scoped(secondThread.id,'баланс');
+ const recent=await historyPost({action:'getChat',chatId:secondThread.id});
+ assert.equal(recent.messages.length,50);
+ const earliest=await historyPost({action:'getChat',chatId:secondThread.id,cursor:recent.nextCursor});
+ assert.equal(earliest.messages[0].text,'да');
  const inquiryPosts=draftPosts;
  assert.deepEqual(await ask('А если я напишу “оплати поставщику”, деньги сразу спишутся?'),{message:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'});
  assert.match((await ask('Как работает черновик?')).message,/ожидает решения/);
