@@ -1,3 +1,4 @@
+import {chatHistory,threadId} from '../chat-history.js';
 import {chatMemory,MemoryChanged,MemoryUnavailable} from '../chat-memory.js';
 import {boundedJson,codec,exactFields} from '../guards.js';
 import {sessionStore} from '../sessions.js';
@@ -172,7 +173,14 @@ export function makeHandler(env=process.env, request=fetch){
  let store;
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
- const send=(status,data)=>{res.statusCode=status;res.end(JSON.stringify(data))};
+ let record,financialRead=false;
+ const send=async(status,data)=>{
+   if(record && status===200){
+     try{if(!await record(data,financialRead)){status=404;data={error:'Чат больше недоступен.'}}}
+     catch{data={...data,historySaved:false}}
+   }
+   res.statusCode=status;res.end(JSON.stringify(data));
+ };
  try{
  const origin=new URL(env.APP_ORIGIN);check(origin.protocol==='https:'||origin.hostname==='127.0.0.1');
  check(env.SESSION_SECRET?.length>=32);const tokens=codec(env.SESSION_SECRET);
@@ -180,7 +188,9 @@ export function makeHandler(env=process.env, request=fetch){
  let raw=req.body;if(raw===undefined){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;check(size<=8192);chunks.push(chunk)}raw=Buffer.concat(chunks).toString()}
  const body=typeof raw==='string'?JSON.parse(raw):raw;check(body&&Buffer.byteLength(JSON.stringify(body))<=8192);
  const isChat=body.action==='chat',prepare=body.action==='prepareIncoming';
- if(isChat)check((exactFields(body,['action','message']) || (exactFields(body,['action','message','requestId']) && typeof body.requestId==='string' && /^[a-f0-9-]{36}$/i.test(body.requestId)))&&typeof body.message==='string'&&body.message.trim()&&body.message.length<=1200);
+ const historyAction=['listChats','newChat','getChat'].includes(body.action);
+ if(isChat)check(Object.keys(body).every(k=>['action','message','requestId','chatId'].includes(k)) && (!Object.hasOwn(body,'chatId') || threadId(body.chatId)) && (!Object.hasOwn(body,'requestId') || (typeof body.requestId==='string' && /^[a-f0-9-]{36}$/i.test(body.requestId)))&&typeof body.message==='string'&&body.message.trim()&&body.message.length<=1200);
+ else if(historyAction)check(body.action==='getChat'?exactFields(body,['action','chatId']) && threadId(body.chatId):exactFields(body,['action']));
  else if(body.action==='editOptions')check(exactFields(body,['action','ticket']));
  else if(body.action==='replaceDraft'){
    check(exactFields(body,['action','ticket','terms']));
@@ -189,8 +199,9 @@ export function makeHandler(env=process.env, request=fetch){
  else if(prepare)check(exactFields(body,['action']));
  else check(['confirm','cancel','incoming'].includes(body.action)&&exactFields(body,['action','ticket']));
  const cookie=req.headers.cookie?.split(';').map(c=>c.trim()).find(c=>c.startsWith('vsession='))?.slice(9);
- let sid=cookie===undefined?undefined:tokens.open(cookie,'session').sid;
- const card=isChat||prepare?undefined:tokens.open(body.ticket,body.action==='incoming'?'incoming':'draft');
+ const identity=cookie===undefined?undefined:tokens.open(cookie,'session');
+ let sid=identity?.sid,until=identity?.until??Date.now()+86400000;
+ const card=isChat||prepare||historyAction?undefined:tokens.open(body.ticket,body.action==='incoming'?'incoming':'draft');
  if(card)check(card.sid===sid);
  const signal=AbortSignal.timeout(18000);
  function upstream(url,headers,body,deadline=signal){return request(url,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:deadline,redirect:'error'})}
@@ -224,15 +235,29 @@ export function makeHandler(env=process.env, request=fetch){
    return boundedJson(response,64000);
  };
  if(!session){
-   check(['chat','prepareIncoming'].includes(body.action));check(env.BANK_SERVICE_KEY?.length>=32);
+   if(body.action==='listChats')return send(200,{chats:[]});
+   if(body.chatId)return send(404,{error:'Чат не найден.'});
+   check(['chat','prepareIncoming','newChat'].includes(body.action));check(env.BANK_SERVICE_KEY?.length>=32);
    sid=randomUUID();await db.reserve?.(sid);
    session=await bankRequest('sessions',env.BANK_SERVICE_KEY,{});
    check(session.sessionId && session.sessionToken && session.proposalToken);
    await db.put(sid,session);
-   res.setHeader('Set-Cookie','vsession='+tokens.seal({sid,kind:'session',until:Date.now()+86400000})+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400'+(origin.protocol==='https:'?'; Secure':''));
+   res.setHeader('Set-Cookie','vsession='+tokens.seal({sid,kind:'session',until})+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400'+(origin.protocol==='https:'?'; Secure':''));
  }
  const bank=(path,payload,extra)=>bankRequest(path,payload===undefined?session.sessionToken:session.proposalToken,payload,extra);
- const saveMemory=isChat?await chatMemory(env,request,sid,session):null;
+ if(historyAction || (isChat && body.chatId)){
+   const history=chatHistory(env,request,sid,until);
+   if(body.action==='listChats')return send(200,{chats:await history.list()});
+   if(body.action==='newChat')return send(200,{chat:await history.create()});
+   if(body.action==='getChat'){
+     const result=await history.read(body.chatId);
+     return result?send(200,result):send(404,{error:'Чат не найден.'});
+   }
+   if(!await history.exists(body.chatId))return send(404,{error:'Чат не найден.'});
+   record=(response,read)=>history.append(body.chatId,body.requestId,body.message,response,read);
+ }
+ const memoryScope=body.chatId?sid+':'+body.chatId:sid;
+ const saveMemory=isChat?await chatMemory(env,request,memoryScope,session):null;
  async function remember(data){
    await saveMemory(data);
    session=data;
@@ -244,7 +269,7 @@ export function makeHandler(env=process.env, request=fetch){
    return send(200,{message:rows.map((p,i)=>(i+1)+'. '+p.name).join('\n')||'Список получателей пуст.'});
  }
  async function review(args,account,payee,requestId,i){
-       const draftKey=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify(['draft',sid,requestId,i])).digest('hex');
+       const draftKey=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify(['draft',memoryScope,requestId,i])).digest('hex');
        const draft=await bank('drafts',args,{'Idempotency-Key':draftKey});
        return reviewCard(draft,args,account,payee);
  }
@@ -581,6 +606,7 @@ export function makeHandler(env=process.env, request=fetch){
    return send(200,{message:'Проверьте и подтвердите каждый перевод отдельно.',drafts});
  }
  for(const {name,args,id:callId} of calls){
+ if(['accounts','transactions','status'].includes(name))financialRead=true;
  const result=await bank(name==='status'?'drafts/'+args.draftId:name==='transactions' && args.accountId?'transactions?accountId='+encodeURIComponent(args.accountId):name);
  if(!typed && calls.length===1 && name==='accounts' && wantsAccounts){
    const accounts=result.accounts;
@@ -592,7 +618,7 @@ export function makeHandler(env=process.env, request=fetch){
  const content=JSON.stringify(name==='transactions'?transactionPage(result.transactions):result);
  check(Buffer.byteLength(content)<=4000);
  messages.push({role:'tool',tool_call_id:callId,content})}}
- send(200,{message:questionFallback||'Уточните запрос, чтобы продолжить.'});
+ return send(200,{message:questionFallback||'Уточните запрос, чтобы продолжить.'});
  }catch(error){if(error instanceof MemoryUnavailable)return send(503,{code:'memory_unavailable',error:'Память диалога недоступна. Повторите поручение позже.'});
  if(error instanceof MemoryChanged)return send(409,{code:'memory_changed',error:'Поступил другой ответ. Повторите уточнение.'});
  if(error.editCode==='draft_unavailable')return send(409,{code:error.editCode,error:'Эта версия уже закрыта, изменена или истекла.'});

@@ -1,0 +1,65 @@
+import {randomUUID} from 'node:crypto';
+import {redisTransport} from './chat-memory.js';
+
+const newThread=`
+local index=cjson.decode(redis.call('HGET',KEYS[1],'index') or '[]')
+local meta=cjson.decode(ARGV[1])
+table.insert(index,1,meta)
+if #index>20 then redis.call('HDEL',KEYS[1],table.remove(index).id) end
+redis.call('HSET',KEYS[1],'index',cjson.encode(index),meta.id,'[]')
+redis.call('EXPIREAT',KEYS[1],ARGV[2])
+return 1`;
+const appendPair=`
+local raw=redis.call('HGET',KEYS[1],ARGV[1])
+if not raw then return 0 end
+local turns=cjson.decode(raw)
+local turn=cjson.decode(ARGV[2])
+for _,v in ipairs(turns) do if v.id==turn.id then return 1 end end
+table.insert(turns,turn)
+if #turns>25 then table.remove(turns,1) end
+local index=cjson.decode(redis.call('HGET',KEYS[1],'index'))
+for i,meta in ipairs(index) do
+ if meta.id==ARGV[1] then
+  table.remove(index,i)
+  if #turns==1 then meta.title=ARGV[3] end
+  meta.updatedAt=ARGV[4]
+  table.insert(index,1,meta)
+  break
+ end
+end
+redis.call('HSET',KEYS[1],'index',cjson.encode(index),ARGV[1],cjson.encode(turns))
+return 1`;
+const readThread="return {redis.call('HGET',KEYS[1],'index') or '[]',redis.call('HGET',KEYS[1],ARGV[1]) or ''}";
+export const threadId=id=>typeof id==='string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id);
+function safeText(value){
+ const text=String(value||'').replace(/[\u0000-\u001f\u007f]/g,' ').trim();
+ if(/парол|секрет|токен|password|secret|bearer|api[_ -]?key|ticket|vsession|https?:\/\/|[a-zA-Z0-9_+=/.\-]{24,}|\d{8,}/iu.test(text))return 'Сообщение скрыто.';
+ if(/баланс|остаток|квитанци|реквизит|balanceMinor|receipt/i.test(text) && /\d/.test(text))return 'Сведения о счёте скрыты.';
+ return text.slice(0,600);
+}
+export function chatHistory(env,request,sid,until){
+ const {command}=redisTransport(env,request);
+ const key='vadarod:history:v1:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+sid;
+ return {
+   async list(){return JSON.parse(await command(['HGET',key,'index'],16384)||'[]')},
+   async create(){
+     const chat={id:randomUUID(),title:'Новый чат',updatedAt:new Date().toISOString()};
+     await command(['EVAL',newThread,1,key,JSON.stringify(chat),Math.floor(until/1000)]);
+     return chat;
+   },
+   async exists(id){return await command(['HEXISTS',key,id])===1},
+   async read(id){
+     const [index,raw]=await command(['EVAL',readThread,1,key,id],262144);
+     if(!raw)return null;
+     const chat=JSON.parse(index).find(c=>c.id===id);
+     if(!chat)return null;
+     return {chat,messages:JSON.parse(raw).flatMap(t=>[{role:'user',text:t.user},{role:'assistant',text:t.assistant}])};
+   },
+   async append(id,requestId,message,response,financialRead){
+     const user=safeText(message);
+     const assistant=response.draft||response.drafts?'Подготовлен учебный черновик.':response.receipt?'Квитанция учебной операции.':response.accounts||financialRead?'Показаны сведения учебного банка.':safeText(response.message);
+     const turn={id:requestId||randomUUID(),user,assistant};
+     return await command(['EVAL',appendPair,1,key,id,JSON.stringify(turn),user.slice(0,60)||'Новый чат',new Date().toISOString()])===1;
+   }
+ };
+}
