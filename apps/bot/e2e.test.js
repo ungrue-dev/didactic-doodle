@@ -118,12 +118,20 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.deepEqual([draft.status,draft.payeeId,draft.accountId,draft.amountMinor],['pending','p0','usd',10000]);
  }
  const beforeMismatch=draftPosts;
- for(const amount of ['42 USD','42,50 USD','десять USD','USD','10 либо 20 USD','1 010,00 USD','примерно 10 USD','- 10 USD']){
+ for(const amount of ['десять USD','USD','10 либо 20 USD','примерно 10 USD','- 10 USD','0 USD','10 000 001 USD','42,001 USD']){
    assert.match((await ask('Тест '+amount+' получателю p0')).message,/точную сумму/);
  }
- assert.match((await ask('Переведи получателю p1 7 BYN с резервного; получателю p2 19 USD с валютного')).message,/точную сумму/);
+ assert.match((await ask('Переведи получателю p1 7 BYN с резервного; получателю p2 19 или 20 USD с валютного')).message,/точную сумму/);
  assert.match((await ask('Переводы два с основного получателю p0 1 BYN; получателю p1 2 BYN')).message,/Уточните счёт/);
  assert.equal(draftPosts,beforeMismatch);
+ for(const [amount,minor] of [['42 USD',4200],['42,50 USD',4250],['1 010,00 USD',101000]]){
+   const posts=draftPosts;
+   const {draft}=await ask('Тест '+amount+' получателю p0');
+   assert.deepEqual([draft.amountMinor,draft.currency,draft.status],[minor,'USD','pending']);
+   assert.equal(draftPosts,posts+1);
+ }
+ const corrected=await ask('Переведи получателю p1 7 BYN с резервного; получателю p2 19 USD с валютного');
+ assert.deepEqual(corrected.drafts.map(x=>[x.draft.amountMinor,x.draft.currency,x.draft.status]),[[700,'BYN','pending'],[1900,'USD','pending']]);
  assert.equal((await ask('Тест 10,00 USD получателю p0')).draft.amountMinor,1000);
  const list=await ask('Список получателей');assert.match(list.message,/^1\..+\n2\./);
  const directoryQuestion='кому ты можешь перевести деньги?';

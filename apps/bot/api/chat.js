@@ -109,7 +109,7 @@ function groundedRecipient(clause,payees,contextId){
  }
  return undefined;
 }
-function amountMatches(clause,args,payee){
+function explicitAmountMinor(clause,currency,payee){
  // Remove directory numbers before interpreting monetary terms.
  const entry=shortName(payee.name);
  const forms=Object.keys(categoryForms).filter(form=>categoryForms[form]===entry?.category);
@@ -121,12 +121,14 @@ function amountMatches(clause,args,payee){
  text=text.replace(/(?:^|\s)\d+-му(?=\s)/giu,' ');
  const money=/(?<![\p{L}\d.,+\-−])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(USD|BYN|доллар(?:ов|а)?|рублей|рубля|рубль)(?![\p{L}\d])/giu;
  const matches=[...text.matchAll(money)];
- if(matches.length!==1)return false;
+ if(matches.length!==1)return undefined;
  const rest=text.replace(money,' ').replace(/(?<![\p{L}\d])p\d+(?![\p{L}\d])/giu,' ');
- if(/[\d+−]/u.test(rest) || /(?:^|\s)[-–—](?=\s|$)/u.test(rest) || /(?:^|\s)(?:от|до|около|примерно|приблизительно|максимум|минимум|больше|меньше|плюс|минус|тысяч[аи]?|миллион[а-я]*)(?=\s|$)/iu.test(rest))return false;
+ if(/[\d+−]/u.test(rest) || /(?:^|\s)[-–—](?=\s|$)/u.test(rest) || /(?:^|\s)(?:от|до|около|примерно|приблизительно|максимум|минимум|больше|меньше|плюс|минус|тысяч[аи]?|миллион[а-я]*)(?=\s|$)/iu.test(rest))return undefined;
  const [,whole,fraction='',unit]=matches[0];
- return Number(whole.replace(/\s/g,''))*100+Number(fraction.padEnd(2,'0'))===args.amountMinor &&
-   (/^(?:usd|доллар)/iu.test(unit)?'USD':'BYN')===args.currency;
+ const amount=Number(whole.replace(/\s/g,''))*100+Number(fraction.padEnd(2,'0'));
+ if((/^(?:usd|доллар)/iu.test(unit)?'USD':'BYN')!==currency || !Number.isSafeInteger(amount) ||
+    amount<proposal.amountMinor.minimum || amount>proposal.amountMinor.maximum)return undefined;
+ return amount;
 }
 function transactionPage(records){
  const page={transactions:[],omitted:records.length};
@@ -341,15 +343,16 @@ export function makeHandler(env=process.env, request=fetch){
    }
    const clauses=terms.split(/;|\n|\s+и\s+/iu);
    if(clauses.length!==calls.length)return send(200,{message:clarify});
-   const amountsMatch=calls.every(({args},i)=>amountMatches(clauses[i],args,recipients[i]));
+   const amounts=calls.map(({args},i)=>explicitAmountMinor(clauses[i],args.currency,recipients[i]));
+   const amountsValid=amounts.every(Number.isSafeInteger);
    if(shared){
      // Only inherit the header for amount/currency/source lines with no other recipient text.
      const line=/^\s*(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:BYN|USD|доллар(?:ов|а)?|рублей|рубля|рубль)\s+(?:с|со)\s+(?:(?:сч[её]та)\s+)?(?:основн(?:ой|ого)|резервн(?:ый|ого)|валютн(?:ый|ого)|main|reserve|usd)(?:\s+сч[её]та)?\s*[.!]?\s*$/iu;
      if(calls.some(({args},i)=>shared!==args.payeeId || !line.test(clauses[i])))return send(200,{message:clarify});
     }else if(calls.some((c,i)=>groundedRecipient(clauses[i],payees,target)!==c.args.payeeId)){
-     return send(200,{message:amountsMatch?clarify:'Уточните получателя из справочника и точную сумму с валютой.'});
+     return send(200,{message:amountsValid?clarify:'Уточните получателя из справочника и точную сумму с валютой.'});
    }
-   if(!amountsMatch)return send(200,{message:'Уточните точную сумму цифрами и валюту каждого перевода.'});
+   if(!amountsValid)return send(200,{message:'Уточните точную сумму цифрами и валюту каждого перевода.'});
    const names={main:/основн|\bmain\b/iu,reserve:/резервн|\breserve\b/iu,usd:/валютн|долларов.*сч[её]т/iu,archive:/архивн|\barchive\b/iu};
    const explicit=text=>accounts.filter(a=>names[a.id]?.test(text));
    const header=group && /^(?:(?:два|три|2|3)\s+перевода|переводы\s+(?:два|три))\s+(?:с|со)\s+(?:сч[её]та\s+)?(?:основного|резервного|валютного|архивного)(?:\s+сч[её]та)?$/iu.test(group[1].trim())?group[1]:'';
@@ -372,7 +375,7 @@ export function makeHandler(env=process.env, request=fetch){
    const drafts=[];
    for(const [i,{args}] of calls.entries()){
      try{
-       drafts.push(await review(args,accounts.find(a=>a.id===args.accountId),recipients[i],requestId,i));
+       drafts.push(await review({...args,amountMinor:amounts[i]},accounts.find(a=>a.id===args.accountId),recipients[i],requestId,i));
      }catch{
        return send(200,{drafts,message:'Не удалось проверить черновик №'+(i+1)+'. Подготовка остановлена. Проверено: '+drafts.length+' из '+calls.length+'. Деньги не списаны.'});
      }
