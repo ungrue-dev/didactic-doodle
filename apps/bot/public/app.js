@@ -158,9 +158,9 @@ historyUI=installHistory({
  activate(messages,error){
    log.replaceChildren();input.value='';
    for(const message of messages){
-     const row=add(log,'article','');
+     const row=add(log,'article','');row.className='archived';
      if(message.role==='assistant')markdown(row,message.text);
-     else {row.textContent=message.text;row.className='mine'}
+     else {row.textContent=message.text;row.classList.add('mine')}
    }
    if(error)notifyError(error);
    document.querySelector('[data-view=chat]').click();scroll();
@@ -178,12 +178,12 @@ form.onsubmit=async event=>{
  sending.add(chatId);updateComposer();input.value='';
  document.querySelector('#intro').hidden=true;
  add(log,'article',message).className='mine';
- const line=add(log,'article','Проверяю…');scroll();
+ const line=add(log,'article','Проверяю…');line.className='waiting';scroll();
  const work=(async()=>{
    try{
      const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID()});
      if(line.isConnected){
-       markdown(line,d.message||'');line.classList.add('answer');
+       markdown(line,d.message||'');line.className='answer';
        if(d.draft)card(d);else if(Array.isArray(d.drafts))d.drafts.forEach(draft=>card(draft));
      }
      if(d.historySaved===false){
@@ -195,7 +195,7 @@ form.onsubmit=async event=>{
      }
      await historyUI.changed();
    }catch(error){
-     line.textContent=error.message;historyUI.failed(chatId,error.message);
+     line.classList.remove('waiting');line.textContent=error.message;historyUI.failed(chatId,error.message);
      if(line.isConnected && historyUI.id===chatId && !input.value)input.value=message;
    }finally{
      sending.delete(chatId);updateComposer();

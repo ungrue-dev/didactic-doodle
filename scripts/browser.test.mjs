@@ -252,15 +252,14 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const click = text => '[...document.querySelectorAll("button")].reverse().find(b=>!b.disabled && b.textContent==='+JSON.stringify(text)+').click()'
   const confirmed=await perform(click('Подтвердить'))
   await waitFor('Boolean(document.querySelector("dialog[open]"))')
-  assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog")).animationName'),motion==='reduce'?'none':'appear')
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog")).animationName'),'appear')
   for (const preference of ['reduce', 'no-preference']) {
     await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:preference}]})
     const styles=await evaluate(`['dialog[open]','#log .answer','#log aside'].map(selector=>{
       const style=getComputedStyle(document.querySelector(selector))
       return [style.animationName,style.animationDuration]
     })`)
-    assert.deepEqual(styles,preference==='reduce' ? Array(3).fill(['none','0s'])
-      : [['appear','0.22s'],['message-arrival','0.15s'],['message-arrival','0.15s']])
+    assert.deepEqual(styles,[['appear','0.22s'],['message-arrival','0.15s'],['message-arrival','0.15s']])
     if(preference==='no-preference'){
       assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog")).getPropertyValue("--receipt-y").trim()'),kind==='mobile'?'18px':'0px')
     }
@@ -306,7 +305,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
       return {below:yes.top>=heading.bottom,apart:no.left>=yes.right||no.top>=yes.bottom,
         fits:Math.max(yes.right,no.right)<=innerWidth,focus:document.activeElement.textContent,enter:getComputedStyle(card).animationName};
     })()`)
-    assert.deepEqual(layout,{below:true,apart:true,fits:true,focus:'Отклонить',enter:motion==='reduce'?'none':'message-arrival'})
+    assert.deepEqual(layout,{below:true,apart:true,fits:true,focus:'Отклонить',enter:'message-arrival'})
     await evaluate('document.activeElement.click()')
     await waitFor('document.activeElement.id==="incoming" && !document.querySelector(".income-actions")')
   }
@@ -321,6 +320,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('document.querySelector("#income-amount").textContent'),'+'+money)
   assert.equal(await evaluate('document.querySelector("#income-announcement[role=status]").textContent'),'Учебное поступление зачислено, '+money)
   // The receipt plays once at both desktop and mobile motion settings.
+  for(const preference of ['no-preference','reduce']){
+  await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:preference}]})
   const frames=await evaluate(`(()=>{
     const notice=document.querySelector('#income-notice');
     const tracks=notice.getAnimations({subtree:true});
@@ -336,6 +337,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.ok(frames[1].ring>0 && frames[1].ring<1 && frames[1].check===1)
   assert.ok(frames[1].amount>frames[1].actions)
   assert.deepEqual(frames[2],{y:0,ring:0,check:0,amount:1,actions:1})
+  }
+  await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:motion}]})
   async function verifyIncomeReceipt(){
     await waitFor('document.querySelector("dialog[open]")')
     assert.equal(await evaluate('document.querySelector("dialog h2").textContent'),money)

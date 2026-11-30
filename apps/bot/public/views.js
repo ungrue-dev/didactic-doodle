@@ -40,7 +40,7 @@ export function markdown(parent,text){
 export function installViews(openReceipt){
   const panel=document.querySelector('#activity'),intro=document.querySelector('#intro'),log=document.querySelector('#log');
   const tabs=[...document.querySelectorAll('[data-view]')];
-  let version=0;
+  let version=0,entrance;
   async function select(view){
     const current=++version,chat=view==='chat';
     for(const button of tabs){
@@ -49,6 +49,9 @@ export function installViews(openReceipt){
     }
     panel.hidden=chat;log.hidden=!chat;intro.hidden=!chat||Boolean(log.children.length);
     document.querySelector('footer').hidden=!chat;document.querySelector('#incoming').hidden=!chat;
+    entrance?.cancel();
+    const surface=chat?(intro.hidden?log:intro):panel;
+    entrance=surface.animate([{opacity:.65},{opacity:1}],{duration:180,easing:'ease-out'});
     if(chat){document.querySelector('#msg').focus();return}
     panel.replaceChildren();
     const title=element(panel,'h1',tabs.find(b=>b.dataset.view===view).textContent);

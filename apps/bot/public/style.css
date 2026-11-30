@@ -31,13 +31,10 @@ footer form:has(#msg:focus-visible){border-color:#686b77}
    https://creativecommons.org/licenses/by/4.0/
    The 150ms ease-in-out button transition becomes a 6px message/card entrance.
    Receipts travel 18px from their opening edge over 220ms. */
-@media (prefers-reduced-motion: no-preference) {
-  #log .mine, #log .answer, #log aside { animation: message-arrival 150ms ease-in-out; }
-  dialog[open] { --receipt-x: 18px; --receipt-y: 0px; animation: appear 220ms ease-in-out; }
-  @media (max-width: 480px) {
-    dialog[open] { --receipt-x: 0px; --receipt-y: 18px; }
-  }
-}
+:root{--motion-quick:150ms;--motion-panel:220ms;--motion-ease:cubic-bezier(.2,.75,.23,1)}
+#log .mine:not(.archived),#log .answer,#log aside{animation:message-arrival var(--motion-quick) var(--motion-ease)}
+dialog[open]{--receipt-x:18px;--receipt-y:0px;animation:appear var(--motion-panel) var(--motion-ease)}
+@media(max-width:480px){dialog[open]{--receipt-x:0px;--receipt-y:18px}}
 @keyframes message-arrival {
   from { opacity: .65; transform: translateY(6px); }
 }
@@ -56,10 +53,8 @@ footer form:has(#msg:focus-visible){border-color:#686b77}
 .income-actions{display:flex;flex-wrap:wrap;gap:8px}
 .income-actions button{margin:0;min-height:44px}
 @media(max-width:480px){.income-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(9em,100%),1fr))}}
-@media(prefers-reduced-motion:no-preference){
-  .income-actions button{transition:transform 150ms ease-in-out}
-  .income-actions button:active:not(:disabled){transform:translateY(1px)}
-}
+.income-actions button{transition:transform var(--motion-quick) var(--motion-ease)}
+.income-actions button:active:not(:disabled){transform:translateY(1px)}
 
 aside,dialog,#activity{font-variant-numeric:tabular-nums}
 
@@ -140,3 +135,11 @@ header button:focus-visible { outline: 2px solid #a30744; outline-offset: 2px }
 @keyframes income-arrival{from{opacity:.2;transform:translateY(18px)}to{opacity:1;transform:translateY(0)}}
 @keyframes income-stroke{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
 @keyframes income-detail{from{opacity:.45;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+
+header nav button,#thread-list button{transition:background-color var(--motion-quick),color var(--motion-quick)}
+#rail-slot{animation:rail-entry var(--motion-panel) var(--motion-ease)}
+dialog.thread-drawer[open]{animation:rail-entry var(--motion-panel) var(--motion-ease)}
+@keyframes rail-entry{from{opacity:.65;transform:translateX(-12px)}}
+#activity>ul,.draft-editor form{animation:message-arrival var(--motion-quick) var(--motion-ease)}
+.waiting::after{content:'';display:inline-block;width:5px;height:5px;margin-inline-start:6px;border-radius:50%;background:#a30744;vertical-align:middle;animation:activity-breathe 1s ease-in-out infinite alternate}
+@keyframes activity-breathe{from{opacity:.4;transform:scale(.8)}to{opacity:.9;transform:scale(1)}}
