@@ -33,6 +33,9 @@ function editDraft(el,d,edit,options){
  dialog.className='draft-editor';
  dialog.setAttribute('aria-label','Изменить черновик');
  add(dialog,'h2','Изменить черновик');
+ const original=d.draft;
+ const value=new Intl.NumberFormat('ru-RU',{style:'currency',currency:original.currency}).format(original.amountMinor/100);
+ add(dialog,'p',original.payeeName+' · '+value+' · № '+original.id.slice(-8));
  const editor=add(dialog,'form','');
  function field(label,tag){
    const wrapper=add(editor,'label',label);
@@ -69,7 +72,7 @@ function editDraft(el,d,edit,options){
    for(const node of [amount,account,payee,save,back])node.disabled=true;
    try{
      const next=await post({action:'replaceDraft',ticket:d.ticket,terms:attempt});
-     dialog.close();el.replaceChildren();card(next,el);
+     dialog.close();el.replaceChildren();card(next,el,'Изменённый перевод — проверьте условия');
      const title=el.querySelector('strong');title.tabIndex=-1;title.focus();
    }catch(error){
      if(error.code==='draft_unavailable'){dialog.close();el.replaceChildren();const note=add(el,'p',error.message);note.tabIndex=-1;note.focus();return}
@@ -94,9 +97,9 @@ function editDraft(el,d,edit,options){
  };
  dialog.showModal();amount.focus();
 }
-function card(d,el=add(log,'aside','')){add(el,'strong','Учебный перевод');show(el,d.draft);
- for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){const b=add(el,'button',label);b.onclick=async()=>{const buttons=[...el.querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);try{const r=await post({action,ticket:d.ticket});add(el,'strong',action==='confirm'?'Квитанция':'Отмена');if(action==='confirm'){openReceipt(r.receipt,d.draft)}else show(el,r.receipt)}catch(e){add(el,'p',e.message);buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x===buttons[0]);if(e.code==='insufficient_funds')input.focus()}scroll()} }
+function card(d,el=add(log,'aside',''),heading='Учебный перевод'){add(el,'strong',heading);show(el,d.draft);
  const edit=add(el,'button','Изменить');
+ for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){const b=add(el,'button',label);b.dataset.action=action;b.onclick=async()=>{const buttons=[...el.querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);try{const r=await post({action,ticket:d.ticket});add(el,'strong',action==='confirm'?'Квитанция':'Отмена');if(action==='confirm'){el.replaceChildren();add(el,'strong','Перевод выполнен');add(el,'p','После подтверждения изменить платёж нельзя.');openReceipt(r.receipt,d.draft)}else show(el,r.receipt)}catch(e){add(el,'p',e.message);buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x.dataset.action==='confirm');if(e.code==='insufficient_funds')input.focus()}scroll()} }
  edit.onclick=async()=>{
    const buttons=[...el.querySelectorAll('button')],prior=buttons.map(b=>b.disabled);
    buttons.forEach(b=>b.disabled=true);
@@ -105,8 +108,9 @@ function card(d,el=add(log,'aside','')){add(el,'strong','Учебный пере
      buttons.forEach((b,i)=>b.disabled=prior[i]);
      editDraft(el,d,edit,options);
    }catch(error){
-     if(error.code!=='draft_unavailable')buttons.forEach((b,i)=>b.disabled=prior[i]);
-     add(el,'p',error.message);
+     if(error.code==='draft_unavailable')el.replaceChildren();
+     else buttons.forEach((b,i)=>b.disabled=prior[i]);
+     const note=add(el,'p',error.message);note.setAttribute('role','status');note.tabIndex=-1;note.focus();
    }
  };
 }
@@ -118,10 +122,25 @@ document.querySelector('#incoming').onclick=async e=>{
  const b=e.currentTarget;b.disabled=true;
  try{
    const {ticket}=await post({action:'prepareIncoming'});const box=add(log,'aside','');
+   box.className='income-card';box.setAttribute('aria-label','Демо-поступление');
    add(box,'strong','Сгенерировать учебное поступление?');
-   const yes=add(box,'button','Сгенерировать'),no=add(box,'button','Отклонить');
-   no.onclick=()=>box.remove();
-   yes.onclick=async()=>{yes.disabled=no.disabled=true;try{const r=await post({action:'incoming',ticket});show(box,r.receipt)}catch(e){add(box,'p',e.message);yes.disabled=no.disabled=false}scroll()};
+   const actions=add(box,'div','');actions.className='income-actions';
+   const yes=add(actions,'button','Сгенерировать'),no=add(actions,'button','Отклонить');
+   yes.dataset.action='generate';
+   const status=add(box,'div','');status.setAttribute('role','status');
+   no.onclick=()=>{box.remove();b.focus()};
+   yes.onclick=async()=>{
+     yes.disabled=no.disabled=true;box.setAttribute('aria-busy','true');
+     try{
+       const r=await post({action:'incoming',ticket});
+       box.querySelector('strong').textContent='Учебное поступление зачислено';
+       actions.remove();status.replaceChildren();show(status,r.receipt);
+       status.tabIndex=-1;status.focus();box.classList.add('income-complete');
+     }catch(e){status.textContent=e.message;yes.disabled=no.disabled=false;yes.focus()}
+     finally{box.removeAttribute('aria-busy')}
+     box.scrollIntoView({block:'nearest'});
+   };
+   no.focus();
    scroll();
  }catch(e){add(log,'p',e.message);scroll()}finally{b.disabled=false}
 };

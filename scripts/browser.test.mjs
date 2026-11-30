@@ -186,21 +186,26 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const rejected=await perform(click('Отклонить'))
   assert.equal(await evaluate('responses['+rejected+'].data.receipt.status'),'cancelled')
   assert.equal(await balance(),first-7500)
-  if(kind==='desktop')for(const [w,h] of [[1280,720],[1600,900],[1024,576]]){
-    await command('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:1,mobile:false})
-    await perform('document.querySelector("#incoming").focus();document.querySelector("#incoming").click()')
-    await waitFor('[...document.querySelectorAll("aside button")].some(b=>b.textContent==="Сгенерировать" && !b.disabled)')
-    console.log('income baseline',w,h,await evaluate(`(()=>{
-      const box=[...document.querySelectorAll('aside')].at(-1);
-      const rect=n=>{let r=n.getBoundingClientRect();return [Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)]};
-      return {heading:rect(box.querySelector('strong')),buttons:[...box.querySelectorAll('button')].map(rect),focus:document.activeElement.id}
-    })()`))
-    await evaluate(`const cancelIncome=[...document.querySelectorAll('aside')].at(-1).querySelectorAll('button')[1];cancelIncome.focus();cancelIncome.click()`.replace('const cancelIncome','var cancelIncome'))
-    console.log('income focus after cancel',await evaluate('document.activeElement.localName'))
+  const sizes=kind==='desktop'?[[1280,720],[1600,900],[1024,576]]:[[390,844],[320,640]]
+  for(const [w,h] of sizes){
+    await command('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:1,mobile:kind==='mobile'})
+    await perform('document.querySelector("#incoming").click()')
+    await waitFor('document.querySelector(".income-actions")')
+    const layout=await evaluate(`(()=>{
+      const card=document.querySelector(".income-card"),heading=card.querySelector("strong").getBoundingClientRect();
+      const [yes,no]=[...card.querySelectorAll("button")].map(b=>b.getBoundingClientRect());
+      return {below:yes.top>=heading.bottom,apart:no.left>=yes.right||no.top>=yes.bottom,
+        fits:Math.max(yes.right,no.right)<=innerWidth,focus:document.activeElement.textContent,enter:getComputedStyle(card).animationName};
+    })()`)
+    assert.deepEqual(layout,{below:true,apart:true,fits:true,focus:'Отклонить',enter:motion==='reduce'?'none':'message-arrival'})
+    await evaluate('document.activeElement.click()')
+    await waitFor('document.activeElement.id==="incoming" && !document.querySelector(".income-actions")')
   }
   await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:kind==='mobile'})
   await perform('document.querySelector("#incoming").click()')
   const credit=await perform(click('Сгенерировать'))
+  await waitFor('document.querySelector(".income-complete [role=status]")===document.activeElement')
+  assert.equal(await evaluate('getComputedStyle(document.activeElement).animationName'),motion==='reduce'?'none':'message-arrival')
   const amount=await evaluate('responses['+credit+'].data.receipt.amountMinor')
   assert.ok(Number.isSafeInteger(amount) && amount>0)
   assert.equal(await balance(),first-7500+amount)
@@ -240,8 +245,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     await waitFor('[...document.querySelectorAll("#activity li")].some(li=>li.textContent.includes("usd") && /USD|\\$/.test(li.textContent))')
   }
   await view('chat')
-  // Exercise replacement UI against the agreed contract until the bank branch lands.
-  await chat('Два перевода с основного: получателю p0 10 BYN и получателю p1 20 BYN')
+  // Drop only the first reply after the actual isolated bank commits the replacement.
+  const editBatch=await chat('Два перевода с основного: получателю p0 10 BYN и получателю p1 20 BYN')
   await perform(click('Изменить'))
   await waitFor('document.querySelector(".draft-editor[open]")')
   await evaluate(`const editor=document.querySelector(".draft-editor");
@@ -251,8 +256,9 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     window.fetch=async(url,init)=>{
       if(url!=='/api/chat' || JSON.parse(init.body).action!=='replaceDraft')return previousFetch(url,init);
       const body=JSON.parse(init.body);window.editAttempts.push(body);
+      const reply=await previousFetch(url,init);if(!reply.ok)return reply;
       if(editAttempts.length===1)throw Error('fixture interrupted response');
-      return Response.json({draft:{id:'revision-fixture',...body.terms,status:'pending',accountName:'Валютный счёт',payeeName:payee.selectedOptions[0].textContent},ticket:'fixture-new-ticket'})
+      return reply
     };
     editor.querySelector('form').requestSubmit();true`)
   await waitFor('document.querySelector(".draft-editor [role=status]").textContent.includes("неизвестен")')
@@ -263,5 +269,16 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.deepEqual(attempts[0].terms,{accountId:'usd',currency:'USD',payeeId:'p2',amountMinor:1234})
   assert.ok(await evaluate('document.activeElement.closest("aside").textContent.includes("12,34")'))
   assert.equal(await evaluate('[...document.querySelectorAll("aside button")].filter(b=>!b.disabled && b.textContent==="Подтвердить").length'),2)
+  const pending=await evaluate('responses['+editBatch+'].data.drafts')
+  const revisions=await evaluate('responses.filter(r=>r.body.action==="replaceDraft").map(r=>r.data.draft.id)')
+  assert.equal(revisions.length,2);assert.equal(revisions[0],revisions[1]);assert.notEqual(revisions[0],pending[1].draft.id)
+  const termsCard=await evaluate('document.activeElement.closest("aside").textContent')
+  assert.ok(termsCard.includes(revisions[0]) && termsCard.includes("USD") && termsCard.includes("p2"))
+  assert.ok(await evaluate('[...document.querySelectorAll("aside")].some(el=>el.textContent.includes('+JSON.stringify(pending[0].draft.id)+') && el.querySelector("button[data-action=confirm]:enabled"))'))
+  await perform(click('Подтвердить'))
+  await waitFor('document.querySelector("dialog[open]")')
+  assert.match(await evaluate('document.querySelector("dialog h2").textContent'),/12,34/)
+  await evaluate(click('Закрыть'))
+  assert.ok(await evaluate('document.querySelector("aside:last-of-type").textContent.includes("После подтверждения изменить платёж нельзя")'))
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
 })
