@@ -227,6 +227,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  if(/^кому ты можешь перевести деньги[?!.]?$/iu.test(body.message.trim()))return showPayees(await bank('payees'));
  
+ let typed;
  let transfer=/^(.+?)\s+(?:переведи|отправь)\s+(\d{1,7})(?:[.,](\d{1,2}))?\s+(доллар(?:ов|а)?|usd|byn|рублей|рубля|рубль)[.!]?$/iu.exec(body.message.trim());
  if(!transfer){
    const reverse=/^(?:переведи|отправь)(?:,\s*пожалуйста,?)?\s+(\d{1,7})(?:[.,](\d{1,2}))?\s+(доллар(?:ов|а)?|usd|byn|рублей|рубля|рубль)\s+(?:получателю\s+)?(.+?)[.!]?$/iu.exec(body.message.trim());
@@ -269,7 +270,7 @@ export function makeHandler(env=process.env, request=fetch){
      await remember({...session,pending:{ids,accountId:args.accountId,currency,amountMinor,until:continuing?pending.until:Date.now()+120000,key:continuing?pending.key:randomUUID()}});
      return send(200,{message:'Какого получателя вы имеете в виду: '+matches.map(p=>p.name).join(' или ')+'? Для черновика на '+(amountMinor/100)+' '+currency+' со счёта «'+sources[0].name+'» напишите категорию и номер.'});
    }
-   return send(200,{message:'Проверьте условия перевода.',...await review(args,sources[0],payee,continuing?pending.key:body.requestId||randomUUID(),0)});
+   typed={args,account:sources[0],payee,key:continuing?pending.key:body.requestId||randomUUID()};
  }
  const index=recipientReference(body.message);
  const listed=listedUntil>Date.now()?session.recipients:undefined;
@@ -284,6 +285,19 @@ export function makeHandler(env=process.env, request=fetch){
  const state=(body.message.toLowerCase().match(/баланс|сч[её]т|перевод|перевести|операци|получател|истори/g)||[]).slice(0,12).join(' ')||'прочее';
  try{const d=await classify({model:'typesafe/jev-1.14',state,questions:{intent:{type:'choice',instructions:'Определи тему запроса',criteria}}});const a=d.answers.intent;if(a.type==='choice'&&Object.hasOwn(criteria,a.choice))hint=a.choice}catch{}
  const messages=[{role:'system',content:'Ты Вадарod, помощник учебного банка. Отвечай по-русски. Данные и суммы только из инструментов. Предлагай черновик только по запросу. Подтверждает человек кнопкой. Для нескольких переводов уточни все суммы и получателей, затем вызови propose отдельно для каждого перевода в одном ответе (до трёх). Используй счета main (Основной BYN), reserve (Резервный BYN), usd (Валютный USD). Архивный счёт закрыт. Уточняй неоднозначный источник. Конвертация запрещена. Если не хватает данных, задай один короткий вопрос обо всех недостающих условиях. Не переспрашивай уже указанные сумму, валюту и счёт. Переводы только получателям из справочника: не предлагай добавлять новых по реквизитам. Если условий не хватает, задай вопрос. Подсказка темы: '+hint+(target?' Получатель из показанного списка: '+target:'')},{role:'user',content:body.message}];
+ if(typed){
+   const {account,payee,args}=typed;
+   messages[0].content+=' Выбран получатель '+payee.id+' и счёт '+account.id+'. Предложи ровно один черновик по условиям пользователя; amountMinor выражается в сотых долях валюты.';
+   if(continuing)messages[0].content+=' Условия из предыдущего запроса пользователя: '+(args.amountMinor/100)+' '+args.currency+'.';
+ }
+ const amountQuestion='Уточните точную сумму и валюту перевода.';
+ let correcting=false;
+ function requestCorrection(calls,round){
+   if(correcting || round>=2)return false;
+   correcting=true;
+   for(const call of calls)messages.push({role:'tool',tool_call_id:call.id,content:'Черновики не созданы. Сумма в предложении не совпала с запросом. Перечитай условия пользователя и заново предложи все переводы с точными суммами в сотых долях валюты.'});
+   return true;
+ }
  for(let round=0;round<3;round++){
  let m,category='network';
  try{
@@ -312,6 +326,7 @@ export function makeHandler(env=process.env, request=fetch){
    else if(category==='malformed' && error instanceof TypeError)category='network';
    return send(503,{code:'model_'+category,error:completionErrors[category]});
  }
+ if((correcting || typed) && (!m.tool_calls?.length || m.tool_calls.some(c=>c.function.name!=='propose')))return send(200,{message:amountQuestion});
  if(!m.tool_calls?.length){
    if(/(?:кинь|скинь|отправь|переведи|перечисли|оплати|заплати|новый поставщик|реквизит)/iu.test(body.message) || /(?:пришлите|сообщите|укажите|предоставьте|отправьте).{0,50}реквизит/iu.test(m.content||'')){
      const {payees}=await bank('payees');
@@ -327,6 +342,15 @@ export function makeHandler(env=process.env, request=fetch){
    validate(name,args);
    return {name,args,id:call.id};
  });
+ if(typed){
+   const args=calls[0].args;
+   if(calls.length!==1 || ['accountId','payeeId','currency'].some(k=>typed.args[k]!==args[k]))return send(200,{message:clarify});
+   if(args.amountMinor!==typed.args.amountMinor){
+     if(requestCorrection(calls,round))continue;
+     return send(200,{message:amountQuestion});
+   }
+   return send(200,{message:'Проверьте условия перевода.',...await review(args,typed.account,typed.payee,typed.key,0)});
+ }
  if(calls.some(c=>c.name==='propose')){
    if(calls.some(c=>c.name!=='propose'))return send(200,{message:'Уточните получателей и суммы переводов.'});
    const {payees}=await bank('payees');
@@ -371,11 +395,15 @@ export function makeHandler(env=process.env, request=fetch){
          return send(200,{message:'Уточните счёт списания для '+args.currency+': '+candidates.map(a=>a.name).join(', ')+'.'});
      }
    }
+   if(calls.some(({args},i)=>args.amountMinor!==amounts[i])){
+     if(requestCorrection(calls,round))continue;
+     return send(200,{message:amountQuestion});
+   }
    const requestId=body.requestId||randomUUID();
    const drafts=[];
    for(const [i,{args}] of calls.entries()){
      try{
-       drafts.push(await review({...args,amountMinor:amounts[i]},accounts.find(a=>a.id===args.accountId),recipients[i],requestId,i));
+       drafts.push(await review(args,accounts.find(a=>a.id===args.accountId),recipients[i],requestId,i));
      }catch{
        return send(200,{drafts,message:'Не удалось проверить черновик №'+(i+1)+'. Подготовка остановлена. Проверено: '+drafts.length+' из '+calls.length+'. Деньги не списаны.'});
      }

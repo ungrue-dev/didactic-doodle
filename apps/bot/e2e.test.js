@@ -16,7 +16,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const origin=await listen(ledger);t.after(()=>ledger.close());
  const env={BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'s'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
  let ambiguousDirectory=false;
- let draftPosts=0;
+ let draftPosts=0,completionCount=0;
  let slowJev=false,proposeWrong=false,lostConfirmation=false,transactionPage;
  const fake=async(url,o)=>{
    if(new URL(url).origin===origin){
@@ -38,6 +38,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    const user=body.messages.find(m=>m.role==='user').content;
    if(['баланс','История','История USD','Список получателей'].includes(user))assert.equal(Object.hasOwn(body,'reasoning'),false);
    if(user.includes('перевод') || user.includes('как обычно') || user.includes('сёв щас'))assert.deepEqual(body.reasoning,{effort:'low'});
+   completionCount++;
    const last=body.messages.at(-1);
    if(user==='Помоги разобраться в записях'){
      assert.deepEqual(body.reasoning,{effort:'low'});
@@ -45,6 +46,16 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      return Response.json({choices:[{message:{reasoning_details:[{type:'reasoning.encrypted',data:'private-fixture'}],tool_calls:[{id:'t',type:'function',function:{name:'accounts',arguments:'{}'}}]}}]});
    }
    const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
+   if(body.messages[0].content.includes('Выбран получатель'))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:10000});
+   if(last.role==='tool' && last.content.startsWith('Черновики не созданы.')){
+     assert(!/\d/.test(last.content));
+     if(user.includes('с резервного;')){
+       const args=[{accountId:'reserve',payeeId:'p1',currency:'BYN',amountMinor:700},{accountId:'usd',payeeId:'p2',currency:'USD',amountMinor:1900}];
+       return Response.json({choices:[{message:{tool_calls:args.map((arg,i)=>({id:'fixed'+i,function:{name:'propose',arguments:JSON.stringify(arg)}}))}}]});
+     }
+     const minor=user.includes('упорно')?1000:user.includes('1 010')?101000:user.includes('42,50')?4250:4200;
+     return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:minor});
+   }
    if(last.content.includes('с резервного;')){
      const args=[{accountId:'reserve',payeeId:'p1',amountMinor:700,currency:'BYN'},{accountId:'usd',payeeId:'p2',amountMinor:900,currency:'USD'}];
      return Response.json({choices:[{message:{tool_calls:args.map((arg,i)=>({id:'mixed'+i,type:'function',function:{name:'propose',arguments:JSON.stringify(arg)}}))}}]});
@@ -125,14 +136,19 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.match((await ask('Переводы два с основного получателю p0 1 BYN; получателю p1 2 BYN')).message,/Уточните счёт/);
  assert.equal(draftPosts,beforeMismatch);
  for(const [amount,minor] of [['42 USD',4200],['42,50 USD',4250],['1 010,00 USD',101000]]){
-   const posts=draftPosts;
+   const posts=draftPosts,rounds=completionCount;
    const {draft}=await ask('Тест '+amount+' получателю p0');
    assert.deepEqual([draft.amountMinor,draft.currency,draft.status],[minor,'USD','pending']);
-   assert.equal(draftPosts,posts+1);
+   assert.equal(draftPosts,posts+1);assert.equal(completionCount,rounds+2);
  }
+ const stuckPosts=draftPosts,stuckRounds=completionCount;
+ assert.match((await ask('Тест упорно 42 USD получателю p0')).message,/точную сумму/);
+ assert.equal(draftPosts,stuckPosts);assert.equal(completionCount,stuckRounds+2);
  const corrected=await ask('Переведи получателю p1 7 BYN с резервного; получателю p2 19 USD с валютного');
  assert.deepEqual(corrected.drafts.map(x=>[x.draft.amountMinor,x.draft.currency,x.draft.status]),[[700,'BYN','pending'],[1900,'USD','pending']]);
+ const validRounds=completionCount;
  assert.equal((await ask('Тест 10,00 USD получателю p0')).draft.amountMinor,1000);
+ assert.equal(completionCount,validRounds+1);
  const list=await ask('Список получателей');assert.match(list.message,/^1\..+\n2\./);
  const directoryQuestion='кому ты можешь перевести деньги?';
  const directory=await ask(directoryQuestion);
