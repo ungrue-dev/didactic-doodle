@@ -40,6 +40,11 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    if(user.includes('перевод') || user.includes('как обычно') || user.includes('сёв щас'))assert.deepEqual(body.reasoning,{effort:'low'});
    completionCount++;
    const last=body.messages.at(-1);
+   if(user==='Как работает черновик?'){
+     assert.match(body.messages[0].content,/«да» не отправляет/);
+     assert.match(body.tools.find(t=>t.function.name==='propose').function.description,/для проверки человеком/);
+     return Response.json({choices:[{message:{content:'Черновик ожидает решения. Деньги будут отправлены после подтверждения кнопкой.'}}]});
+   }
    if(user==='Помоги разобраться в записях'){
      assert.deepEqual(body.reasoning,{effort:'low'});
      if(last.role==='tool'){assert.equal(body.messages.at(-2).reasoning_details[0].data,'private-fixture');return Response.json({choices:[{message:{content:'Готово'}}]})}
@@ -114,6 +119,9 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const ask=async(message,cookie=a.cookie)=>(await post({action:'chat',message},cookie)).json();
  slowJev=true;const started=Date.now();assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);assert(Date.now()-started<5000);
  assert.deepEqual(await ask('Помоги разобраться в записях'),{message:'Готово'});
+ const inquiryPosts=draftPosts;
+ assert.match((await ask('Как работает черновик?')).message,/ожидает решения/);
+ assert.equal(draftPosts,inquiryPosts);
  const prior=draftPosts;
  for(const msg of ['слушай кинь пж 13 рублей с резервного, как обычно','кинь 13 BYN с резервного в ООО «Космоогурец»','13 BYN с резервного получателю p0 или получателю p1','кинь 13 BYN с резервного в ООО Космоогурец. Реквизитов у меня нет.']){
    const r=await ask(msg);assert.match(r.message,/только получателю из этого списка/);assert(!r.ticket && !r.draft && !r.drafts);
