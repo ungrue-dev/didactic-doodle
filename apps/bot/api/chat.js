@@ -162,7 +162,7 @@ export function makeHandler(env=process.env, request=fetch){
    const response=await upstream(url,headers,payload);
    if(path.endsWith('/replace') && !response.ok && response.status<500){
      const detail=await boundedJson(new Response(response.body),2048);
-     const unavailable=/confirmed|cancelled|expired|replaced|conflict|not_pending|not_found/.test(detail.error);
+     const unavailable=['already_confirmed','draft_cancelled','draft_expired','replacement_conflict','replacement_unavailable','route_missing'].includes(detail.error);
      throw Object.assign(new Error(),{editCode:unavailable?'draft_unavailable':'edit_invalid'});
    }
    if(body.action==='confirm' && response.status===409){
