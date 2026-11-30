@@ -24,3 +24,10 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run test:browser
+        env:
+          SCREENSHOT_DIR: ${{ runner.temp }}/vadarod-screens
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chat-history-browser
+          path: ${{ runner.temp }}/vadarod-screens/*-persistent-chat-history.png
+          if-no-files-found: error

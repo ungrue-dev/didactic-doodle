@@ -1,4 +1,4 @@
-import {markdown,installViews} from './views.js';
+import {markdown,installViews,installHistory} from './views.js';
 const log=document.querySelector('#log'),form=document.querySelector('form'),input=document.querySelector('#msg');
 const add=(parent,tag,value)=>{const e=document.createElement(tag);e.textContent=value;parent.append(e);return e};
 const scroll=()=>log.lastElementChild?.scrollIntoView({block:'end'});
@@ -6,7 +6,8 @@ const scroll=()=>log.lastElementChild?.scrollIntoView({block:'end'});
 // the second request carries the cookie installed by the first response.
 let sessionRequest=Promise.resolve();
 function post(body){
- if(!['chat','prepareIncoming'].includes(body.action))return sendRequest(body);
+ if(body.action==='newChat' && historyUI?.id)return sendRequest(body);
+ if(!['chat','prepareIncoming','newChat'].includes(body.action))return sendRequest(body);
  const result=sessionRequest.then(()=>sendRequest(body));
  sessionRequest=result.catch(()=>{});
  return result;
@@ -99,14 +100,14 @@ function editDraft(el,d,edit,options){
 }
 function card(d,el=add(log,'aside',''),heading='Учебный перевод'){add(el,'strong',heading);show(el,d.draft);
  const edit=add(el,'button','Изменить');
- for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){const b=add(el,'button',label);b.dataset.action=action;b.onclick=async()=>{const buttons=[...el.querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);try{const r=await post({action,ticket:d.ticket});add(el,'strong',action==='confirm'?'Квитанция':'Отмена');if(action==='confirm'){el.replaceChildren();add(el,'strong','Перевод выполнен');add(el,'p','После подтверждения изменить платёж нельзя.');openReceipt(r.receipt,d.draft)}else show(el,r.receipt)}catch(e){add(el,'p',e.message);buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x.dataset.action==='confirm');if(e.code==='insufficient_funds')input.focus()}scroll()} }
+ for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){const b=add(el,'button',label);b.dataset.action=action;b.onclick=async()=>{const buttons=[...el.querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);try{const r=await post({action,ticket:d.ticket});add(el,'strong',action==='confirm'?'Квитанция':'Отмена');if(action==='confirm'){el.replaceChildren();add(el,'strong','Перевод выполнен');add(el,'p','После подтверждения изменить платёж нельзя.');if(el.isConnected)openReceipt(r.receipt,d.draft)}else show(el,r.receipt)}catch(e){add(el,'p',e.message);buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x.dataset.action==='confirm');if(e.code==='insufficient_funds')input.focus()}scroll()} }
  edit.onclick=async()=>{
    const buttons=[...el.querySelectorAll('button')],prior=buttons.map(b=>b.disabled);
    buttons.forEach(b=>b.disabled=true);
    try{
      const options=await post({action:'editOptions',ticket:d.ticket});
      buttons.forEach((b,i)=>b.disabled=prior[i]);
-     editDraft(el,d,edit,options);
+     if(el.isConnected)editDraft(el,d,edit,options);
    }catch(error){
      if(error.code==='draft_unavailable')el.replaceChildren();
      else buttons.forEach((b,i)=>b.disabled=prior[i]);
@@ -114,14 +115,74 @@ function card(d,el=add(log,'aside',''),heading='Учебный перевод'){
    }
  };
 }
-let busy=false;
-form.onsubmit=async e=>{e.preventDefault();const message=input.value.trim();if(!message||busy)return;busy=true;input.value='';document.querySelector('#intro').hidden=true;add(log,'article',message).className='mine';const line=add(log,'article','Проверяю…');scroll();try{const d=await post({action:'chat',message,requestId:crypto.randomUUID()});markdown(line,d.message||'');line.classList.add('answer');if(d.draft)card(d);else if(Array.isArray(d.drafts))d.drafts.forEach(draft=>card(draft))}catch(e){line.textContent=e.message}finally{busy=false;scroll();input.focus()}};
+const sending=new Set();
+let navigating=false,preparing=false;
+function updateComposer(){
+ const disabled=navigating||preparing||sending.has(historyUI?.id);
+ form.querySelector('button').disabled=disabled;
+}
+function notifyError(message){
+ const note=add(log,'p',message);note.setAttribute('role','alert');
+}
+let historyUI;
+historyUI=installHistory({
+ post,
+ blocked(value){navigating=value;updateComposer()},
+ activate(messages,error){
+   log.replaceChildren();input.value='';
+   for(const message of messages){
+     const row=add(log,'article','');
+     if(message.role==='assistant')markdown(row,message.text);
+     else {row.textContent=message.text;row.className='mine'}
+   }
+   if(error)notifyError(error);
+   document.querySelector('[data-view=chat]').click();scroll();
+ },
+ showError:notifyError
+});
+form.onsubmit=async event=>{
+ event.preventDefault();
+ const message=input.value.trim();
+ if(!message||navigating||preparing||sending.has(historyUI.id))return;
+ preparing=true;updateComposer();
+ let chatId;
+ try{chatId=await historyUI.ensure()}finally{preparing=false;updateComposer()}
+ if(!chatId)return;
+ sending.add(chatId);updateComposer();input.value='';
+ document.querySelector('#intro').hidden=true;
+ add(log,'article',message).className='mine';
+ const line=add(log,'article','Проверяю…');scroll();
+ const work=(async()=>{
+   try{
+     const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID()});
+     if(line.isConnected){
+       markdown(line,d.message||'');line.classList.add('answer');
+       if(d.draft)card(d);else if(Array.isArray(d.drafts))d.drafts.forEach(draft=>card(draft));
+     }
+     if(d.historySaved===false){
+       const warning=d.historyError==='archive_limit'
+         ?'Ответ не сохранён: достигнут предел истории чата.'
+         :'Ответ не сохранён: история временно недоступна.';
+       if(line.isConnected)notifyError(warning);
+       historyUI.failed(chatId,warning);
+     }
+     await historyUI.changed();
+   }catch(error){
+     line.textContent=error.message;historyUI.failed(chatId,error.message);
+   }finally{
+     sending.delete(chatId);updateComposer();
+     if(line.isConnected && !log.hidden){scroll();if(!document.querySelector('dialog[open]') && document.activeElement===document.body)input.focus()}
+   }
+ })();
+ historyUI.track(chatId,work);
+};
 document.querySelectorAll('#intro nav button').forEach(b=>b.onclick=()=>{input.value=b.textContent;form.requestSubmit()});
 
 document.querySelector('#incoming').onclick=async e=>{
+ const owner=historyUI.id;
  const b=e.currentTarget;b.disabled=true;
  try{
-   const {ticket}=await post({action:'prepareIncoming'});const box=add(log,'aside','');
+   const {ticket}=await post({action:'prepareIncoming'});if(owner!==historyUI.id && owner!==null)return;const box=add(log,'aside','');
    box.className='income-card';box.setAttribute('aria-label','Демо-поступление');
    add(box,'strong','Сгенерировать учебное поступление?');
    const actions=add(box,'div','');actions.className='income-actions';

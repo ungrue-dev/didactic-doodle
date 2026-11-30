@@ -63,3 +63,23 @@ footer form:has(#msg:focus-visible){border-color:#686b77}
 }
 
 aside,dialog,#activity{font-variant-numeric:tabular-nums}
+
+body{--rail:clamp(200px,20vw,272px);padding-inline-start:var(--rail)}
+#rail-slot{position:fixed;inset:0 auto 0 0;width:var(--rail);background:#e9eaed;border-right:1px solid #d9dadf}
+#threads{height:100%;display:flex;flex-flow:column nowrap;align-items:stretch;gap:6px;padding:20px 14px;overflow:auto}
+#threads button{text-align:left}
+#new-chat{font-weight:600}
+#threads h2{margin:22px 8px 4px;font-size:13px;color:#585964}
+#thread-list{display:grid;gap:2px}
+#thread-list button{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:transparent;border:0;border-radius:8px}
+#thread-list [aria-current]{background:white;color:#9d1249}
+#thread-status{margin:6px 8px;font-size:14px;overflow-wrap:anywhere}
+#thread-status:empty,#drawer-open,#drawer-close{display:none}
+main{padding-inline:max(18px,calc((100vw - var(--rail) - 720px)/2))}
+@media(max-width:800px){
+ body{--rail:0px}
+ #rail-slot{display:none}
+ #drawer-open,#drawer-close{display:block}
+ dialog.thread-drawer{inset:0 auto 0 0;width:min(310px,90vw);padding:0;background:#e9eaed;animation:none}
+ #drawer-close{align-self:flex-end;background:transparent;border:0}
+}

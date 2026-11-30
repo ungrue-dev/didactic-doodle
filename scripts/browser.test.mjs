@@ -84,8 +84,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await evaluate('document.fonts.ready.then(()=>true)')
   await command('DOM.enable',{})
   await command('CSS.enable',{})
-  const {root}=await command('DOM.getDocument',{})
   async function assertOnest(selector) {
+    const {root}=await command('DOM.getDocument',{})
     const {nodeId}=await command('DOM.querySelector',{nodeId:root.nodeId,selector})
     const {fonts}=await command('CSS.getPlatformFontsForNode',{nodeId})
     assert.ok(fonts.some(font=>font.isCustomFont && /Onest/i.test(font.familyName) && font.glyphCount>0),selector)
@@ -94,6 +94,43 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await assertOnest('#intro h1')
   const fontRequests=await evaluate(`performance.getEntriesByType('resource').filter(e=>/\\.woff2$/.test(e.name)).map(e=>[new URL(e.name).origin===location.origin,new URL(e.name).pathname,e.responseStatus]).sort((a,b)=>a[1].localeCompare(b[1]))`)
   assert.deepEqual(fontRequests,[[true,'/fonts/onest-cyrillic.woff2',200],[true,'/fonts/onest-latin.woff2',200]])
+  await waitFor('!document.querySelector("#new-chat").disabled')
+  const openThreads=async()=>{
+    if(kind==='mobile'){
+      await evaluate('document.querySelector("#drawer-open").click()')
+      await waitFor('document.querySelector(".thread-drawer[open]")')
+    }
+  }
+  await waitFor('!document.querySelector("#new-chat").disabled');
+  const api=body=>evaluate('fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:'+JSON.stringify(JSON.stringify(body))+'}).then(async r=>{if(!r.ok)throw Error(await r.text());return r.json()})');
+  const {chat:old}=await api({action:'newChat'});
+  const firstMessage='Перевод 75 BYN с основного получателю p0';
+  const saved=await api({action:'chat',chatId:old.id,message:firstMessage,requestId:crypto.randomUUID()});
+  assert.equal(saved.draft.status,'pending');
+  for(let n=0;n<25;n++)await api({action:'chat',chatId:old.id,message:'История',requestId:crypto.randomUUID()});
+  for(let n=0;n<20;n++)await api({action:'newChat'});
+  const firstPage=await api({action:'listChats'});assert.equal(firstPage.nextCursor,20);
+  assert(!(firstPage.chats.some(chat=>chat.id===old.id)));
+  const latest=await api({action:'getChat',chatId:old.id});assert.equal(latest.nextCursor,25);
+  const earlier=await api({action:'getChat',chatId:old.id,cursor:latest.nextCursor});
+  const expected=[...earlier.messages,...latest.messages];assert.equal(expected.length,52);
+  assert(!JSON.stringify(expected).includes(saved.ticket));
+  await evaluate('localStorage.setItem("vadarod.activeChat",'+JSON.stringify(old.id)+')');
+  await command('Network.deleteCookies',{name:'vsession',url:demo.url});
+  await command('Page.reload',{});
+  await waitFor('document.querySelectorAll("#log article").length===52');
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#log article.mine")].map(el=>el.textContent)'),expected.filter(m=>m.role==='user').map(m=>m.text));
+  assert.equal(await evaluate('document.querySelectorAll("#log button").length'),0);
+  await openThreads();
+  await waitFor('document.querySelectorAll("#thread-list button").length===21');
+  await capture('persistent-chat-history');
+  if(kind==='mobile'){
+    for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await waitFor('!document.querySelector(".thread-drawer") && document.activeElement.id==="drawer-open"');
+    await openThreads();
+  }
+  await evaluate('document.querySelector("#new-chat").click()');
+  await waitFor('!document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer") && !document.querySelector("#log article")');
   await capture('start')
   await evaluate(`window.responses=[];
     const originalFetch=window.fetch.bind(window);
@@ -101,7 +138,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
       const response=await originalFetch(...args);
       if(args[0]==='/api/chat') {
         const body=JSON.parse(args[1].body);
-        responses.push({body, data:await response.clone().json(),status:response.status});
+        if(!['listChats','newChat','getChat'].includes(body.action))responses.push({body, data:await response.clone().json(),status:response.status});
       }
       return response
     }; true`)
@@ -296,5 +333,24 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.match(await evaluate('document.querySelector("dialog h2").textContent'),/12,34/)
   await evaluate(click('Закрыть'))
   assert.ok(await evaluate('document.querySelector("aside:last-of-type").textContent.includes("После подтверждения изменить платёж нельзя")'))
+  {
+    // Hold a response after it was saved and switch to an existing chat before delivery.
+    await evaluate(`window.previousHistoryId=localStorage.getItem('vadarod.activeChat');
+      window.beforeDelayed=window.fetch;
+      window.fetch=async(url,init)=>{
+        const response=await beforeDelayed(url,init);
+        if(url==='/api/chat' && JSON.parse(init.body).action==='chat')await new Promise(r=>window.releaseReply=r);
+        return response
+      };
+      document.querySelector('#msg').value='баланс';document.querySelector('form').requestSubmit();true`)
+    await waitFor('!!window.releaseReply')
+    await openThreads()
+    await evaluate('[...document.querySelectorAll("#thread-list button")].find(b=>b.textContent==='+JSON.stringify(firstMessage)+').click()')
+    await waitFor('document.querySelectorAll("#log article").length===52')
+    await evaluate('releaseReply();window.fetch=beforeDelayed;true')
+    await waitFor('!document.querySelector(".thread-drawer") && !document.querySelector("form button").disabled')
+    assert.equal(await evaluate('document.querySelectorAll("#log article").length'),52)
+    assert.equal(await evaluate('localStorage.getItem("vadarod.activeChat")'),old.id)
+  }
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
 })
