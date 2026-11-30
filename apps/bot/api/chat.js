@@ -33,7 +33,7 @@ function completionCategory(status){
 class InsufficientFunds extends Error {}
 const clarify='Уточните получателя: укажите точное название из списка или попросите показать получателей. Перевод доступен только получателю из этого списка.';
 function recipientReference(message){
- const matches=[...message.toLowerCase().matchAll(/(?<![\p{L}\d])(перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят)[а-яё]*|(?<![\p{L}\d])(\d+)-(?:му|й|го|ому)(?![\p{L}\d])/gu)];
+ const matches=[...message.toLowerCase().matchAll(/(?<![\p{L}\d])(перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят(?!ь))[а-яё]*|(?<![\p{L}\d])(\d+)-(?:му|й|го|ому)(?![\p{L}\d])/gu)];
  if(!matches.length)return undefined;
  if(matches.length!==1)return -1;
  const [,word,number]=matches[0];
@@ -108,6 +108,25 @@ function groundedRecipient(clause,payees,contextId){
    if(addressed && /^(?:$|\d|с |со |из |на сумму |пожалуйста$|пж$)/u.test(after))return payee.id;
  }
  return undefined;
+}
+function amountMatches(clause,args,payee){
+ // Remove directory numbers before interpreting monetary terms.
+ const entry=shortName(payee.name);
+ const forms=Object.keys(categoryForms).filter(form=>categoryForms[form]===entry?.category);
+ let text=clause;
+ if(entry?.suffix){
+   const alias=new RegExp('(?:демо[\\s-]*|(?:'+forms.join('|')+')\\s+)'+entry.suffix+'(?!\\d)','giu');
+   text=text.replace(alias,' ');
+ }
+ text=text.replace(/(?:^|\s)\d+-му(?=\s)/giu,' ');
+ const money=/(?<![\p{L}\d.,+\-−])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(USD|BYN|доллар(?:ов|а)?|рублей|рубля|рубль)(?![\p{L}\d])/giu;
+ const matches=[...text.matchAll(money)];
+ if(matches.length!==1)return false;
+ const rest=text.replace(money,' ').replace(/(?<![\p{L}\d])p\d+(?![\p{L}\d])/giu,' ');
+ if(/[\d+−]/u.test(rest) || /(?:^|\s)[-–—](?=\s|$)/u.test(rest) || /(?:^|\s)(?:от|до|около|примерно|приблизительно|максимум|минимум|больше|меньше|плюс|минус|тысяч[аи]?|миллион[а-я]*)(?=\s|$)/iu.test(rest))return false;
+ const [,whole,fraction='',unit]=matches[0];
+ return Number(whole.replace(/\s/g,''))*100+Number(fraction.padEnd(2,'0'))===args.amountMinor &&
+   (/^(?:usd|доллар)/iu.test(unit)?'USD':'BYN')===args.currency;
 }
 function transactionPage(records){
  const page={transactions:[],omitted:records.length};
@@ -189,7 +208,7 @@ export function makeHandler(env=process.env, request=fetch){
        return {draft:{...draft,accountName:account.name,payeeName:payee.name,feeMinor:0},ticket:tokens.seal({sid,kind:'draft',key:draft.id,draftId:draft.id,until:Date.now()+300000})};
  }
  const {pending,listedUntil,...rest}=session;
- if(pending || listedUntil)await remember(rest);
+ if(body.action==='chat' && (pending || listedUntil))await remember(rest);
  if(body.action==='prepareIncoming')return send(200,{ticket:tokens.seal({sid,kind:'incoming',key:randomUUID(),until:Date.now()+300000})});
  if(['confirm','cancel','incoming'].includes(body.action)){
    const incoming=body.action==='incoming';check(incoming?card.kind==='incoming':card.kind==='draft'&&card.draftId);
@@ -208,7 +227,7 @@ export function makeHandler(env=process.env, request=fetch){
  
  let transfer=/^(.+?)\s+(?:переведи|отправь)\s+(\d{1,7})(?:[.,](\d{1,2}))?\s+(доллар(?:ов|а)?|usd|byn|рублей|рубля|рубль)[.!]?$/iu.exec(body.message.trim());
  if(!transfer){
-   const reverse=/^(?:переведи|отправь)\s+(\d{1,7})(?:[.,](\d{1,2}))?\s+(доллар(?:ов|а)?|usd|byn|рублей|рубля|рубль)\s+(?:получателю\s+)?(.+?)[.!]?$/iu.exec(body.message.trim());
+   const reverse=/^(?:переведи|отправь)(?:,\s*пожалуйста,?)?\s+(\d{1,7})(?:[.,](\d{1,2}))?\s+(доллар(?:ов|а)?|usd|byn|рублей|рубля|рубль)\s+(?:получателю\s+)?(.+?)[.!]?$/iu.exec(body.message.trim());
    if(reverse)transfer=[reverse[0],reverse[4],reverse[1],reverse[2],reverse[3]];
  }
  const requested=transfer && shortName(transfer[1]);
@@ -243,7 +262,7 @@ export function makeHandler(env=process.env, request=fetch){
    const payee=matches[0],args={payeeId:payee.id,accountId:sources[0].id,currency,amountMinor};
    validate('propose',args);
    if(!name?.suffix || matches.length!==1){
-     if(!continuing && !(listedUntil>Date.now() && matches.every(p=>session.recipients?.includes(p.id))))return send(200,{message:clarify});
+     if(!continuing && !requested?.category && !(listedUntil>Date.now() && matches.every(p=>session.recipients?.includes(p.id))))return send(200,{message:clarify});
      const ids=matches.map(p=>p.id);
      await remember({...session,pending:{ids,accountId:args.accountId,currency,amountMinor,until:continuing?pending.until:Date.now()+120000,key:continuing?pending.key:randomUUID()}});
      return send(200,{message:'Какого получателя вы имеете в виду: '+matches.map(p=>p.name).join(' или ')+'? Для черновика на '+(amountMinor/100)+' '+currency+' со счёта «'+sources[0].name+'» напишите категорию и номер.'});
@@ -251,7 +270,7 @@ export function makeHandler(env=process.env, request=fetch){
    return send(200,{message:'Проверьте условия перевода.',...await review(args,sources[0],payee,continuing?pending.key:body.requestId||randomUUID(),0)});
  }
  const index=recipientReference(body.message);
- const listed=session.recipients;
+ const listed=listedUntil>Date.now()?session.recipients:undefined;
  const target=index===undefined?undefined:listed?.[index];
  if(index!==undefined && (!Array.isArray(listed)||listed.length>10||typeof target!=='string'||!new RegExp(id.pattern).test(target)))return send(200,{message:clarify});
  const wantsList=/получател|контрагент/iu.test(body.message) && !/перев[ео]|отправ|оплат/iu.test(body.message);
@@ -322,23 +341,21 @@ export function makeHandler(env=process.env, request=fetch){
    }
    const clauses=terms.split(/;|\n|\s+и\s+/iu);
    if(clauses.length!==calls.length)return send(200,{message:clarify});
+   if(calls.some(({args},i)=>!amountMatches(clauses[i],args,recipients[i])))return send(200,{message:'Уточните точную сумму цифрами и валюту каждого перевода.'});
    if(shared){
      // Only inherit the header for amount/currency/source lines with no other recipient text.
-     const line=/^\s*(\d{1,8})(?:[.,](\d{1,2}))?\s+(BYN|USD)\s+(?:с|со)\s+(?:(?:сч[её]та)\s+)?(?:основн(?:ой|ого)|резервн(?:ый|ого)|валютн(?:ый|ого)|main|reserve|usd)(?:\s+сч[её]та)?\s*[.!]?\s*$/iu;
-     if(calls.some(({args},i)=>{
-       const term=line.exec(clauses[i]);
-       return !term || shared!==args.payeeId || term[3].toUpperCase()!==args.currency ||
-         Number(term[1])*100+Number((term[2]||'').padEnd(2,'0'))!==args.amountMinor;
-     }))return send(200,{message:clarify});
+     const line=/^\s*(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:BYN|USD|доллар(?:ов|а)?|рублей|рубля|рубль)\s+(?:с|со)\s+(?:(?:сч[её]та)\s+)?(?:основн(?:ой|ого)|резервн(?:ый|ого)|валютн(?:ый|ого)|main|reserve|usd)(?:\s+сч[её]та)?\s*[.!]?\s*$/iu;
+     if(calls.some(({args},i)=>shared!==args.payeeId || !line.test(clauses[i])))return send(200,{message:clarify});
    }else if(calls.some((c,i)=>groundedRecipient(clauses[i],payees,target)!==c.args.payeeId))return send(200,{message:clarify});
    const names={main:/основн|\bmain\b/iu,reserve:/резервн|\breserve\b/iu,usd:/валютн|долларов.*сч[её]т/iu,archive:/архивн|\barchive\b/iu};
    const explicit=text=>accounts.filter(a=>names[a.id]?.test(text));
-   const named=explicit(body.message);
+   const header=group && /^(?:(?:два|три|2|3)\s+перевода|переводы\s+(?:два|три))\s+(?:с|со)\s+(?:сч[её]та\s+)?(?:основного|резервного|валютного|архивного)(?:\s+сч[её]та)?$/iu.test(group[1].trim())?group[1]:'';
+   const headerSources=explicit(header);
    for(const [i,{args}] of calls.entries()){
      const account=accounts.find(a=>a.id===args.accountId);
      const clause=clauses.length===calls.length?clauses[i]:body.message;
-     const sources=named.length===1?named:explicit(clause);
-     const currencies=[...new Set(clause.toUpperCase().match(/\b(?:BYN|USD)\b/g)||[])];
+     const sources=Array.from(new Set([...headerSources,...explicit(clause)]));
+     const currencies=[...new Set([...clause.matchAll(/(?<!\p{L})(usd|byn|доллар(?:ов|а)?|рублей|рубля|рубль)(?!\p{L})/giu)].map(m=>/^(?:usd|доллар)/iu.test(m[0])?'USD':'BYN'))];
      if(currencies.length>1 || (currencies.length===1 && currencies[0]!==args.currency) || !account || account.currency!==args.currency)
        return send(200,{message:'Уточните счёт и валюту перевода. Конвертация не поддерживается.'});
      if(account.status!=='open'||sources.some(a=>a.status!=='open'))return send(200,{message:'Указанный счёт закрыт. Выберите открытый счёт.'});

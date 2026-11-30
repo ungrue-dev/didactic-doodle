@@ -74,7 +74,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      assert.match(body.messages[0].content,/p1/);
      return tool('propose',{accountId:'main',payeeId:proposeWrong?'p0':'p1',amountMinor:1000,currency:'BYN'});
    }
-   if(last.content==='Большой перевод с основного получателю p0')return tool('propose',{accountId:'main',payeeId:'p0',amountMinor:1000000000,currency:'BYN'});
+   if(last.content==='Большой перевод 10 000 000 BYN с основного получателю p0')return tool('propose',{accountId:'main',payeeId:'p0',amountMinor:1000000000,currency:'BYN'});
    const message=last.role==='tool'?{content:last.content}:{tool_calls:[{id:'call1',type:'function',function:last.content==='баланс'?{name:'accounts',arguments:'{}'}:{name:'propose',arguments:JSON.stringify({accountId:'main',payeeId:'p0',currency:'BYN',amountMinor:7500})}}]};
    return Response.json({choices:[{message}]});
  };
@@ -84,7 +84,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const start=async()=>{const r=await post({action:'chat',message:'баланс'});assert.equal(r.status,200);return {cookie:r.headers.get('set-cookie').split(';')[0],initial:(await r.json()).accounts[0].balanceMinor}};
  assert.match(await (await fetch(env.APP_ORIGIN)).text(),/Чем помочь/);
  const a=await start(),b=await start();
- const draft=async()=>{const r=await post({action:'chat',message:'Перевод 7500 с основного получателю p0'},a.cookie);assert.equal(r.status,200);return r.json()};
+ const draft=async()=>{const r=await post({action:'chat',message:'Перевод 75 BYN с основного получателю p0'},a.cookie);assert.equal(r.status,200);return r.json()};
  const review=await draft();assert.equal(review.draft.status,'pending');assert.equal(review.draft.currency,'BYN');assert(review.draft.payeeName);
  assert.equal(await balance(a.cookie),a.initial);
  const confirm={action:'confirm',ticket:review.ticket};
@@ -109,6 +109,22 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  }
  assert.match((await ask('ну там это на сёв щас пжжж 13?? не то')).message,/Уточните/);
  assert.equal(draftPosts,prior);
+ const fresh=await ask('мастерской переведи 100 долларов',b.cookie);
+ const selected=/Мастерская «Демо-(\d{3})»/.exec(fresh.message);assert(selected);assert(!fresh.draft);
+ await post({action:'prepareIncoming'},b.cookie);
+ const freshName='мастерской '+selected[1];
+ for(const phrase of [freshName,'Переведи, пожалуйста, 100 долларов '+freshName]){
+   const {draft}=await ask(phrase,b.cookie);
+   assert.deepEqual([draft.status,draft.payeeId,draft.accountId,draft.amountMinor],['pending','p0','usd',10000]);
+ }
+ const beforeMismatch=draftPosts;
+ for(const amount of ['42 USD','42,50 USD','десять USD','USD','10 либо 20 USD','1 010,00 USD','примерно 10 USD','- 10 USD']){
+   assert.match((await ask('Тест '+amount+' получателю p0')).message,/точную сумму/);
+ }
+ assert.match((await ask('Переведи получателю p1 7 BYN с резервного; получателю p2 19 USD с валютного')).message,/точную сумму/);
+ assert.match((await ask('Переводы два с основного получателю p0 1 BYN; получателю p1 2 BYN')).message,/Уточните счёт/);
+ assert.equal(draftPosts,beforeMismatch);
+ assert.equal((await ask('Тест 10,00 USD получателю p0')).draft.amountMinor,1000);
  const list=await ask('Список получателей');assert.match(list.message,/^1\..+\n2\./);
  const directoryQuestion='кому ты можешь перевести деньги?';
  const directory=await ask(directoryQuestion);
@@ -173,9 +189,17 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const follow='Переведи второму 10 BYN с основного';
  assert.match((await ask(follow,b.cookie)).message,/Уточните/);
  assert.match((await ask('Переведи пятому 10 BYN')).message,/Уточните/);
+ await ask(directoryQuestion);
+ assert.equal((await post({action:'prepareIncoming'},a.cookie)).status,200);
+ const staleDb=new DatabaseSync(env.SESSION_DB);
+ staleDb.exec("UPDATE chat_sessions SET data=json_set(data,'$.listedUntil',0) WHERE json_type(data,'$.listedUntil')='integer'");staleDb.close();
+ assert(!(await ask(follow)).draft);
+ await ask(directoryQuestion);
+ await post({action:'prepareIncoming'},a.cookie);
  const next=await ask(follow);assert.equal(next.draft.payeeId,'p1');assert.equal(next.draft.amountMinor,1000);
+ await ask(directoryQuestion);
  proposeWrong=true;assert.match((await ask(follow)).message,/Уточните/);
- const big=await ask('Большой перевод с основного получателю p0');
+ const big=await ask('Большой перевод 10 000 000 BYN с основного получателю p0');
  const denied=await post({action:'confirm',ticket:big.ticket},a.cookie);
  assert.equal(denied.status,409);assert.equal((await denied.json()).code,'insufficient_funds');
  for(let i=0;i<24;i++){
@@ -187,13 +211,13 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert(transactionPage.transactions.every(tx=>tx.id && tx.at && Number.isSafeInteger(tx.amountMinor)));
  assert(Buffer.byteLength(JSON.stringify(transactionPage))<=4000);
  const initial=await balance(a.cookie);
- for(const [message,n] of [['Переводы два с основного получателю p0; получателю p1',2],['Переводы три с основного получателю p0; получателю p1; получателю p2',3]]){
+ for(const [message,n] of [['Переводы два с основного: получателю p0 1 BYN; получателю p1 2 BYN',2],['Переводы три с основного: получателю p0 1 BYN; получателю p1 2 BYN; получателю p2 3 BYN',3]]){
    const batch=await ask(message);assert.equal(batch.drafts.length,n);
    assert.equal(new Set(batch.drafts.map(x=>x.ticket)).size,n);
    assert.deepEqual(batch.drafts.map(x=>x.draft.payeeId),['p0','p1','p2'].slice(0,n));
  }
  const rejectedBatch=await ask('Переводы неизвестен');assert.match(rejectedBatch.message,/Уточните/);assert(!rejectedBatch.drafts);
- const {drafts}=await ask('Переводы три с основного получателю p0; получателю p1; получателю p2');
+ const {drafts}=await ask('Переводы три с основного: получателю p0 1 BYN; получателю p1 2 BYN; получателю p2 3 BYN');
  assert.equal(await balance(a.cookie),initial);
  const act=(i,action,cookie=a.cookie)=>post({action,ticket:drafts[i].ticket},cookie);
  assert.equal((await act(0,'confirm',b.cookie)).status,400);
