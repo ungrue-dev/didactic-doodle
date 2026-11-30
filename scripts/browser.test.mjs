@@ -126,7 +126,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelector("#activity li button")')
   await evaluate('document.querySelector("#activity li button").focus()')
   async function key(key,code) {
-    for(const type of ['keyDown','keyUp']) await command('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode:key==='Enter'?13:27})
+    for(const type of ['keyDown','keyUp']) await command('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode:key==='Enter'?13:27,text:type==='keyDown'&&key==='Enter'?'\r':''})
   }
   await key('Enter','Enter')
   await waitFor('document.querySelector("dialog[open]")')
@@ -162,7 +162,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await balance(),first-7500+amount-1000)
   await chat('Проверка разметки **как текст**')
   await waitFor('document.querySelector("#log article:last-child strong")')
-  assert.equal(await evaluate('document.querySelector("#log .mine:last-of-type strong")'),null)
+  assert.equal(await evaluate('[...document.querySelectorAll("#log .mine")].at(-1).querySelector("strong")'),null)
   assert.deepEqual(await evaluate('[...document.querySelector("#log article:last-child").querySelectorAll("strong,em,ul,ol,code,a,img,script")].map(n=>n.localName)'),['strong','em','ul','code','ol','a'])
   assert.ok(await evaluate('document.querySelector("#log article:last-child").textContent.includes("<img")'))
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
