@@ -188,6 +188,75 @@
         }
       }
     },
+    "/v1/drafts/{id}/replace": {
+      "post": {
+        "summary": "Replace a pending draft using the session proposal bearer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Same replacement replay"
+          },
+          "201": {
+            "description": "New pending draft"
+          },
+          "409": {
+            "description": "Draft unavailable, replacement conflict or session draft limit"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "accountId",
+                  "payeeId",
+                  "currency",
+                  "amountMinor"
+                ],
+                "properties": {
+                  "accountId": {
+                    "enum": [
+                      "main",
+                      "reserve",
+                      "usd"
+                    ]
+                  },
+                  "payeeId": {
+                    "type": "string"
+                  },
+                  "currency": {
+                    "enum": [
+                      "BYN",
+                      "USD"
+                    ]
+                  },
+                  "amountMinor": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/drafts/{id}/confirm": {
       "post": {
         "summary": "Confirm and return receipt",
