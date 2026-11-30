@@ -42,6 +42,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    if(user.includes('перевод') || user.includes('как обычно') || user.includes('сёв щас'))assert.deepEqual(body.reasoning,{effort:'low'});
    completionCount++;
    const last=body.messages.at(-1);
+   if(user==='А если я напишу “оплати поставщику”, деньги сразу спишутся?')return Response.json({choices:[{message:{content:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'}}]});
    if(user==='Как работает черновик?'){
      assert.match(body.messages[0].content,/«да» не отправляет/);
      assert.match(body.tools.find(t=>t.function.name==='propose').function.description,/для проверки человеком/);
@@ -152,6 +153,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  slowJev=true;const started=Date.now();assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);assert(Date.now()-started<5000);
  assert.deepEqual(await ask('Помоги разобраться в записях'),{message:'Готово'});
  const inquiryPosts=draftPosts;
+ assert.deepEqual(await ask('А если я напишу “оплати поставщику”, деньги сразу спишутся?'),{message:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'});
  assert.match((await ask('Как работает черновик?')).message,/ожидает решения/);
  assert.equal(draftPosts,inquiryPosts);
  const prior=draftPosts;

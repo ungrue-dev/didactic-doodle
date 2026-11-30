@@ -360,7 +360,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  if((correcting || typed) && (!m.tool_calls?.length || m.tool_calls.some(c=>c.function.name!=='propose')))return send(200,{message:amountQuestion});
  if(!m.tool_calls?.length){
-   if(/(?:кинь|скинь|отправь|переведи|перечисли|оплати|заплати|новый поставщик|реквизит)/iu.test(body.message) || /(?:пришлите|сообщите|укажите|предоставьте|отправьте).{0,50}реквизит/iu.test(m.content||'')){
+   if(/(?:пришлите|сообщите|укажите|предоставьте|отправьте).{0,50}реквизит/iu.test(m.content||'')){
      const {payees}=await bank('payees');
      if(!groundedRecipient(body.message,payees,target))return send(200,{message:clarify});
      return send(200,{message:'Уточните сумму, валюту и счёт списания для выбранного получателя.'});
