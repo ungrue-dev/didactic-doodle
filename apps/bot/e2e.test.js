@@ -42,6 +42,11 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    if(user.includes('перевод') || user.includes('как обычно') || user.includes('сёв щас'))assert.deepEqual(body.reasoning,{effort:'low'});
    completionCount++;
    const last=body.messages.at(-1);
+   if(body.tool_choice==='none'){
+     assert.equal(JSON.parse(last.content).draftCreated,false);
+     const content=user.includes('Поправка: 42')?'Какую сумму перевести — 10 или 42 USD?':'';
+     return Response.json({choices:[{message:{content}}]});
+   }
    if(user==='А если я напишу “оплати поставщику”, деньги сразу спишутся?')return Response.json({choices:[{message:{content:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'}}]});
    if(user==='Как работает черновик?'){
      assert.match(body.messages[0].content,/«да» не отправляет/);
@@ -54,6 +59,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      return Response.json({choices:[{message:{reasoning_details:[{type:'reasoning.encrypted',data:'private-fixture'}],tool_calls:[{id:'t',type:'function',function:{name:'accounts',arguments:'{}'}}]}}]});
    }
    const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
+   if(body.messages[0].content.includes('Выбран получатель') && last.role==='user')return tool('payees');
    if(body.messages[0].content.includes('Выбран получатель'))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:10000});
    if(last.role==='tool' && last.content.startsWith('Черновики не созданы.')){
      assert(!/\d/.test(last.content));
@@ -171,6 +177,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.deepEqual([draft.status,draft.payeeId,draft.accountId,draft.amountMinor],['pending','p0','usd',10000]);
  }
  const beforeMismatch=draftPosts;
+ assert.deepEqual(await ask('Тест получателю p0 10 USD. Поправка: 42 USD.'),{message:'Какую сумму перевести — 10 или 42 USD?'});
  for(const amount of ['десять USD','USD','10 либо 20 USD','примерно 10 USD','- 10 USD','0 USD','10 000 001 USD','42,001 USD']){
    assert.match((await ask('Тест '+amount+' получателю p0')).message,/точную сумму/);
  }

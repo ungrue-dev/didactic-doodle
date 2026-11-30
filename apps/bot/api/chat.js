@@ -323,17 +323,21 @@ export function makeHandler(env=process.env, request=fetch){
    if(continuing)messages[0].content+=' Условия из предыдущего запроса пользователя: '+(args.amountMinor/100)+' '+args.currency+'.';
  }
  const amountQuestion='Уточните точную сумму и валюту перевода.';
- let correcting=false;
+ let correcting=false,questionFallback;
+ function clarifyTerms(calls,fallback){
+   questionFallback=fallback;
+   for(const call of calls)messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify({draftCreated:false,reason:fallback,instruction:'Задай один короткий вопрос о недостающем или противоречивом условии. Назови варианты из исходной просьбы, не выбирая за пользователя. Переводы доступны только получателям из справочника.'})});
+ }
  function requestCorrection(calls,round){
    if(correcting || round>=2)return false;
    correcting=true;
    for(const call of calls)messages.push({role:'tool',tool_call_id:call.id,content:'Черновики не созданы. Сумма в предложении не совпала с запросом. Перечитай условия пользователя и заново предложи все переводы с точными суммами в сотых долях валюты.'});
    return true;
  }
- for(let round=0;round<3;round++){
+ modelLoop: for(let round=0;round<3;round++){
  let m,category='network';
  try{
-   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,...reasoningOptions,service_tier:'default',messages,tools,provider:{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
+   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,...reasoningOptions,service_tier:'default',messages,tools,...(questionFallback?{tool_choice:'none'}:{}),provider:{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
    if(!response.ok){
      category=completionCategory(response.status);
      if(response.status===429){
@@ -358,7 +362,12 @@ export function makeHandler(env=process.env, request=fetch){
    else if(category==='malformed' && error instanceof TypeError)category='network';
    return send(503,{code:'model_'+category,error:completionErrors[category]});
  }
- if((correcting || typed) && (!m.tool_calls?.length || m.tool_calls.some(c=>c.function.name!=='propose')))return send(200,{message:amountQuestion});
+ if(questionFallback){
+   const question=typeof m.content==='string'?m.content.trim():'';
+   const usable=!m.tool_calls?.length && question?.endsWith('?') && question.length<=500 && !/реквизит/iu.test(question);
+   return send(200,{message:usable?question:questionFallback});
+ }
+ if(correcting && m.tool_calls?.some(c=>c.function.name!=='propose'))return send(200,{message:amountQuestion});
  if(!m.tool_calls?.length){
    if(/(?:пришлите|сообщите|укажите|предоставьте|отправьте).{0,50}реквизит/iu.test(m.content||'')){
      const {payees}=await bank('payees');
@@ -374,9 +383,9 @@ export function makeHandler(env=process.env, request=fetch){
    validate(name,args);
    return {name,args,id:call.id};
  });
- if(typed){
+ if(typed && calls.some(c=>c.name==='propose')){
    const args=calls[0].args;
-   if(calls.length!==1 || ['accountId','payeeId','currency'].some(k=>typed.args[k]!==args[k]))return send(200,{message:clarify});
+   if(calls.length!==1 || ['accountId','payeeId','currency'].some(k=>typed.args[k]!==args[k])){clarifyTerms(calls,clarify);continue modelLoop;}
    if(args.amountMinor!==typed.args.amountMinor){
      if(requestCorrection(calls,round))continue;
      return send(200,{message:amountQuestion});
@@ -384,11 +393,11 @@ export function makeHandler(env=process.env, request=fetch){
    return send(200,{message:'Проверьте условия перевода.',...await review(args,typed.account,typed.payee,typed.key,0)});
  }
  if(calls.some(c=>c.name==='propose')){
-   if(calls.some(c=>c.name!=='propose'))return send(200,{message:'Уточните получателей и суммы переводов.'});
+   if(calls.some(c=>c.name!=='propose')){clarifyTerms(calls,'Уточните получателей и суммы переводов.');continue modelLoop;}
    const {payees}=await bank('payees');
    const {accounts}=await bank('accounts');
    const recipients=calls.map(c=>payees.find(p=>p.id===c.args.payeeId));
-   if(recipients.some(p=>!p || (target && p.id!==target)))return send(200,{message:clarify});
+   if(recipients.some(p=>!p || (target && p.id!==target))){clarifyTerms(calls,clarify);continue modelLoop;}
    const group=/^([^:\n]+):\s*([^:]+)$/u.exec(body.message);
    const count=group && /(?:^|\s)(два|две|три|2|3)\s+(?:отдельных\s+)?(?:учебных\s+)?перевод[а-я]*\s+получателю\s+/iu.exec(group[1]);
    const shared=count && (['три','3'].includes(count[1].toLowerCase())?3:2)===calls.length && groundedRecipient(group[1],payees);
@@ -398,17 +407,17 @@ export function makeHandler(env=process.env, request=fetch){
      terms=terms.replace(suffix,'');
    }
    const clauses=terms.split(/;|\n|\s+и\s+/iu);
-   if(clauses.length!==calls.length)return send(200,{message:clarify});
+   if(clauses.length!==calls.length){clarifyTerms(calls,clarify);continue modelLoop;}
    const amounts=calls.map(({args},i)=>explicitAmountMinor(clauses[i],args.currency,recipients[i]));
    const amountsValid=amounts.every(Number.isSafeInteger);
    if(shared){
      // Only inherit the header for amount/currency/source lines with no other recipient text.
      const line=/^\s*(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:BYN|USD|доллар(?:ов|а)?|рублей|рубля|рубль)\s+(?:с|со)\s+(?:(?:сч[её]та)\s+)?(?:основн(?:ой|ого)|резервн(?:ый|ого)|валютн(?:ый|ого)|main|reserve|usd)(?:\s+сч[её]та)?\s*[.!]?\s*$/iu;
-     if(calls.some(({args},i)=>shared!==args.payeeId || !line.test(clauses[i])))return send(200,{message:clarify});
+     if(calls.some(({args},i)=>shared!==args.payeeId || !line.test(clauses[i]))){clarifyTerms(calls,clarify);continue modelLoop;}
     }else if(calls.some((c,i)=>groundedRecipient(clauses[i],payees,target)!==c.args.payeeId)){
-     return send(200,{message:amountsValid?clarify:'Уточните получателя из справочника и точную сумму с валютой.'});
+     clarifyTerms(calls,amountsValid?clarify:'Уточните получателя из справочника и точную сумму с валютой.');continue modelLoop;
    }
-   if(!amountsValid)return send(200,{message:'Уточните точную сумму цифрами и валюту каждого перевода.'});
+   if(!amountsValid){clarifyTerms(calls,'Уточните точную сумму цифрами и валюту каждого перевода.');continue modelLoop;}
    const names={main:/основн|\bmain\b/iu,reserve:/резервн|\breserve\b/iu,usd:/валютн|долларов.*сч[её]т/iu,archive:/архивн|\barchive\b/iu};
    const explicit=text=>accounts.filter(a=>names[a.id]?.test(text));
    const header=group && /^(?:(?:два|три|2|3)\s+перевода|переводы\s+(?:два|три))\s+(?:с|со)\s+(?:сч[её]та\s+)?(?:основного|резервного|валютного|архивного)(?:\s+сч[её]та)?$/iu.test(group[1].trim())?group[1]:'';
@@ -419,12 +428,12 @@ export function makeHandler(env=process.env, request=fetch){
      const sources=Array.from(new Set([...headerSources,...explicit(clause)]));
      const currencies=[...new Set([...clause.matchAll(/(?<!\p{L})(usd|byn|доллар(?:ов|а)?|рублей|рубля|рубль)(?!\p{L})/giu)].map(m=>/^(?:usd|доллар)/iu.test(m[0])?'USD':'BYN'))];
      if(currencies.length>1 || (currencies.length===1 && currencies[0]!==args.currency) || !account || account.currency!==args.currency)
-       return send(200,{message:'Уточните счёт и валюту перевода. Конвертация не поддерживается.'});
-     if(account.status!=='open'||sources.some(a=>a.status!=='open'))return send(200,{message:'Указанный счёт закрыт. Выберите открытый счёт.'});
+       {clarifyTerms(calls,'Уточните счёт и валюту перевода. Конвертация не поддерживается.');continue modelLoop;}
+     if(account.status!=='open'||sources.some(a=>a.status!=='open')){clarifyTerms(calls,'Указанный счёт закрыт. Выберите открытый счёт.');continue modelLoop;}
      if(sources.length!==1 || sources[0].id!==account.id){
        const candidates=accounts.filter(a=>a.status==='open' && a.currency===args.currency);
        if(sources.length || !currencies.length || candidates.length!==1 || candidates[0].id!==account.id)
-         return send(200,{message:'Уточните счёт списания для '+args.currency+': '+candidates.map(a=>a.name).join(', ')+'.'});
+         {clarifyTerms(calls,'Уточните счёт списания для '+args.currency+': '+candidates.map(a=>a.name).join(', ')+'.');continue modelLoop;}
      }
    }
    if(calls.some(({args},i)=>args.amountMinor!==amounts[i])){
@@ -445,17 +454,17 @@ export function makeHandler(env=process.env, request=fetch){
  }
  for(const {name,args,id:callId} of calls){
  const result=await bank(name==='status'?'drafts/'+args.draftId:name==='transactions' && args.accountId?'transactions?accountId='+encodeURIComponent(args.accountId):name);
- if(name==='accounts' && /баланс|остат[ок]|сч[её]т/u.test(body.message.toLowerCase()) && !/перев|отправ|оплат/iu.test(body.message)){
+ if(!typed && name==='accounts' && /баланс|остат[ок]|сч[её]т/u.test(body.message.toLowerCase()) && !/перев|отправ|оплат/iu.test(body.message)){
    const accounts=result.accounts;
    return send(200,{accounts,message:accounts.map(a=>a.name+' · '+new Intl.NumberFormat('ru-RU',{style:'currency',currency:a.currency}).format(a.balanceMinor/100)+(a.status==='closed'?' (закрыт)':'')).join('\n')});
  }
- if(name==='payees' && wantsList){
+ if(!typed && name==='payees' && wantsList){
    return showPayees(result);
  }
  const content=JSON.stringify(name==='transactions'?transactionPage(result.transactions):result);
  check(Buffer.byteLength(content)<=4000);
  messages.push({role:'tool',tool_call_id:callId,content})}}
- send(200,{message:'Уточните запрос, чтобы продолжить.'});
+ send(200,{message:questionFallback||'Уточните запрос, чтобы продолжить.'});
  }catch(error){if(error.editCode==='draft_unavailable')return send(409,{code:error.editCode,error:'Эта версия уже закрыта, изменена или истекла.'});
  if(error.editCode==='edit_invalid')return send(422,{code:error.editCode,error:'Банк не принял изменения. Проверьте условия.'});
  if(error instanceof InsufficientFunds)return send(409,{code:'insufficient_funds',error:'Недостаточно средств. Укажите меньшую сумму в новом черновике.'});return send(400,{error:'Не удалось выполнить запрос. Проверьте доступность сервиса и повторите попытку.'})}}
