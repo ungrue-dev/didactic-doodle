@@ -150,6 +150,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     return index
   }
   async function chat(message) {
+    await waitFor('!document.querySelector("footer form button").disabled')
     return perform('document.querySelector("#msg").value='+JSON.stringify(message)+';document.querySelector("form").requestSubmit()')
   }
   async function balance() {

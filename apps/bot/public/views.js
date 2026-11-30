@@ -149,7 +149,12 @@ export function installHistory({post,activate,blocked,showError}){
       entries=[result.chat,...entries.filter(item=>item.id!==active)];
       if(!preserveBlank)activate(messages,errors.get(active));
       render();note('');closeDrawer();
-    }catch(error){if(own===generation){note(error.message,()=>select(id,createNew));showError(error.message)}}
+    }catch(error){
+      if(own===generation){
+        if(error.status===404 && saved()===id)persist(null);
+        note(error.message,()=>select(id,createNew));showError(error.message);
+      }
+    }
     finally{if(own===generation){blocked(false);create.disabled=false}}
   }
   create.onclick=()=>select(null,true);
@@ -158,7 +163,7 @@ export function installHistory({post,activate,blocked,showError}){
     try{
       await refresh();
       const id=saved();
-      if(id && entries.some(e=>e.id===id))await select(id);
+      if(id)await select(id);
       else{persist(null);blocked(false);create.disabled=false}
     }catch(error){note(error.message,start);showError(error.message);create.disabled=false;blocked(false)}
   }
