@@ -1,3 +1,4 @@
+import {chatMemory,MemoryChanged,MemoryUnavailable} from './chat-memory.js';
 import {once} from 'node:events';
 import test from 'node:test';
 import {fixtureRedis} from '../../scripts/fixture-redis.mjs';
@@ -465,4 +466,22 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
     if(mode===429){assert.equal(modelCalls-before,2);assert.match(failure.error,/45 сек/)}
     assert.deepEqual(Object.keys(failure).sort(),['code','error']);assert(!JSON.stringify(failure).includes('private-provider-detail'));
   }
+});
+
+test('Redis isolates authenticated conversations and rejects a competing write',async()=>{
+ const redis=fixtureRedis();
+ const transport=(url,o)=>{assert.equal(url,redis.url);return redis.request(o)};
+ const sid=randomUUID(),env={...redis.env,VERCEL_ENV:'preview'};
+ const [first,second]=await Promise.all([chatMemory(env,transport,sid,{}),chatMemory(env,transport,sid,{})]);
+ const data={collection:{currency:'BYN'},sessionToken:'do-not-cache',proposalToken:'sensitive'};
+ await first(data);
+ await assert.rejects(()=>second({collection:{currency:'USD'}}),MemoryChanged);
+ const session={};await chatMemory(env,transport,sid,session);
+ assert.deepEqual(session,{collection:{currency:'BYN'}});
+ for(const [otherEnv,otherSid] of [[env,randomUUID()],[{...env,VERCEL_ENV:'production'},sid]]){
+   const other={};await chatMemory(otherEnv,transport,otherSid,other);assert.deepEqual(other,{});
+ }
+ await redis.elapse();const expired={};await chatMemory(env,transport,sid,expired);assert.deepEqual(expired,{});
+ const unset=await chatMemory({},transport,sid,{});await assert.rejects(()=>unset(data),MemoryUnavailable);
+ await assert.rejects(()=>chatMemory(env,()=>Promise.reject(Error('offline')),sid,{}),MemoryUnavailable);
 });

@@ -25,5 +25,10 @@ export function fixtureRedis(){
    if(process.env.TEST_REDIS_PORT && keys.size)await command(['DEL',...keys]);
    cache.clear();
  }
- return {env,url,request,expire};
+ async function elapse(){
+   if(!process.env.TEST_REDIS_PORT)return expire();
+   await Promise.all([...keys].map(key=>command(['EXPIRE',key,1])));
+   await new Promise(done=>setTimeout(done,1200));
+ }
+ return {env,url,request,expire,elapse};
 }

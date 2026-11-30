@@ -21,3 +21,9 @@ For a single hosted Postgres instance, run session-migration.sql as the database
 Postgres serializes short admission transactions across workers. It reserves before the call to open a bank session, allowing at most 128 live records, 12 starts per rolling minute and four pending starts. Failed reservations expire in one minute and completed sessions expire after 24 hours. Reads enforce expiry immediately and the next admission removes expired rows. SQL execution, lock waits, idle transactions and pool acquisition have independent deadlines. The app never holds an open SQL transaction during bank HTTP.
 
 Run the PostgreSQL fixture with BANK_FIXTURE_DIR set to the absolute fresh-bank-postgres source directory and run node --test e2e.test.js pg-fixture.test.mjs under Node 22.
+
+### Conversation memory
+
+Set the server-only pair `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, or the Vercel KV REST pair `KV_REST_API_URL` and `KV_REST_API_TOKEN`. Keep the existing PostgreSQL session configuration. Use the HTTPS REST URL and a token permitted to GET and EVAL a conditional SET with expiry. Preview and Production use separate key prefixes. Scope access to the bot project.
+
+A signed session owns one revisioned Redis value with a 120-second TTL. The bot retains selected terms and bounded directory references. Bank credentials, approval tickets, text transcripts, and ledger records stay outside this value. Concurrent changes return HTTP 409. A Redis failure returns HTTP 503 when memory is needed. Confirmation and receipt requests continue through the existing bank interfaces.
