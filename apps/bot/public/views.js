@@ -120,38 +120,26 @@ export function installHistory({post,activate,blocked,showError}){
   }
   async function refresh(){
     const version=++listVersion;
-    const rows=[];
-    let cursor=0;
-    do{
-      const page=await post({action:'listChats',cursor});
-      if(version!==listVersion)return;
-      rows.push(...page.chats);
-      cursor=page.nextCursor;
-    }while(cursor!==undefined);
-    entries=Array.from(new Map(rows.map(chat=>[chat.id,chat])).values());render();note(entries.length?'':'Здесь появятся ваши чаты.');
+    const page=await post({action:'openArchive'});
+    if(version!==listVersion)return;
+    entries=page.chats;render();note(entries.length?'':'Здесь появятся ваши чаты.');
   }
   async function select(id,createNew=false,preserveBlank=false){
     const own=++generation;
     blocked(true);create.disabled=true;note(createNew?'Создаю чат…':'Открываю чат…');
     try{
       if(inflight.has(id))await inflight.get(id);
-      const result=await post(createNew?{action:'newChat'}:{action:'getChat',chatId:id});
+      const result=await post(createNew?{action:'newChat'}:{action:'openArchive',chatId:id});
       if(own!==generation)return;
-      let messages=result.messages||[];
-      let cursor=result.nextCursor;
-      while(cursor!==undefined){
-        const page=await post({action:'getChat',chatId:id,cursor});
-        if(own!==generation)return;
-        messages=[...page.messages,...messages];
-        cursor=page.nextCursor;
-      }
+      const messages=result.messages||[];
+      if(result.chats)entries=result.chats;
       ++listVersion;active=result.chat.id;persist(active);
       entries=[result.chat,...entries.filter(item=>item.id!==active)];
       if(!preserveBlank)activate(messages,errors.get(active));
       render();note('');closeDrawer();
     }catch(error){
       if(own===generation){
-        if(error.status===404 && saved()===id)persist(null);
+        if(error.status===404 && saved()===id){persist(null);await refresh();if(own!==generation)return}
         note(error.message,()=>select(id,createNew));showError(error.message);
       }
     }
@@ -161,10 +149,9 @@ export function installHistory({post,activate,blocked,showError}){
   async function start(){
     blocked(true);create.disabled=true;note('Загружаю чаты…');
     try{
-      await refresh();
       const id=saved();
       if(id)await select(id);
-      else{persist(null);blocked(false);create.disabled=false}
+      else{await refresh();blocked(false);create.disabled=false}
     }catch(error){note(error.message,start);showError(error.message);create.disabled=false;blocked(false)}
   }
   const ready=start();

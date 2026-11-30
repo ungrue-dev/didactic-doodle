@@ -188,12 +188,13 @@ export function makeHandler(env=process.env, request=fetch){
  let raw=req.body;if(raw===undefined){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;check(size<=8192);chunks.push(chunk)}raw=Buffer.concat(chunks).toString()}
  const body=typeof raw==='string'?JSON.parse(raw):raw;check(body&&Buffer.byteLength(JSON.stringify(body))<=8192);
  const isChat=body.action==='chat',prepare=body.action==='prepareIncoming';
- const historyAction=['listChats','newChat','getChat'].includes(body.action);
+ const historyAction=['listChats','newChat','getChat','openArchive'].includes(body.action);
  if(isChat)check(Object.keys(body).every(k=>['action','message','requestId','chatId'].includes(k)) && (!Object.hasOwn(body,'chatId') || threadId(body.chatId)) && (!Object.hasOwn(body,'requestId') || (typeof body.requestId==='string' && /^[a-f0-9-]{36}$/i.test(body.requestId)))&&typeof body.message==='string'&&body.message.trim()&&body.message.length<=1200);
  else if(historyAction){
-   const fields=body.action==='getChat'?['action','chatId']:['action'];
-   if(Object.hasOwn(body,'cursor')){check(body.action!=='newChat' && Number.isSafeInteger(body.cursor) && body.cursor>=0 && body.cursor<=100);fields.push('cursor')}
-   check(exactFields(body,fields) && (body.action!=='getChat'||threadId(body.chatId)));
+   const withThread=body.action==='getChat'||(body.action==='openArchive' && Object.hasOwn(body,'chatId'));
+   const fields=withThread?['action','chatId']:['action'];
+   if(Object.hasOwn(body,'cursor')){check(['getChat','listChats'].includes(body.action) && Number.isSafeInteger(body.cursor) && body.cursor>=0 && body.cursor<=100);fields.push('cursor')}
+   check(exactFields(body,fields) && (!withThread||threadId(body.chatId)));
  }
  else if(body.action==='editOptions')check(exactFields(body,['action','ticket']));
  else if(body.action==='replaceDraft'){
@@ -214,9 +215,14 @@ export function makeHandler(env=process.env, request=fetch){
    const token=getCookie('varchive');
    if(token)owner=tokens.open(token,'archive').sid;
    if(!owner && body.action==='newChat')owner=randomUUID();
-   if(!owner)return body.action==='listChats'?send(200,{chats:[]}):send(404,{error:'Чат не найден.'});
+   if(!owner)return body.action==='listChats'||(body.action==='openArchive'&&!body.chatId)?send(200,{chats:[]}):send(404,{error:'Чат не найден.'});
    issue('varchive',tokens.seal({sid:owner,kind:'archive',until:Date.now()+31536000000}),31536000);
    const history=chatHistory(env,request,owner);
+   if(body.action==='openArchive'){
+     if(!body.chatId)return send(200,await history.list(0,100));
+     const result=await history.read(body.chatId,0,true);
+     return result?send(200,result):send(404,{error:'Чат не найден.'});
+   }
    if(body.action==='listChats')return send(200,await history.list(body.cursor||0));
    if(body.action==='newChat'){
      const chat=await history.create();

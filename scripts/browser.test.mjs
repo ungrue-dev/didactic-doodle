@@ -136,6 +136,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await openThreads();
   await waitFor('document.querySelectorAll("#thread-list button").length===21');
   console.log('Archive browser benchmark',kind,await evaluate('({reads:window.archiveReads,elapsedMs:Math.round(performance.now())})'));
+  assert.equal(await evaluate('window.archiveReads'),1);
   await capture('persistent-chat-history');
   if(kind==='mobile'){
     for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
@@ -151,7 +152,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
       const response=await originalFetch(...args);
       if(args[0]==='/api/chat') {
         const body=JSON.parse(args[1].body);
-        if(!['listChats','newChat','getChat'].includes(body.action))responses.push({body, data:await response.clone().json(),status:response.status});
+        if(!['listChats','newChat','getChat','openArchive'].includes(body.action))responses.push({body, data:await response.clone().json(),status:response.status});
       }
       return response
     }; true`)

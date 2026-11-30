@@ -40,20 +40,20 @@ export function chatHistory(env,request,sid){
  const {command}=redisTransport(env,request);
  const key='vadarod:history:v2:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+sid;
  return {
-   async list(cursor){const rows=JSON.parse(await command(['HGET',key,'index'],65536)||'[]');return {chats:rows.slice(cursor,cursor+20),...(rows.length>cursor+20?{nextCursor:cursor+20}:{})}},
+   async list(cursor,size=20){const rows=JSON.parse(await command(['HGET',key,'index'],65536)||'[]');return {chats:rows.slice(cursor,cursor+size),...(rows.length>cursor+size?{nextCursor:cursor+size}:{})}},
    async create(){
      const chat={id:randomUUID(),title:'Новый чат',updatedAt:new Date().toISOString()};
      if(!await command(['EVAL',newThread,1,key,JSON.stringify(chat)]))return null;
      return chat;
    },
    async capacity(id){const raw=await command(['HGET',key,id],1048576);return raw?100-JSON.parse(raw).length:-1},
-   async read(id,cursor){
+   async read(id,cursor,includeIndex=false){
      const [index,raw]=await command(['EVAL',readThread,1,key,id],1048576);
      if(!raw)return null;
-     const chat=JSON.parse(index).find(c=>c.id===id);
+     const chats=JSON.parse(index),chat=chats.find(c=>c.id===id);
      if(!chat)return null;
-     const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=Math.max(0,end-25);
-     return {chat,...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:'assistant',text:t.assistant}])};
+     const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=includeIndex?0:Math.max(0,end-25);
+     return {chat,...(includeIndex?{chats}:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:'assistant',text:t.assistant}])};
    },
    async append(id,requestId,message,response,financialRead){
      const user=safeText(message);
