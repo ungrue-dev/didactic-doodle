@@ -98,9 +98,17 @@ export function makeHandler(env=process.env, request=fetch){
  for(let round=0;round<3;round++){
  let m,category='network';
  try{
-   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,service_tier:'flex',messages,tools,provider:{require_parameters:true,allow_fallbacks:false,max_price:{prompt:0.05,completion:0.15}}});
+   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,service_tier:'default',messages,tools,provider:{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
    if(!response.ok){
      category=completionCategory(response.status);
+     if(response.status===429){
+       const delay=response.headers.get('retry-after');
+       await response.body?.cancel();
+       const error=/^[1-9]\d{0,3}$/.test(delay) && Number(delay)<=3600
+         ? 'OpenRouter ограничил частоту запросов. Повторите через '+Number(delay)+' сек.'
+         : completionErrors.rate;
+       return send(503,{code:'model_rate',error});
+     }
      await response.body?.cancel();
      throw Error();
    }

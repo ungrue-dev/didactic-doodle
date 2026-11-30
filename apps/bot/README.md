@@ -8,7 +8,7 @@ As an alternative to Postgres, hosted serverless can use an already authorized p
 
 The transfer card shows the bank draft and its payee, amount in BYN, source account and zero fee under the current bank contract. Only the dedicated human endpoint signs a bank approval. Transfer confirmation and demo incoming events reuse the signed card's idempotency key on retry. Rejection cancels the draft. All requests require the configured Origin and JSON media type, and each action card expires after five minutes.
 
-DeepSeek uses native function calls with a fixed model, one endpoint per request, maximum 3 rounds, the provider’s default output limit, a shared 18-second deadline, and price ceilings of $0.05/$0.15 per million input/output tokens. The Nov 29 model listing quoted $0.04532/$0.136. https://openrouter.ai/deepseek/deepseek-v4-flash-0731
+DeepSeek uses native function calls with a fixed model, standard-tier provider failover for the same model, maximum 3 rounds, the provider’s default output limit, a shared 18-second deadline, and price ceilings of $0.15/$0.40 per million input/output tokens. https://openrouter.ai/deepseek/deepseek-v4-flash-0731
 
 Jev receives only allowlisted keyword fragments and returns an optional topic from answers.intent.choice on /api/alpha/decisions. Its decision has no authority over tools or actions. The main generator still runs when classification is unavailable. https://openrouter.ai/blog/insights/what-is-jev/
 

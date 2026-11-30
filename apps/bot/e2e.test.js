@@ -20,9 +20,9 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.notEqual(new URL(url).pathname,'/api/v1/key');
    const body=JSON.parse(o.body);
    if(url.endsWith('/decisions')){assert(!body.state.includes('7500'));return Response.json({answers:{intent:{type:'choice',choice:'transfer'}}})}
-   assert.equal(body.service_tier,'flex');
+   assert.equal(body.service_tier,'default');
    assert.equal(body.model,'deepseek/deepseek-v4-flash-0731');
-   assert.deepEqual(body.provider,{require_parameters:true,allow_fallbacks:false,max_price:{prompt:0.05,completion:0.15}});
+   assert.deepEqual(body.provider,{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
    assert.deepEqual(body.tools.map(x=>x.function.name),['accounts','transactions','payees','status','propose']);
    const last=body.messages.at(-1);
@@ -104,7 +104,7 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
     if(String(url).endsWith('/decisions'))return Response.json({answers:{intent:{type:'choice',choice:'other'}}});
     if(failureMode==='network')throw new TypeError('private-provider-detail');
     if(failureMode==='timeout')throw new DOMException('private-provider-detail','TimeoutError');
-    if(failureMode!==null)return Response.json({error:'private-provider-detail'},{status:failureMode});
+    if(failureMode!==null)return Response.json({error:'private-provider-detail'},{status:failureMode,headers:{'Retry-After':'45'}});
     return Response.json({choices:[{message:{content:'Готово'}}]});
   };
   const server=app(makeHandler(env,request));server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -117,8 +117,10 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
   env.BANK_URL='https://bank.example';
   for(const [mode,category] of [[401,'auth'],[403,'auth'],[402,'credits'],[404,'route'],[429,'rate'],[503,'upstream'],[400,'rejected'],['network','network'],['timeout','timeout'],[200,'malformed']]){
     failureMode=mode;
+    const before=modelCalls;
     const rejected=await post('fixture-workload');assert.equal(rejected.status,503);
     const failure=await rejected.json();assert.equal(failure.code,'model_'+category);
+    if(mode===429){assert.equal(modelCalls-before,2);assert.match(failure.error,/45 сек/)}
     assert.deepEqual(Object.keys(failure).sort(),['code','error']);assert(!JSON.stringify(failure).includes('private-provider-detail'));
   }
 });
