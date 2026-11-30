@@ -72,6 +72,11 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    }
    if(body.messages[0].content.includes('Выбран получатель') && /^(?:42(?: USD| доллара)?[.!]?|42[.,]50 доллара\.)$/u.test(user))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:user.includes('50')?4250:4200});
    if(user.startsWith('Переведи получателю p0 с валютного 10 USD.'))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:1000});
+   if(body.messages[0].content.includes('Выбран получатель p0 и счёт usd.') && /бакс/iu.test(user))return Response.json({choices:[{message:{content:'Вы имели в виду получателя из справочника?'}}]});
+   if(body.messages[0].content.includes('Выбран получатель p0 и счёт usd.') && user==='да'){
+     const amount=Number(/пользователя: (\d+) USD/u.exec(body.messages[0].content)[1]);
+     return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:amount*100});
+   }
    if(body.messages[0].content.includes('Выбран получатель p0 и счёт main.') && body.messages[0].content.includes('100 BYN'))return tool('propose',{accountId:'main',payeeId:'p0',currency:'BYN',amountMinor:10000});
    if(body.messages[0].content.includes('Выбран получатель') && last.role==='user')return tool('payees');
    if(body.messages[0].content.includes('Выбран получатель'))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:10000});
@@ -185,6 +190,19 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.deepEqual([final.draft.payeeName,final.draft.accountId,final.draft.amountMinor,final.draft.currency,final.draft.status],[workshop[0],'main',10000,'BYN','pending']);
    assert.equal(draftPosts,before+1);
  }
+ for(const [amount,unit,verb] of [[100,'баксов','переведи'],[2,'бакса','отправь'],[1,'бакс','переведи']]){
+   const before=draftPosts;
+   const prompt='мастерской '+workshop[1]+' '+verb+' '+amount+' '+unit;
+   const question=await ask(prompt,flow.cookie);
+   assert(!question.draft);assert(question.message.includes(workshop[0]));assert(question.message.includes(amount+' USD'));
+   assert(!(await ask('да',b.cookie)).draft);
+   const {draft}=await ask('да',flow.cookie);
+   assert.deepEqual([draft.payeeName,draft.accountId,draft.amountMinor,draft.currency,draft.status],[workshop[0],'usd',amount*100,'USD','pending']);
+   assert(!(await ask('да',flow.cookie)).draft);assert.equal(draftPosts,before+1);
+ }
+ const beforeUnknown=draftPosts;
+ await ask('мастерской 000 переведи 100 баксов',flow.cookie);assert(!(await ask('да',flow.cookie)).draft);
+ assert.equal(draftPosts,beforeUnknown);
  const checkPrompt='подготовь чек 100 бун мастерской демо '+workshop[1];
  assert.match((await ask(checkPrompt,flow.cookie)).message,/BYN\)\?/);
  assert.match((await ask('да',flow.cookie)).message,/счёт списания/);
