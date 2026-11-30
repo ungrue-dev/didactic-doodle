@@ -32,6 +32,10 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.deepEqual(body.tools.map(x=>x.function.name),['accounts','transactions','payees','status','propose']);
    const last=body.messages.at(-1);
    const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
+   if(last.content.includes('с резервного;')){
+     const args=[{accountId:'reserve',payeeId:'p1',amountMinor:700,currency:'BYN'},{accountId:'usd',payeeId:'p2',amountMinor:900,currency:'USD'}];
+     return Response.json({choices:[{message:{tool_calls:args.map((arg,i)=>({id:'mixed'+i,type:'function',function:{name:'propose',arguments:JSON.stringify(arg)}}))}}]});
+   }
    if(last.content.startsWith('Переводы')){
      const invalid=last.content.includes('неизвестен');
      const ids=last.content.includes('два')?['p0','p1']:['p0',invalid?'absent':'p1','p2'];
@@ -127,6 +131,14 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  await post({action:'cancel',ticket:reserve.ticket},a.cookie);
  const after=await snapshot();for(const acc of before)assert.equal(after.find(a=>a.id===acc.id).balanceMinor,acc.balanceMinor-(acc.id==='usd'?1000:0));
  await ask('История USD');assert.equal(transactionPage.transactions.length,1);assert.equal(transactionPage.transactions[0].accountId,'usd');
+ const mixed=await ask('Переведи 7 BYN с резервного; 9 USD с валютного');
+ assert.deepEqual(mixed.drafts.map(x=>[x.draft.accountId,x.draft.currency]),[['reserve','BYN'],['usd','USD']]);
+ assert.deepEqual(await snapshot(),after);
+ const reserveReceipt=await execute(mixed.drafts[0].ticket);
+ assert.equal(reserveReceipt.receipt.balanceAfterMinor,after.find(a=>a.id==='reserve').balanceMinor-700);
+ assert.deepEqual(await execute(mixed.drafts[0].ticket),reserveReceipt);
+ const cancelledUsd=await post({action:'cancel',ticket:mixed.drafts[1].ticket},a.cookie);assert.equal(cancelledUsd.status,200);
+ const final=await snapshot();for(const a of after)assert.equal(final.find(x=>x.id===a.id).balanceMinor,a.balanceMinor-(a.id==='reserve'?700:0));
 });
 
 import {boundedJson,codec} from './guards.js';
