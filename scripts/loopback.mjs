@@ -13,6 +13,7 @@ export async function start(port = 0, {model, seed} = {}) {
   const {bank} = await import(entry(bankDir, 'bank.mjs') ?? '../apps/fresh-synthetic-bank/bank.mjs')
   const {app} = await import(entry(botDir, 'server.js') ?? '../apps/bot/server.js')
   const {makeHandler} = await import(entry(botDir, 'api/chat.js') ?? '../apps/bot/api/chat.js')
+  const {makeActivity} = await import(entry(botDir,'api/activity.js') ?? '../apps/bot/api/activity.js')
   const serviceKey = secret()
   const approvalKey = secret()
   const banking = bank({filename: ':memory:', serviceKey, approvalKey, seed})
@@ -23,7 +24,7 @@ export async function start(port = 0, {model, seed} = {}) {
     if (model && new URL(url).origin === 'https://openrouter.ai') return model(url,options)
     throw Error('External calls disabled in local runner')
   }
-  const bot = app(makeHandler(env, request))
+  const bot = app(makeHandler(env, request),makeActivity(env, request))
   const close = () => Promise.all([bot, banking].filter(s => s.listening).map(s => new Promise(r => s.close(r))))
   async function listen(server, port) {
     server.listen(port, '127.0.0.1')

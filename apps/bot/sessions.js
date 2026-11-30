@@ -2,7 +2,13 @@ import {boundedJson} from './guards.js';
 import {DatabaseSync} from 'node:sqlite';
 
 // The browser holds an opaque signed id. Bank bearers stay in this private store.
-export async function sessionStore(env) {
+const stores = new WeakMap();
+export function sessionStore(env) {
+  if (!stores.has(env)) stores.set(env, openStore(env).catch(error => { stores.delete(env); throw error }));
+  return stores.get(env);
+}
+async function openStore(env) {
+
   if (env.SESSION_DATABASE_URL) {
     const {postgresSessions}=await import('./postgres-sessions.js');
     return postgresSessions(env);

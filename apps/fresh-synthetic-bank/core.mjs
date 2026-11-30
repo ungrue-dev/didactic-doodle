@@ -89,6 +89,8 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
             }
             result=s.receipts[d.receiptId]
           } else check(false,404,'route_missing')
+        } else if(method==='GET' && !id && resource==='receipts') {
+          result={receipts:Object.values(s.receipts).reverse().map(r=>({...r,payeeName:s.payees.find(p=>p.id===r.transaction.payeeId)?.name}))}
         } else if(method==='GET' && resource==='receipts' && !action && Object.hasOwn(s.receipts,id)) result=s.receipts[id]
         else if(method==='POST' && resource==='demo' && id==='incoming' && !action){
           approved('incoming')
