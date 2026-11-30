@@ -341,12 +341,15 @@ export function makeHandler(env=process.env, request=fetch){
    }
    const clauses=terms.split(/;|\n|\s+и\s+/iu);
    if(clauses.length!==calls.length)return send(200,{message:clarify});
-   if(calls.some(({args},i)=>!amountMatches(clauses[i],args,recipients[i])))return send(200,{message:'Уточните точную сумму цифрами и валюту каждого перевода.'});
+   const amountsMatch=calls.every(({args},i)=>amountMatches(clauses[i],args,recipients[i]));
    if(shared){
      // Only inherit the header for amount/currency/source lines with no other recipient text.
      const line=/^\s*(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:BYN|USD|доллар(?:ов|а)?|рублей|рубля|рубль)\s+(?:с|со)\s+(?:(?:сч[её]та)\s+)?(?:основн(?:ой|ого)|резервн(?:ый|ого)|валютн(?:ый|ого)|main|reserve|usd)(?:\s+сч[её]та)?\s*[.!]?\s*$/iu;
      if(calls.some(({args},i)=>shared!==args.payeeId || !line.test(clauses[i])))return send(200,{message:clarify});
-   }else if(calls.some((c,i)=>groundedRecipient(clauses[i],payees,target)!==c.args.payeeId))return send(200,{message:clarify});
+    }else if(calls.some((c,i)=>groundedRecipient(clauses[i],payees,target)!==c.args.payeeId)){
+     return send(200,{message:amountsMatch?clarify:'Уточните получателя из справочника и точную сумму с валютой.'});
+   }
+   if(!amountsMatch)return send(200,{message:'Уточните точную сумму цифрами и валюту каждого перевода.'});
    const names={main:/основн|\bmain\b/iu,reserve:/резервн|\breserve\b/iu,usd:/валютн|долларов.*сч[её]т/iu,archive:/архивн|\barchive\b/iu};
    const explicit=text=>accounts.filter(a=>names[a.id]?.test(text));
    const header=group && /^(?:(?:два|три|2|3)\s+перевода|переводы\s+(?:два|три))\s+(?:с|со)\s+(?:сч[её]та\s+)?(?:основного|резервного|валютного|архивного)(?:\s+сч[её]та)?$/iu.test(group[1].trim())?group[1]:'';
