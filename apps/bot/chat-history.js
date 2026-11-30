@@ -46,7 +46,19 @@ export function chatHistory(env,request,sid){
      if(!await command(['EVAL',newThread,1,key,JSON.stringify(chat)]))return null;
      return chat;
    },
-   async capacity(id){const raw=await command(['HGET',key,id],1048576);return raw?100-JSON.parse(raw).length:-1},
+   async conversation(id,requestId){
+     const raw=await command(['HGET',key,id],1048576);
+     if(!raw)return null;
+     const turns=JSON.parse(raw),messages=[];
+     let bytes=0;
+     for(const turn of turns.filter(t=>t.id!==requestId).slice(-8).reverse()){
+       const user=safeText(turn.user),assistant=safeText(turn.assistant);
+       bytes+=Buffer.byteLength(user)+Buffer.byteLength(assistant);
+       if(bytes>8192)break;
+       messages.unshift({role:'user',content:user},{role:'assistant',content:assistant});
+     }
+     return {remaining:100-turns.length,messages};
+   },
    async read(id,cursor,includeIndex=false){
      const [index,raw]=await command(['EVAL',readThread,1,key,id],1048576);
      if(!raw)return null;

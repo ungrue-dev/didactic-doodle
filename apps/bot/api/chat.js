@@ -176,6 +176,7 @@ export function makeHandler(env=process.env, request=fetch){
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
  let record,archiveQuestion,financialRead=false;
+ let conversation=[];
  const send=async(status,data)=>{
    if(record && status===200){
      try{if(!await record(data,financialRead,archiveQuestion)){data={...data,historySaved:false,historyError:'archive_limit'}}}
@@ -234,9 +235,10 @@ export function makeHandler(env=process.env, request=fetch){
      const result=await history.read(body.chatId,body.cursor||0);
      return result?send(200,result):send(404,{error:'Чат не найден.'});
    }
-   const remaining=await history.capacity(body.chatId);
-   if(remaining<0)return send(404,{error:'Чат не найден.'});
-   if(!remaining)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
+   const window=await history.conversation(body.chatId,body.requestId);
+   if(!window)return send(404,{error:'Чат не найден.'});
+   conversation=window.messages;
+   if(!window.remaining)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
    record=(response,read,question)=>history.append(body.chatId,body.requestId,body.message,response,read,question);
  }
  const cookie=getCookie('vsession');
@@ -489,7 +491,7 @@ export function makeHandler(env=process.env, request=fetch){
  let hint='other';
  const state=(body.message.toLowerCase().match(/баланс|сч[её]т|перевод|перевести|операци|получател|истори/g)||[]).slice(0,12).join(' ')||'прочее';
  try{const d=await classify({model:'typesafe/jev-1.14',state,questions:{intent:{type:'choice',instructions:'Определи тему запроса',criteria}}});const a=d.answers.intent;if(a.type==='choice'&&Object.hasOwn(criteria,a.choice))hint=a.choice}catch{}
- const messages=[{role:'system',content:'Ты Вадарod, помощник учебного банка. Отвечай по-русски. Сначала пойми цель: на вопрос о возможностях ответь словами, для сведений вызови инструмент чтения. Используй данные банка. Готовь новый черновик только по явной просьбе; уточнение имени продолжает выбранный перевод. Используй сумму пользователя, без конвертации. Если условий не хватает, задай один вопрос только о недостающих данных. Получателей выбирают из справочника. Для нескольких переводов вызови propose отдельно для каждого в одном ответе (до трёх). Черновик ожидает решения, деньги ещё не отправлены. Изменение или подтверждение карточки выполняет человек в интерфейсе; «да» не отправляет перевод. О результате суди по банковскому статусу. Подсказка темы: '+hint+(target?' Получатель из показанного списка: '+target:'')},{role:'user',content:body.message}];
+ const messages=[{role:'system',content:'Ты Вадарod, помощник учебного банка. Отвечай по-русски. Сначала пойми цель: на вопрос о возможностях ответь словами, для сведений вызови инструмент чтения. Используй данные банка. Готовь новый черновик только по явной просьбе; уточнение имени продолжает выбранный перевод. Используй сумму пользователя, без конвертации. Если условий не хватает, задай один вопрос только о недостающих данных. Получателей выбирают из справочника. Для нескольких переводов вызови propose отдельно для каждого в одном ответе (до трёх). Черновик ожидает решения, деньги ещё не отправлены. Изменение или подтверждение карточки выполняет человек в интерфейсе; «да» не отправляет перевод. О результате суди по банковскому статусу. Предыдущие реплики — контекст беседы. Основанием для нового черновика служат только текущее поручение и проверенные условия активного перевода. Подсказка темы: '+hint+(target?' Получатель из показанного списка: '+target:'')},...conversation,{role:'user',content:body.message}];
  if(typed){
    const {account,payee,args}=typed;
    messages[0].content+=' Выбран получатель '+payee.id+' и счёт '+account.id+'. Предложи ровно один черновик по условиям пользователя; amountMinor выражается в сотых долях валюты.';

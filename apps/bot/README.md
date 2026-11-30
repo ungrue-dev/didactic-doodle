@@ -27,3 +27,7 @@ Run the PostgreSQL fixture with BANK_FIXTURE_DIR set to the absolute fresh-bank-
 Set the server-only pair `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, or the Vercel KV REST pair `KV_REST_API_URL` and `KV_REST_API_TOKEN`. Keep the existing PostgreSQL session configuration. Use the HTTPS REST URL and a token permitted to GET and EVAL a conditional SET with expiry. Preview and Production use separate key prefixes. Scope access to the bot project.
 
 A signed session owns one revisioned Redis value with a 120-second TTL. The bot retains selected terms and bounded directory references. Bank credentials, approval tickets, text transcripts, and ledger records stay outside this value. Concurrent changes return HTTP 409. A Redis failure returns HTTP 503 when memory is needed. Confirmation and receipt requests continue through the existing bank interfaces.
+
+### Saved conversation context
+
+For each named chat the model receives up to eight most recent completed user/assistant pairs, limited to 8 KiB of sanitized text. Older turns remain visible in chat history. Each model request reads only the signed archive owner’s selected thread. Tool calls, approval tickets and receipts are excluded. The separate verified payment context expires after 120 seconds. Archive text cannot authorize a draft or confirm a transfer.

@@ -40,7 +40,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.deepEqual(body.provider,{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
    assert.deepEqual(body.tools.map(x=>x.function.name),['accounts','transactions','payees','status','propose']);
-   const user=body.messages.find(m=>m.role==='user').content;
+   const user=body.messages.findLast(m=>m.role==='user').content;
    if(['баланс','История','История USD','Список получателей'].includes(user))assert.equal(Object.hasOwn(body,'reasoning'),false);
    if(user.includes('перевод') || user.includes('как обычно') || user.includes('сёв щас'))assert.deepEqual(body.reasoning,{effort:'low'});
    completionCount++;
@@ -53,6 +53,13 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      return Response.json({choices:[{message:{content}}]});
    }
    if(user==='А если я напишу “оплати поставщику”, деньги сразу спишутся?')return Response.json({choices:[{message:{content:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'}}]});
+   if(user==='Наш талисман — сапфировая выдра.')return Response.json({choices:[{message:{content:'Запомнил название.'}}]});
+   if(user==='Какой у нас талисман?'){
+     const prior=body.messages.slice(1,-1);
+     const seen=prior.some(m=>m.role==='user' && m.content==='Наш талисман — сапфировая выдра.');
+     if(seen)assert(prior.some(m=>m.role==='assistant' && m.content==='Запомнил название.'));
+     return Response.json({choices:[{message:{content:seen?'сапфировая выдра':'не знаю'}}]});
+   }
    if(user==='Помоги с оплатой'){
      if(last.role==='user')return tool('accounts',{});
      return Response.json({choices:[{message:{content:'Остаток 987654 BYN. Какую сумму перевести?'}}]});
@@ -261,6 +268,10 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const redacted=await historyPost({action:'getChat',chatId:isolated.id});
  assert.equal(redacted.messages.at(-1).text,'Уточните сумму.');
  assert(!JSON.stringify(redacted).includes('987654'));
+ await scoped(iterative.id,'Наш талисман — сапфировая выдра.');
+ await historyPost({action:'openArchive',chatId:iterative.id});
+ assert.equal((await scoped(iterative.id,'Какой у нас талисман?')).message,'сапфировая выдра');
+ assert.equal((await scoped(isolated.id,'Какой у нас талисман?')).message,'не знаю');
  const beforeThreadDrafts=draftPosts;
  const setup=await scoped(firstThread.id,'переведи деньги');
  assert.match(setup.message,/сумму/);
