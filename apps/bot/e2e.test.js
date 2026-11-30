@@ -272,6 +272,10 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  await historyPost({action:'openArchive',chatId:iterative.id});
  assert.equal((await scoped(iterative.id,'Какой у нас талисман?')).message,'сапфировая выдра');
  assert.equal((await scoped(isolated.id,'Какой у нас талисман?')).message,'не знаю');
+ for(let i=0;i<8;i++)await scoped(iterative.id,'баланс');
+ assert.equal((await scoped(iterative.id,'Какой у нас талисман?')).message,'не знаю');
+ const visible=await historyPost({action:'openArchive',chatId:iterative.id});
+ assert(visible.messages.some(m=>m.role==='user' && m.text==='Наш талисман — сапфировая выдра.'));
  const beforeThreadDrafts=draftPosts;
  const setup=await scoped(firstThread.id,'переведи деньги');
  assert.match(setup.message,/сумму/);
