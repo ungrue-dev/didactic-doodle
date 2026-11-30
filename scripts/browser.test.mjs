@@ -427,8 +427,9 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     assert.equal(await evaluate('document.querySelectorAll("#log article").length'),52)
     assert.equal(await evaluate('localStorage.getItem("vadarod.activeChat")'),old.id)
   }
+  await evaluate('window.beforeReceiptReload=true')
   await command('Page.reload',{})
-  await waitFor('document.querySelector("#new-chat") && !document.querySelector("#new-chat").disabled')
+  await waitFor('!window.beforeReceiptReload && document.querySelectorAll("#log article").length===52 && !document.querySelector("#new-chat").disabled')
   await view('transactions')
   const creditLabel='Поступление · '+money
   await waitFor('[...document.querySelectorAll("#activity li button")].some(b=>b.textContent==='+JSON.stringify(creditLabel)+')')
