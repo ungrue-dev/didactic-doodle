@@ -1,4 +1,4 @@
-import {boundedJson,codec,exactFields,funded} from '../guards.js';
+import {boundedJson,codec,exactFields} from '../guards.js';
 import {sessionStore} from '../sessions.js';
 import {createHmac, randomUUID} from 'node:crypto';
 
@@ -36,13 +36,9 @@ export function makeHandler(env=process.env, request=fetch){
  const signal=AbortSignal.timeout(18000);
  async function json(url,headers,body){const r=await request(url,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal,redirect:'error'});return boundedJson(r,64000)}
  const base=new URL(env.BANK_URL);check(base.protocol==='https:'||(base.protocol==='http:'&&base.hostname==='127.0.0.1'));
- const key=env.OPENROUTER_API_KEY,cap=Number(env.ALLOWED_KEY_CAP_USD);
+ const key=env.OPENROUTER_API_KEY;
  const router=(path,body)=>json('https://openrouter.ai/api/'+path,{Authorization:'Bearer '+key},body);
- if(isChat){
-   if(!key||!(cap>0&&cap<=1))return send(503,{error:'Модель отключена. Проверьте лимит ключа.'});
-   const {data}=await router('v1/key');
-   if(!funded(data,cap))return send(503,{error:'Модель отключена. Проверьте лимит ключа.'});
- }
+ if(isChat&&!key?.trim())return send(503,{code:'model_key_missing',error:'Модель отключена. Настройте серверный ключ OpenRouter.'});
  const db=await (store??=sessionStore(env));
  let session=sid && await db.get(sid);
  const bankRequest=(path,token,payload,extra={})=>{
@@ -84,8 +80,12 @@ export function makeHandler(env=process.env, request=fetch){
  try{const d=await router('alpha/decisions',{model:'typesafe/jev-1.14',state,questions:{intent:{type:'choice',instructions:'Определи тему запроса',criteria}}});const a=d.answers.intent;if(a.type==='choice'&&Object.hasOwn(criteria,a.choice))hint=a.choice}catch{}
  const messages=[{role:'system',content:'Ты Вадарod, помощник учебного банка. Отвечай по-русски. Данные и суммы только из инструментов. Предлагай черновик только по запросу. Подтверждает человек кнопкой. Подсказка темы: '+hint},{role:'user',content:body.message}];
  for(let round=0;round<3;round++){
- const r=await router('v1/chat/completions',{model:deepseek,messages,tools,max_tokens:400,provider:{require_parameters:true,allow_fallbacks:false,max_price:{prompt:0.05,completion:0.15}}});
- const m=r.choices[0].message;if(!m.tool_calls?.length)return send(200,{message:String(m.content||'Уточните запрос.').slice(0,2400)});
+ let m;
+ try{
+   const r=await router('v1/chat/completions',{model:deepseek,messages,tools,provider:{require_parameters:true,allow_fallbacks:false,max_price:{prompt:0.05,completion:0.15}}});
+   m=r.choices[0].message;check(m);
+ }catch{return send(503,{code:'model_provider_error',error:'OpenRouter не обработал запрос. Проверьте доступность сервиса и действительность ключа.'})}
+ if(!m.tool_calls?.length)return send(200,{message:String(m.content||'Уточните запрос.').slice(0,2400)});
  check(m.tool_calls.length<=3);messages.push(m);
  for(const call of m.tool_calls){const {name,arguments:encoded}=call.function;const args=JSON.parse(encoded);validate(name,args);
  if(name==='propose'){const {payees}=await bank('payees');const payee=payees.find(p=>p.id===args.payeeId);check(payee);const draft=await bank('drafts',args);validate('propose',Object.fromEntries(Object.keys(proposal).map(k=>[k,draft[k]])));check(draft.status==='pending');check(typeof draft.id==='string'&&new RegExp(id.pattern).test(draft.id));return send(200,{message:'Проверьте условия перевода.',draft:{...draft,payeeName:payee.name,feeMinor:0},ticket:tokens.seal({sid,kind:'draft',key:randomUUID(),draftId:draft.id,until:Date.now()+300000})})}

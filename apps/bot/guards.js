@@ -28,11 +28,6 @@ export function codec(secret){
     }
   };
 }
-export function funded(data,cap){
-  return cap>0 && cap<=1 && Number.isFinite(data?.limit) && data.limit>0 && data.limit<=cap &&
-    data.include_byok_in_limit===true && data.limit_reset===null &&
-    Number.isFinite(data.limit_remaining) && data.limit_remaining>=0.02 && data.limit_remaining<=data.limit;
-}
 export async function boundedJson(response,maxBytes){
   const reader=response.body?.getReader();
   if(!reader)throw Error('Empty response');

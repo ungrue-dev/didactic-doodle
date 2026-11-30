@@ -13,13 +13,14 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const serviceKey='fixture-service-key-'.repeat(2),approvalKey='fixture-approval-key-'.repeat(2);
  const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>42});
  const origin=await listen(ledger);t.after(()=>ledger.close());
- const env={BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'s'.repeat(32),ALLOWED_KEY_CAP_USD:'1',SESSION_DB:join(dir,'sessions.sqlite')};
+ const env={BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'s'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
  const fake=async(url,o)=>{
    if(new URL(url).origin===origin)return fetch(url,o);
    assert.equal(new URL(url).origin,'https://openrouter.ai');
-   if(url.endsWith('/key'))return Response.json({data:{limit:1,limit_remaining:1,limit_reset:null,include_byok_in_limit:true}});
+   assert.notEqual(new URL(url).pathname,'/api/v1/key');
    const body=JSON.parse(o.body);
    if(url.endsWith('/decisions')){assert(!body.state.includes('7500'));return Response.json({answers:{intent:{type:'choice',choice:'transfer'}}})}
+   assert.equal(Object.hasOwn(body,'max_tokens'),false);
    assert.deepEqual(body.tools.map(x=>x.function.name),['accounts','transactions','payees','status','propose']);
    const last=body.messages.at(-1);
    const message=last.role==='tool'?{content:last.content}:{tool_calls:[{id:'call1',type:'function',function:last.content==='баланс'?{name:'accounts',arguments:'{}'}:{name:'propose',arguments:JSON.stringify({accountId:'main',payeeId:'p0',currency:'BYN',amountMinor:7500})}}]};
@@ -48,7 +49,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);
 });
 
-import {boundedJson,codec,funded} from './guards.js';
+import {boundedJson,codec} from './guards.js';
 import {randomUUID} from 'node:crypto';
 import {readFile,access} from 'node:fs/promises';
 test('signed credentials enforce their own field list and purpose',()=>{
@@ -60,13 +61,6 @@ test('signed credentials enforce their own field list and purpose',()=>{
    assert.throws(()=>tokens.seal({...record,extra:true}));
    assert.throws(()=>tokens.seal({...record,sid:[sid]}));
  }
-});
-test('provider budget requires an explicit lifetime BYOK cap and usable remaining credit',()=>{
- const good={limit:1,limit_reset:null,include_byok_in_limit:true,limit_remaining:0.02};
- assert(funded(good,1));
- for(const patch of [{limit_reset:undefined},{limit_reset:'monthly'},{include_byok_in_limit:undefined},{include_byok_in_limit:false},{limit:1.01},{limit_remaining:0.019},{limit_remaining:Infinity}])
-   assert.equal(funded({...good,...patch},1),false);
- assert.equal(funded(good,1.01),false);
 });
 test('upstream parser stops and cancels at byte limit',async()=>{
  let cancelled=false;
@@ -81,7 +75,7 @@ test('ineligible requests leave private storage unopened and CSP matches hosted 
  env.APP_ORIGIN=await listen(chat);t.after(()=>chat.close());
  const post=body=>fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{Origin:env.APP_ORIGIN,'Content-Type':'application/json'},body:JSON.stringify(body)});
  assert.equal((await post({action:'chat',message:' '})).status,400);
- assert.equal((await post({action:'chat',message:'баланс'})).status,503);
+ const missing=await post({action:'chat',message:'баланс'});assert.equal(missing.status,503);assert.equal((await missing.json()).code,'model_key_missing');
  await assert.rejects(access(env.SESSION_DB),{code:'ENOENT'});assert.equal(calls,0);
  const page=await fetch(env.APP_ORIGIN);
  const {headers}=JSON.parse(await readFile(new URL('./vercel.json',import.meta.url),'utf8'));
@@ -90,8 +84,8 @@ test('ineligible requests leave private storage unopened and CSP matches hosted 
 });
 
 for(const mode of ['preview','production']) test(`${mode} chat sends workload identity only to the configured bank`, async t=>{
-  const env={VERCEL_ENV:mode,BANK_URL:'https://bank.example',SESSION_DB:':memory:',SESSION_SECRET:'s'.repeat(40),BANK_SERVICE_KEY:'b'.repeat(40),OPENROUTER_API_KEY:'fixture',ALLOWED_KEY_CAP_USD:'1'};
-  let bankCalls=0,modelCalls=0;
+  const env={VERCEL_ENV:mode,BANK_URL:'https://bank.example',SESSION_DB:':memory:',SESSION_SECRET:'s'.repeat(40),BANK_SERVICE_KEY:'b'.repeat(40),OPENROUTER_API_KEY:'fixture'};
+  let bankCalls=0,modelCalls=0,rejectKey=false;
   const request=async(url,options)=>{
     assert.equal(options.redirect,'error');
     if(new URL(url).origin===env.BANK_URL){
@@ -103,8 +97,9 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
     assert.equal(new URL(url).origin,'https://openrouter.ai');
     assert.equal(options.headers['x-vercel-trusted-oidc-idp-token'],undefined);
     modelCalls++;
-    if(String(url).endsWith('/key'))return Response.json({data:{limit:1,limit_remaining:1,limit_reset:null,include_byok_in_limit:true}});
+    assert.notEqual(new URL(url).pathname,'/api/v1/key');
     if(String(url).endsWith('/decisions'))return Response.json({answers:{intent:{type:'choice',choice:'other'}}});
+    if(rejectKey)return Response.json({error:'private-provider-detail'},{status:401});
     return Response.json({choices:[{message:{content:'Готово'}}]});
   };
   const server=app(makeHandler(env,request));server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -112,6 +107,9 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
   const post=token=>fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{Origin:env.APP_ORIGIN,'Content-Type':'application/json',...(token?{'x-vercel-oidc-token':token}:{})},body:JSON.stringify({action:'chat',message:'Привет'})});
   assert.equal((await post()).status,400);assert.equal(bankCalls,0);
   const ok=await post('fixture-workload');assert.equal(ok.status,200);assert.equal((await ok.json()).message,'Готово');
-  assert.equal(bankCalls,1);assert.ok(modelCalls>=3);
+  assert.equal(bankCalls,1);assert.equal(modelCalls,2);
   env.BANK_URL='http://127.0.0.1';assert.equal((await post('fixture-workload')).status,400);assert.equal(bankCalls,1);
+  env.BANK_URL='https://bank.example';rejectKey=true;
+  const rejected=await post('fixture-workload');assert.equal(rejected.status,503);
+  const failure=await rejected.json();assert.equal(failure.code,'model_provider_error');assert(!JSON.stringify(failure).includes('private-provider-detail'));
 });
