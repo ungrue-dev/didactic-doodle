@@ -44,7 +44,8 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    const last=body.messages.at(-1);
    if(body.tool_choice==='none'){
      assert.equal(JSON.parse(last.content).draftCreated,false);
-     const content=user.includes('Поправка: 42')?'Какую сумму перевести — 10 или 42 USD?':'';
+     if(user.startsWith('Переведи получателю p0 с валютного 10 USD.'))assert.match(JSON.parse(last.content).reason,/10 или 42 USD/);
+     const content=user.startsWith('Переведи получателю p0 с валютного 10 USD.')?'Перевести 42 USD?':user.includes('Поправка: 42')?'Какую сумму перевести — 10 или 42 USD?':'';
      return Response.json({choices:[{message:{content}}]});
    }
    if(user==='А если я напишу “оплати поставщику”, деньги сразу спишутся?')return Response.json({choices:[{message:{content:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'}}]});
@@ -59,6 +60,11 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      return Response.json({choices:[{message:{reasoning_details:[{type:'reasoning.encrypted',data:'private-fixture'}],tool_calls:[{id:'t',type:'function',function:{name:'accounts',arguments:'{}'}}]}}]});
    }
    const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
+   if(user==='Подготовь черновик на 42 USD с валютного счёта получателю p0.'){
+     if(last.role==='user')return tool('accounts');
+     assert(JSON.parse(last.content).accounts);
+     return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:4200});
+   }
    if(body.messages[0].content.includes('Выбран получатель') && /^(?:42(?: USD| доллара)?[.!]?|42[.,]50 доллара\.)$/u.test(user))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:user.includes('50')?4250:4200});
    if(user.startsWith('Переведи получателю p0 с валютного 10 USD.'))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:1000});
    if(body.messages[0].content.includes('Выбран получатель') && last.role==='user')return tool('payees');
@@ -206,6 +212,8 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const choiceDb=new DatabaseSync(env.SESSION_DB);
  choiceDb.exec("UPDATE chat_sessions SET data=json_set(data,'$.amountChoice.until',0) WHERE json_type(data,'$.amountChoice')='object'");choiceDb.close();
  assert(!(await ask('42 USD')).draft);
+ const lookedUp=await ask('Подготовь черновик на 42 USD с валютного счёта получателю p0.');
+ assert.deepEqual([lookedUp.draft.amountMinor,lookedUp.draft.status],[4200,'pending']);
  const beforeMismatch=draftPosts;
  assert.deepEqual(await ask('Тест получателю p0 10 USD. Поправка: 42 USD.'),{message:'Какую сумму перевести — 10 или 42 USD?'});
  for(const amount of ['десять USD','USD','10 либо 20 USD','примерно 10 USD','- 10 USD','0 USD','10 000 001 USD','42,001 USD']){
