@@ -79,13 +79,45 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     const {data}=await command('Page.captureScreenshot',{format:'png'})
     await writeFile(join(process.env.SCREENSHOT_DIR,kind+'-'+label+'.png'),Buffer.from(data,'base64'))
   }
+  // UI-only branch fixture. Integrated runs use the server when it supports chat history.
+  const listing=await fetch(demo.url+'/api/chat',{method:'POST',headers:{origin:demo.url,'content-type':'application/json'},body:JSON.stringify({action:'listChats'})})
+  const fixtureHistory=!listing.ok
+  if(fixtureHistory){
+    const fixture=()=>{
+      const original=window.fetch.bind(window)
+      const records=new Map([['saved-demo',{id:'saved-demo',title:'Прошлый разговор',updatedAt:'2026-01-01',messages:[{role:'assistant',text:'**Архив** Подтвердить перевод'}]}]])
+      window.fetch=async(url,init)=>{
+        if(url!=='/api/chat')return original(url,init)
+        const body=JSON.parse(init.body),summary=({id,title,updatedAt})=>({id,title,updatedAt})
+        if(body.action==='listChats')return Response.json({chats:[...records.values()].map(summary).reverse()})
+        if(body.action==='newChat'){
+          const item={id:crypto.randomUUID(),title:'Новый чат',updatedAt:new Date().toISOString(),messages:[]}
+          records.set(item.id,item);return Response.json({chat:summary(item)})
+        }
+        const item=records.get(body.chatId)
+        if(body.action==='getChat')return item?Response.json({chat:summary(item),messages:item.messages}):Response.json({error:'Чат недоступен'},{status:404})
+        if(body.action!=='chat')return original(url,init)
+        if(!item)return Response.json({error:'Чат недоступен'},{status:404})
+        const {chatId,...legacy}=body
+        const reply=await original(url,{...init,body:JSON.stringify(legacy)})
+        if(reply.ok){
+          const data=await reply.clone().json()
+          if(!item.messages.length)item.title=body.message.slice(0,60)
+          item.messages.push({role:'user',text:body.message},{role:'assistant',text:data.message||''})
+        }
+        return reply
+      }
+    }
+    await command('Page.addScriptToEvaluateOnNewDocument',{source:'('+fixture.toString()+')()'})
+    await command('Page.reload',{})
+  }
   await waitFor('document.readyState === "complete" && Boolean(document.querySelector("form")?.onsubmit)')
   assert.equal(await evaluate('document.documentElement.lang'),'ru')
   await evaluate('document.fonts.ready.then(()=>true)')
   await command('DOM.enable',{})
   await command('CSS.enable',{})
-  const {root}=await command('DOM.getDocument',{})
   async function assertOnest(selector) {
+    const {root}=await command('DOM.getDocument',{})
     const {nodeId}=await command('DOM.querySelector',{nodeId:root.nodeId,selector})
     const {fonts}=await command('CSS.getPlatformFontsForNode',{nodeId})
     assert.ok(fonts.some(font=>font.isCustomFont && /Onest/i.test(font.familyName) && font.glyphCount>0),selector)
@@ -94,6 +126,29 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await assertOnest('#intro h1')
   const fontRequests=await evaluate(`performance.getEntriesByType('resource').filter(e=>/\\.woff2$/.test(e.name)).map(e=>[new URL(e.name).origin===location.origin,new URL(e.name).pathname,e.responseStatus]).sort((a,b)=>a[1].localeCompare(b[1]))`)
   assert.deepEqual(fontRequests,[[true,'/fonts/onest-cyrillic.woff2',200],[true,'/fonts/onest-latin.woff2',200]])
+  await waitFor('!document.querySelector("#new-chat").disabled')
+  const openThreads=async()=>{
+    if(kind==='mobile'){
+      await evaluate('document.querySelector("#drawer-open").click()')
+      await waitFor('document.querySelector(".thread-drawer[open]")')
+    }
+  }
+  if(fixtureHistory){
+    await openThreads()
+    if(kind==='mobile'){
+      for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
+      await waitFor('!document.querySelector(".thread-drawer") && document.activeElement.id==="drawer-open"')
+      await openThreads()
+    }
+    await evaluate('document.querySelector("#thread-list button").click()')
+    await waitFor('document.querySelector("#log strong")?.textContent==="Архив" && !document.querySelector(".thread-drawer")')
+    assert.equal(await evaluate('document.querySelectorAll("#log button").length'),0)
+    await command('Page.reload',{})
+    await waitFor('document.querySelector("#log strong")?.textContent==="Архив"')
+    await openThreads()
+    await evaluate('document.querySelector("#new-chat").click()')
+    await waitFor('!document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer")')
+  }
   await capture('start')
   await evaluate(`window.responses=[];
     const originalFetch=window.fetch.bind(window);
@@ -101,7 +156,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
       const response=await originalFetch(...args);
       if(args[0]==='/api/chat') {
         const body=JSON.parse(args[1].body);
-        responses.push({body, data:await response.clone().json(),status:response.status});
+        if(!['listChats','newChat','getChat'].includes(body.action))responses.push({body, data:await response.clone().json(),status:response.status});
       }
       return response
     }; true`)
@@ -296,5 +351,24 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.match(await evaluate('document.querySelector("dialog h2").textContent'),/12,34/)
   await evaluate(click('Закрыть'))
   assert.ok(await evaluate('document.querySelector("aside:last-of-type").textContent.includes("После подтверждения изменить платёж нельзя")'))
+  if(fixtureHistory){
+    // Hold a response after it was saved and switch to an existing chat before delivery.
+    await evaluate(`window.previousHistoryId=localStorage.getItem('vadarod.activeChat');
+      window.beforeDelayed=window.fetch;
+      window.fetch=async(url,init)=>{
+        const response=await beforeDelayed(url,init);
+        if(url==='/api/chat' && JSON.parse(init.body).action==='chat')await new Promise(r=>window.releaseReply=r);
+        return response
+      };
+      document.querySelector('#msg').value='баланс';document.querySelector('form').requestSubmit();true`)
+    await waitFor('!!window.releaseReply')
+    await openThreads()
+    await evaluate('[...document.querySelectorAll("#thread-list button")].find(b=>b.textContent==="Прошлый разговор").click()')
+    await waitFor('document.querySelector("#log strong")?.textContent==="Архив"')
+    await evaluate('releaseReply();window.fetch=beforeDelayed;true')
+    await waitFor('!document.querySelector(".thread-drawer") && !document.querySelector("form button").disabled')
+    assert.equal(await evaluate('document.querySelectorAll("#log article").length'),1)
+    assert.equal(await evaluate('localStorage.getItem("vadarod.activeChat")'),'saved-demo')
+  }
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
 })

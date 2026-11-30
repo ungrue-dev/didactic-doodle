@@ -80,3 +80,74 @@ export function installViews(openReceipt){
   }
   for(const button of tabs)button.onclick=()=>select(button.dataset.view);
 }
+
+export function installHistory({post,activate,blocked,showError}){
+  const nav=document.querySelector('#threads'),slot=document.querySelector('#rail-slot');
+  const list=document.querySelector('#thread-list'),status=document.querySelector('#thread-status');
+  const retry=document.querySelector('#thread-retry'),create=document.querySelector('#new-chat');
+  const opener=document.querySelector('#drawer-open'),media=matchMedia('(max-width:800px)');
+  let active=null,generation=0,listVersion=0,entries=[],drawer=null;
+  const inflight=new Map(),errors=new Map();
+  const key='vadarod.activeChat';
+  function saved(){try{return localStorage.getItem(key)}catch{return null}}
+  function persist(id){try{if(id)localStorage.setItem(key,id);else localStorage.removeItem(key)}catch{}}
+  function closeDrawer(){if(drawer)drawer.close()}
+  opener.onclick=()=>{
+    if(drawer)return;
+    drawer=document.createElement('dialog');drawer.className='thread-drawer';drawer.setAttribute('aria-label','История чатов');
+    document.body.append(drawer);drawer.append(nav);drawer.showModal();
+    opener.setAttribute('aria-expanded','true');document.querySelector('#drawer-close').focus();
+    drawer.onclose=()=>{slot.append(nav);drawer.remove();drawer=null;opener.setAttribute('aria-expanded','false');if(media.matches)opener.focus()};
+  };
+  media.addEventListener('change',()=>{if(!media.matches)closeDrawer()});
+  document.querySelector('#drawer-close').onclick=closeDrawer;
+  function note(text,again){
+    status.textContent=text;retry.hidden=!again;retry.onclick=again||null;
+  }
+  function render(){
+    list.replaceChildren();
+    for(const entry of entries){
+      const button=element(list,'button',entry.title||'Новый чат');
+      button.title=button.textContent;
+      if(entry.id===active)button.setAttribute('aria-current','page');
+      button.onclick=()=>select(entry.id);
+    }
+  }
+  async function refresh(){
+    const version=++listVersion;
+    const result=await post({action:'listChats'});
+    if(version!==listVersion)return;
+    entries=result.chats;render();note(entries.length?'':'Здесь появятся ваши чаты.');
+  }
+  async function select(id,createNew=false,preserveBlank=false){
+    const own=++generation;
+    blocked(true);create.disabled=true;note(createNew?'Создаю чат…':'Открываю чат…');
+    try{
+      if(inflight.has(id))await inflight.get(id);
+      const result=await post(createNew?{action:'newChat'}:{action:'getChat',chatId:id});
+      if(own!==generation)return;
+      active=result.chat.id;persist(active);
+      entries=[result.chat,...entries.filter(item=>item.id!==active)];
+      if(!preserveBlank)activate(result.messages||[],errors.get(active));render();note('');closeDrawer();
+    }catch(error){if(own===generation){note(error.message,()=>select(id,createNew));showError(error.message)}}
+    finally{if(own===generation){blocked(false);create.disabled=false}}
+  }
+  create.onclick=()=>select(null,true);
+  async function start(){
+    blocked(true);create.disabled=true;note('Загружаю чаты…');
+    try{
+      await refresh();
+      const id=saved();
+      if(id && entries.some(e=>e.id===id))await select(id);
+      else{persist(null);blocked(false);create.disabled=false}
+    }catch(error){note(error.message,start);showError(error.message);create.disabled=false;blocked(false)}
+  }
+  const ready=start();
+  return {
+    ready, get id(){return active},
+    async ensure(){await ready;if(!active)await select(null,true,true);return active},
+    track(id,work){inflight.set(id,work);work.finally(()=>{if(inflight.get(id)===work)inflight.delete(id)})},
+    failed(id,message){errors.set(id,message);if(id!==active)note((entries.find(e=>e.id===id)?.title||'Чат')+' — '+message)},
+    async changed(){try{await refresh()}catch(error){note(error.message,()=>this.changed())}}
+  };
+}
