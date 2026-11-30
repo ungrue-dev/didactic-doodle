@@ -48,7 +48,7 @@ export function makeHandler(env=process.env, request=fetch){
  const bankRequest=(path,token,payload,extra={})=>{
    const url=new URL('/v1/'+path,base);
    const headers={Authorization:'Bearer '+token,...extra};
-   if(env.VERCEL_ENV==='preview'){
+   if(env.VERCEL_ENV==='preview' || env.VERCEL_ENV==='production'){
      check(base.protocol==='https:' && base.href===base.origin+'/' && url.origin===base.origin);
      const identity=req.headers['x-vercel-oidc-token'];
      check(typeof identity==='string' && identity.length>0);

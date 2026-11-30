@@ -89,8 +89,8 @@ test('ineligible requests leave private storage unopened and CSP matches hosted 
  assert.match(policy,/frame-ancestors 'none'/);assert.match(policy,/script-src 'self'/);assert(!policy.includes('unsafe-inline'));
 });
 
-test('Preview chat sends workload identity only to the configured bank', async t=>{
-  const env={VERCEL_ENV:'preview',BANK_URL:'https://bank.example',SESSION_DB:':memory:',SESSION_SECRET:'s'.repeat(40),BANK_SERVICE_KEY:'b'.repeat(40),OPENROUTER_API_KEY:'fixture',ALLOWED_KEY_CAP_USD:'1'};
+for(const mode of ['preview','production']) test(`${mode} chat sends workload identity only to the configured bank`, async t=>{
+  const env={VERCEL_ENV:mode,BANK_URL:'https://bank.example',SESSION_DB:':memory:',SESSION_SECRET:'s'.repeat(40),BANK_SERVICE_KEY:'b'.repeat(40),OPENROUTER_API_KEY:'fixture',ALLOWED_KEY_CAP_USD:'1'};
   let bankCalls=0,modelCalls=0;
   const request=async(url,options)=>{
     assert.equal(options.redirect,'error');
