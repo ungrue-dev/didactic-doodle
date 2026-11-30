@@ -81,6 +81,19 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   }
   await waitFor('document.readyState === "complete" && Boolean(document.querySelector("form")?.onsubmit)')
   assert.equal(await evaluate('document.documentElement.lang'),'ru')
+  await evaluate('document.fonts.ready.then(()=>true)')
+  await command('DOM.enable',{})
+  await command('CSS.enable',{})
+  const {root}=await command('DOM.getDocument',{})
+  async function assertOnest(selector) {
+    const {nodeId}=await command('DOM.querySelector',{nodeId:root.nodeId,selector})
+    const {fonts}=await command('CSS.getPlatformFontsForNode',{nodeId})
+    assert.ok(fonts.some(font=>font.isCustomFont && /Onest/i.test(font.familyName) && font.glyphCount>0),selector)
+  }
+  await assertOnest('header strong')
+  await assertOnest('#intro h1')
+  const fontRequests=await evaluate(`performance.getEntriesByType('resource').filter(e=>/\\.woff2$/.test(e.name)).map(e=>[new URL(e.name).origin===location.origin,new URL(e.name).pathname,e.responseStatus]).sort((a,b)=>a[1].localeCompare(b[1]))`)
+  assert.deepEqual(fontRequests,[[true,'/fonts/onest-cyrillic.woff2',200],[true,'/fonts/onest-latin.woff2',200]])
   await capture('start')
   await evaluate(`window.responses=[];
     const originalFetch=window.fetch.bind(window);
@@ -160,6 +173,9 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     }
   }
   await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:motion}]})
+  await assertOnest('dialog h2')
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog h2")).fontVariantNumeric'),'tabular-nums')
+  assert.ok(await evaluate('[...document.querySelectorAll("dialog[open],#log aside")].every(el=>el.scrollWidth<=el.clientWidth+1)'))
   await capture('receipt')
   await evaluate(click('Закрыть'))
   await view('receipts')
