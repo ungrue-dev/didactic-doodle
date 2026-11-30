@@ -130,6 +130,11 @@ export function makeHandler(env=process.env, request=fetch){
  const body=typeof raw==='string'?JSON.parse(raw):raw;check(body&&Buffer.byteLength(JSON.stringify(body))<=8192);
  const isChat=body.action==='chat',prepare=body.action==='prepareIncoming';
  if(isChat)check((exactFields(body,['action','message']) || (exactFields(body,['action','message','requestId']) && typeof body.requestId==='string' && /^[a-f0-9-]{36}$/i.test(body.requestId)))&&typeof body.message==='string'&&body.message.trim()&&body.message.length<=1200);
+ else if(body.action==='editOptions')check(exactFields(body,['action','ticket']));
+ else if(body.action==='replaceDraft'){
+   check(exactFields(body,['action','ticket','terms']));
+   validate('propose',body.terms);
+ }
  else if(prepare)check(exactFields(body,['action']));
  else check(['confirm','cancel','incoming'].includes(body.action)&&exactFields(body,['action','ticket']));
  const cookie=req.headers.cookie?.split(';').map(c=>c.trim()).find(c=>c.startsWith('vsession='))?.slice(9);
@@ -155,6 +160,11 @@ export function makeHandler(env=process.env, request=fetch){
      headers['x-vercel-trusted-oidc-idp-token']=identity;
    }
    const response=await upstream(url,headers,payload);
+   if(path.endsWith('/replace') && !response.ok && response.status<500){
+     const detail=await boundedJson(new Response(response.body),2048);
+     const unavailable=/confirmed|cancelled|expired|replaced|conflict|not_pending|not_found/.test(detail.error);
+     throw Object.assign(new Error(),{editCode:unavailable?'draft_unavailable':'edit_invalid'});
+   }
    if(body.action==='confirm' && response.status===409){
      const detail=await boundedJson(new Response(response.body),2048);
      if(detail.error==='insufficient_funds')throw new InsufficientFunds();
@@ -185,8 +195,29 @@ export function makeHandler(env=process.env, request=fetch){
  async function review(args,account,payee,requestId,i){
        const draftKey=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify(['draft',sid,requestId,i])).digest('hex');
        const draft=await bank('drafts',args,{'Idempotency-Key':draftKey});
+       return reviewCard(draft,args,account,payee);
+ }
+ function reviewCard(draft,args,account,payee){
        check(Object.keys(proposal).every(k=>draft[k]===args[k]) && draft.status==='pending' && typeof draft.id==='string' && new RegExp(id.pattern).test(draft.id));
        return {draft:{...draft,accountName:account.name,payeeName:payee.name,feeMinor:0},ticket:tokens.seal({sid,kind:'draft',key:draft.id,draftId:draft.id,until:Date.now()+300000})};
+ }
+ if(body.action==='editOptions'||body.action==='replaceDraft'){
+   const path='drafts/'+card.draftId;
+   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   const open=accounts.filter(a=>a.status==='open');
+   if(body.action==='editOptions'){
+     const existing=await bank(path);
+     if(existing.status!=='pending'||existing.expiresAt<=Date.now())return send(409,{code:'draft_unavailable',error:'Черновик уже закрыт или истёк.'});
+     return send(200,{accounts:open.map(({id,name,currency})=>({id,name,currency})),payees:payees.map(({id,name})=>({id,name}))});
+   }
+   const terms=body.terms;
+   const account=open.find(a=>a.id===terms.accountId && a.currency===terms.currency);
+   const payee=payees.find(p=>p.id===terms.payeeId);
+   if(!account||!payee)return send(422,{code:'edit_invalid',error:'Проверьте получателя и валюту открытого счёта.'});
+   const key=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify(['replace',sid,card.draftId])).digest('hex');
+   const revision=await bank(path+'/replace',terms,{'Idempotency-Key':key});
+   check(revision.id!==card.draftId);
+   return send(200,reviewCard(revision,terms,account,payee));
  }
  const {pending,listedUntil,...rest}=session;
  if(pending || listedUntil)await remember(rest);
@@ -373,6 +404,8 @@ export function makeHandler(env=process.env, request=fetch){
  check(Buffer.byteLength(content)<=4000);
  messages.push({role:'tool',tool_call_id:callId,content})}}
  send(200,{message:'Уточните запрос, чтобы продолжить.'});
- }catch(error){if(error instanceof InsufficientFunds)return send(409,{code:'insufficient_funds',error:'Недостаточно средств. Укажите меньшую сумму в новом черновике.'});return send(400,{error:'Не удалось выполнить запрос. Проверьте доступность сервиса и повторите попытку.'})}}
+ }catch(error){if(error.editCode==='draft_unavailable')return send(409,{code:error.editCode,error:'Эта версия уже закрыта, изменена или истекла.'});
+ if(error.editCode==='edit_invalid')return send(422,{code:error.editCode,error:'Банк не принял изменения. Проверьте условия.'});
+ if(error instanceof InsufficientFunds)return send(409,{code:'insufficient_funds',error:'Недостаточно средств. Укажите меньшую сумму в новом черновике.'});return send(400,{error:'Не удалось выполнить запрос. Проверьте доступность сервиса и повторите попытку.'})}}
 }
 export default makeHandler();

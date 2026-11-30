@@ -25,3 +25,9 @@ footer form:has(#msg:focus-visible){border-color:#686b77}
 @keyframes appear {
   from { opacity: .65; transform: translate(var(--receipt-x), var(--receipt-y)); }
 }
+
+.draft-editor form{border:0;padding:0}
+.draft-editor label{position:static;clip-path:none;display:grid;gap:4px;margin:16px 0}
+.draft-editor select,.draft-editor input{min-width:0;width:100%;padding:10px;border:1px solid #b9aeb4;border-radius:8px;font:inherit;background:white;color:inherit}
+.draft-editor button{margin:4px}
+.draft-editor button[type=button]{background:white;color:inherit}

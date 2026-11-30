@@ -113,6 +113,18 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('document.activeElement.id'), 'msg')
   assert.equal(await evaluate('getComputedStyle(document.activeElement).outlineStyle'), 'none')
   assert.equal(await evaluate('getComputedStyle(document.querySelector("footer form")).borderTopColor'), 'rgb(104, 107, 119)')
+  await evaluate(`window.bootOverlap=false;let active=0;const tracked=window.fetch;
+    window.fetch=async(...args)=>{
+      const action=args[0]==='/api/chat' && JSON.parse(args[1].body).action;
+      if(!['chat','prepareIncoming'].includes(action))return tracked(...args);
+      if(++active>1)bootOverlap=true;
+      try{return await tracked(...args)}finally{active--}
+    };
+    document.querySelector('#incoming').click();
+    document.querySelector('#msg').value='баланс';document.querySelector('form').requestSubmit();true`)
+  await waitFor('responses.length===2 && document.querySelector("#log .answer")')
+  assert.equal(await evaluate('bootOverlap'),false)
+  await evaluate('[...document.querySelectorAll("aside button")].find(b=>b.textContent==="Отклонить").click()')
   const first=await balance()
   const hist=await chat('история')
   assert.ok(await evaluate('JSON.parse(responses['+hist+'].data.message).transactions.length > 0'))
@@ -183,6 +195,16 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('responses['+batch+'].data.drafts.length'),2)
   await waitFor('[...document.querySelectorAll("aside button")].filter(b=>!b.disabled && b.textContent==="Подтвердить").length===2')
   assert.equal(await balance(),first-7500+amount)
+  await perform(click('Изменить'))
+  await waitFor('document.querySelector("dialog.draft-editor[open]")')
+  assert.equal(await evaluate('document.activeElement.inputMode'),'decimal')
+  assert.equal(await evaluate('!!document.querySelector(".draft-editor option[value=archive]")'),false)
+  await evaluate('document.querySelector(".draft-editor input").value="1,234";document.querySelector(".draft-editor form").requestSubmit()')
+  await waitFor('document.querySelector(".draft-editor [role=status]").textContent.includes("точностью")')
+  await evaluate(click('Назад'))
+  await waitFor('!document.querySelector(".draft-editor")')
+  assert.equal(await evaluate('document.activeElement.textContent'),'Изменить')
+  assert.equal(await evaluate('[...document.querySelectorAll("aside button")].filter(b=>!b.disabled && b.textContent==="Подтвердить").length'),2)
   await perform(click('Отклонить'))
   await perform(click('Подтвердить'))
   await waitFor('Boolean(document.querySelector("dialog[open]"))')
@@ -205,5 +227,28 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     await waitFor('[...document.querySelectorAll("#activity li")].some(li=>li.textContent.includes("usd") && /USD|\\$/.test(li.textContent))')
   }
   await view('chat')
+  // Exercise replacement UI against the agreed contract until the bank branch lands.
+  await chat('Два перевода с основного: получателю p0 10 BYN и получателю p1 20 BYN')
+  await perform(click('Изменить'))
+  await waitFor('document.querySelector(".draft-editor[open]")')
+  await evaluate(`const editor=document.querySelector(".draft-editor");
+    editor.querySelector("input").value="12,34";
+    const [account,payee]=editor.querySelectorAll("select");account.value="usd";payee.value="p2";
+    const previousFetch=window.fetch;window.editAttempts=[];
+    window.fetch=async(url,init)=>{
+      if(url!=='/api/chat' || JSON.parse(init.body).action!=='replaceDraft')return previousFetch(url,init);
+      const body=JSON.parse(init.body);window.editAttempts.push(body);
+      if(editAttempts.length===1)throw Error('fixture interrupted response');
+      return Response.json({draft:{id:'revision-fixture',...body.terms,status:'pending',accountName:'Валютный счёт',payeeName:payee.selectedOptions[0].textContent},ticket:'fixture-new-ticket'})
+    };
+    editor.querySelector('form').requestSubmit();true`)
+  await waitFor('document.querySelector(".draft-editor [role=status]").textContent.includes("неизвестен")')
+  await evaluate(click('Повторить сохранение'))
+  await waitFor('!document.querySelector(".draft-editor")')
+  const attempts=await evaluate('editAttempts')
+  assert.deepEqual(attempts[0],attempts[1])
+  assert.deepEqual(attempts[0].terms,{accountId:'usd',currency:'USD',payeeId:'p2',amountMinor:1234})
+  assert.ok(await evaluate('document.activeElement.closest("aside").textContent.includes("12,34")'))
+  assert.equal(await evaluate('[...document.querySelectorAll("aside button")].filter(b=>!b.disabled && b.textContent==="Подтвердить").length'),2)
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
 })
