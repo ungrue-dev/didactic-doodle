@@ -85,7 +85,7 @@ test('ineligible requests leave private storage unopened and CSP matches hosted 
 
 for(const mode of ['preview','production']) test(`${mode} chat sends workload identity only to the configured bank`, async t=>{
   const env={VERCEL_ENV:mode,BANK_URL:'https://bank.example',SESSION_DB:':memory:',SESSION_SECRET:'s'.repeat(40),BANK_SERVICE_KEY:'b'.repeat(40),OPENROUTER_API_KEY:'fixture'};
-  let bankCalls=0,modelCalls=0,rejectKey=false;
+  let bankCalls=0,modelCalls=0,failureMode=null;
   const request=async(url,options)=>{
     assert.equal(options.redirect,'error');
     if(new URL(url).origin===env.BANK_URL){
@@ -99,7 +99,9 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
     modelCalls++;
     assert.notEqual(new URL(url).pathname,'/api/v1/key');
     if(String(url).endsWith('/decisions'))return Response.json({answers:{intent:{type:'choice',choice:'other'}}});
-    if(rejectKey)return Response.json({error:'private-provider-detail'},{status:401});
+    if(failureMode==='network')throw new TypeError('private-provider-detail');
+    if(failureMode==='timeout')throw new DOMException('private-provider-detail','TimeoutError');
+    if(failureMode!==null)return Response.json({error:'private-provider-detail'},{status:failureMode});
     return Response.json({choices:[{message:{content:'Готово'}}]});
   };
   const server=app(makeHandler(env,request));server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -109,7 +111,11 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
   const ok=await post('fixture-workload');assert.equal(ok.status,200);assert.equal((await ok.json()).message,'Готово');
   assert.equal(bankCalls,1);assert.equal(modelCalls,2);
   env.BANK_URL='http://127.0.0.1';assert.equal((await post('fixture-workload')).status,400);assert.equal(bankCalls,1);
-  env.BANK_URL='https://bank.example';rejectKey=true;
-  const rejected=await post('fixture-workload');assert.equal(rejected.status,503);
-  const failure=await rejected.json();assert.equal(failure.code,'model_provider_error');assert(!JSON.stringify(failure).includes('private-provider-detail'));
+  env.BANK_URL='https://bank.example';
+  for(const [mode,category] of [[401,'auth'],[403,'auth'],[402,'credits'],[404,'route'],[429,'rate'],[503,'upstream'],[400,'rejected'],['network','network'],['timeout','timeout'],[200,'malformed']]){
+    failureMode=mode;
+    const rejected=await post('fixture-workload');assert.equal(rejected.status,503);
+    const failure=await rejected.json();assert.equal(failure.code,'model_'+category);
+    assert.deepEqual(Object.keys(failure).sort(),['code','error']);assert(!JSON.stringify(failure).includes('private-provider-detail'));
+  }
 });
