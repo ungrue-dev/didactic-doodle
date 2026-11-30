@@ -5,13 +5,14 @@ import {createHmac, randomUUID} from 'node:crypto';
 const deepseek = 'deepseek/deepseek-v4-flash-0731';
 const criteria = {accounts:'баланс и счета', transactions:'история операций',payees:'получатели',transfer:'подготовка перевода',other:'прочее'};
 const id = {type:'string', pattern:'^[a-zA-Z0-9_-]{1,80}$'};
-const proposal = {accountId:id,payeeId:id,amountMinor:{type:'integer',minimum:1,maximum:1000000000},currency:{type:'string',enum:['BYN']}};
-const specs = {accounts:{},transactions:{},payees:{},status:{draftId:id},propose:proposal};
-const tools = Object.entries(specs).map(([name,properties])=>({type:'function',function:{name,description:name==='propose'?'Предложить черновик для проверки человеком':name,parameters:{type:'object',properties,required:Object.keys(properties),additionalProperties:false}}}));
+const accountId={type:'string',enum:['main','reserve','usd','archive']};
+const proposal = {accountId,payeeId:id,amountMinor:{type:'integer',minimum:1,maximum:1000000000},currency:{type:'string',enum:['BYN','USD']}};
+const specs = {accounts:{},transactions:{accountId},payees:{},status:{draftId:id},propose:proposal};
+const tools = Object.entries(specs).map(([name,properties])=>({type:'function',function:{name,description:name==='propose'?'Предложить черновик для проверки человеком':name,parameters:{type:'object',properties,required:name==='transactions'?[]:Object.keys(properties),additionalProperties:false}}}));
 function check(ok){if(!ok)throw Error('invalid')}
 function validate(name,args){
  check(Object.hasOwn(specs,name)&&args&&typeof args==='object'&&!Array.isArray(args));
- const fields=specs[name];check(Object.keys(args).length===Object.keys(fields).length);
+ const fields=specs[name];if(name==='transactions' && !Object.keys(args).length)return;check(Object.keys(args).length===Object.keys(fields).length);
  for(const [k,r] of Object.entries(fields)){const x=args[k];check(r.pattern?typeof x==='string'&&new RegExp(r.pattern).test(x):r.enum?r.enum.includes(x):Number.isSafeInteger(x)&&x>=r.minimum&&x<=r.maximum)}
 }
 const completionErrors={
@@ -58,7 +59,7 @@ export function makeHandler(env=process.env, request=fetch){
  let raw=req.body;if(raw===undefined){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;check(size<=8192);chunks.push(chunk)}raw=Buffer.concat(chunks).toString()}
  const body=typeof raw==='string'?JSON.parse(raw):raw;check(body&&Buffer.byteLength(JSON.stringify(body))<=8192);
  const isChat=body.action==='chat',prepare=body.action==='prepareIncoming';
- if(isChat)check(exactFields(body,['action','message'])&&typeof body.message==='string'&&body.message.trim()&&body.message.length<=1200);
+ if(isChat)check((exactFields(body,['action','message']) || (exactFields(body,['action','message','requestId']) && typeof body.requestId==='string' && /^[a-f0-9-]{36}$/i.test(body.requestId)))&&typeof body.message==='string'&&body.message.trim()&&body.message.length<=1200);
  else if(prepare)check(exactFields(body,['action']));
  else check(['confirm','cancel','incoming'].includes(body.action)&&exactFields(body,['action','ticket']));
  const cookie=req.headers.cookie?.split(';').map(c=>c.trim()).find(c=>c.startsWith('vsession='))?.slice(9);
@@ -122,7 +123,7 @@ export function makeHandler(env=process.env, request=fetch){
  let hint='other';
  const state=(body.message.toLowerCase().match(/баланс|сч[её]т|перевод|перевести|операци|получател|истори/g)||[]).slice(0,12).join(' ')||'прочее';
  try{const d=await classify({model:'typesafe/jev-1.14',state,questions:{intent:{type:'choice',instructions:'Определи тему запроса',criteria}}});const a=d.answers.intent;if(a.type==='choice'&&Object.hasOwn(criteria,a.choice))hint=a.choice}catch{}
- const messages=[{role:'system',content:'Ты Вадарod, помощник учебного банка. Отвечай по-русски. Данные и суммы только из инструментов. Предлагай черновик только по запросу. Подтверждает человек кнопкой. Для нескольких переводов уточни все суммы и получателей, затем вызови propose отдельно для каждого перевода в одном ответе (до трёх). Если условий не хватает, задай вопрос. Подсказка темы: '+hint+(target?' Получатель из показанного списка: '+target:'')},{role:'user',content:body.message}];
+ const messages=[{role:'system',content:'Ты Вадарod, помощник учебного банка. Отвечай по-русски. Данные и суммы только из инструментов. Предлагай черновик только по запросу. Подтверждает человек кнопкой. Для нескольких переводов уточни все суммы и получателей, затем вызови propose отдельно для каждого перевода в одном ответе (до трёх). Используй счета main (Основной BYN), reserve (Резервный BYN), usd (Валютный USD). Архивный счёт закрыт. Уточняй неоднозначный источник. Конвертация запрещена. Если условий не хватает, задай вопрос. Подсказка темы: '+hint+(target?' Получатель из показанного списка: '+target:'')},{role:'user',content:body.message}];
  for(let round=0;round<3;round++){
  let m,category='network';
  try{
@@ -161,14 +162,35 @@ export function makeHandler(env=process.env, request=fetch){
  if(calls.some(c=>c.name==='propose')){
    if(calls.some(c=>c.name!=='propose'))return send(200,{message:'Уточните получателей и суммы переводов.'});
    const {payees}=await bank('payees');
+   const {accounts}=await bank('accounts');
    const recipients=calls.map(c=>payees.find(p=>p.id===c.args.payeeId));
-   if(recipients.some(p=>!p || (target && p.id!==target)) || calls.some(c=>c.args.accountId!=='main'))return send(200,{message:clarify});
+   if(recipients.some(p=>!p || (target && p.id!==target)))return send(200,{message:clarify});
+   const clauses=body.message.split(/;|\n|\s+и\s+/iu);
+   const names={main:/основн|\bmain\b/iu,reserve:/резервн|\breserve\b/iu,usd:/валютн|долларов.*сч[её]т/iu,archive:/архивн|\barchive\b/iu};
+   const explicit=text=>accounts.filter(a=>names[a.id]?.test(text));
+   const named=explicit(body.message);
+   for(const [i,{args}] of calls.entries()){
+     const account=accounts.find(a=>a.id===args.accountId);
+     const clause=clauses.length===calls.length?clauses[i]:body.message;
+     const sources=named.length===1?named:explicit(clause);
+     const currencies=[...new Set(clause.toUpperCase().match(/\b(?:BYN|USD)\b/g)||[])];
+     if(currencies.length>1 || (currencies.length===1 && currencies[0]!==args.currency) || !account || account.currency!==args.currency)
+       return send(200,{message:'Уточните счёт и валюту перевода. Конвертация не поддерживается.'});
+     if(account.status!=='open'||sources.some(a=>a.status!=='open'))return send(200,{message:'Указанный счёт закрыт. Выберите открытый счёт.'});
+     if(sources.length!==1 || sources[0].id!==account.id){
+       const candidates=accounts.filter(a=>a.status==='open' && a.currency===args.currency);
+       if(sources.length || !currencies.length || candidates.length!==1 || candidates[0].id!==account.id)
+         return send(200,{message:'Уточните счёт списания для '+args.currency+': '+candidates.map(a=>a.name).join(', ')+'.'});
+     }
+   }
+   const requestId=body.requestId||randomUUID();
    const drafts=[];
    for(const [i,{args}] of calls.entries()){
      try{
-       const draft=await bank('drafts',args);
+       const draftKey=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify(['draft',sid,requestId,i])).digest('hex');
+       const draft=await bank('drafts',args,{'Idempotency-Key':draftKey});
        check(Object.keys(proposal).every(k=>draft[k]===args[k]) && draft.status==='pending' && typeof draft.id==='string' && new RegExp(id.pattern).test(draft.id));
-       drafts.push({draft:{...draft,payeeName:recipients[i].name,feeMinor:0},ticket:tokens.seal({sid,kind:'draft',key:randomUUID(),draftId:draft.id,until:Date.now()+300000})});
+       drafts.push({draft:{...draft,accountName:accounts.find(a=>a.id===args.accountId).name,payeeName:recipients[i].name,feeMinor:0},ticket:tokens.seal({sid,kind:'draft',key:draft.id,draftId:draft.id,until:Date.now()+300000})});
      }catch{
        return send(200,{drafts,message:'Не удалось проверить черновик №'+(i+1)+'. Подготовка остановлена. Проверено: '+drafts.length+' из '+calls.length+'. Деньги не списаны.'});
      }
@@ -177,7 +199,11 @@ export function makeHandler(env=process.env, request=fetch){
    return send(200,{message:'Проверьте и подтвердите каждый перевод отдельно.',drafts});
  }
  for(const {name,args,id:callId} of calls){
- const result=await bank(name==='status'?'drafts/'+args.draftId:name);
+ const result=await bank(name==='status'?'drafts/'+args.draftId:name==='transactions' && args.accountId?'transactions?accountId='+encodeURIComponent(args.accountId):name);
+ if(name==='accounts' && /баланс|остат[ок]|сч[её]т/u.test(body.message.toLowerCase()) && !/перев|отправ|оплат/iu.test(body.message)){
+   const accounts=result.accounts;
+   return send(200,{accounts,message:accounts.map(a=>a.name+' · '+new Intl.NumberFormat('ru-RU',{style:'currency',currency:a.currency}).format(a.balanceMinor/100)+(a.status==='closed'?' (закрыт)':'')).join('\n')});
+ }
  if(name==='payees' && wantsList){
    const rows=result.payees.slice(0,10);
    check(rows.every(p=>typeof p.id==='string' && new RegExp(id.pattern).test(p.id) && typeof p.name==='string' && p.name.length<=100));

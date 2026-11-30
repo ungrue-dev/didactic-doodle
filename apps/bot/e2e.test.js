@@ -38,23 +38,28 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      return Response.json({choices:[{message:{tool_calls:ids.map((id,i)=>({id:'call'+i,type:'function',function:{name:'propose',arguments:JSON.stringify({accountId:'main',currency:'BYN',payeeId:id,amountMinor:100*(i+1)})}}))}}]});
    }
    if(last.content==='Список получателей')return tool('payees');
+   if(last.content==='История USD')return tool('transactions',{accountId:'usd'});
+   if(last.content.startsWith('Тест ')){
+     const source=last.content.includes('резервного')?'reserve':last.content.includes('архивного')?'archive':last.content.includes('USD')?'usd':'main';
+     return tool('propose',{accountId:source,payeeId:'p0',amountMinor:1000,currency:last.content.includes('USD')?'USD':'BYN'});
+   }
    if(last.content==='История')return tool('transactions');
    if(last.role==='tool' && JSON.parse(last.content).transactions){transactionPage=JSON.parse(last.content);return Response.json({choices:[{message:{content:'Готово'}}]})}
-   if(last.content==='Переведи второму 10 BYN'){
+   if(last.content==='Переведи второму 10 BYN с основного'){
      assert.match(body.messages[0].content,/p1/);
      return tool('propose',{accountId:'main',payeeId:proposeWrong?'p0':'p1',amountMinor:1000,currency:'BYN'});
    }
-   if(last.content==='Большой перевод')return tool('propose',{accountId:'main',payeeId:'p0',amountMinor:1000000000,currency:'BYN'});
+   if(last.content==='Большой перевод с основного')return tool('propose',{accountId:'main',payeeId:'p0',amountMinor:1000000000,currency:'BYN'});
    const message=last.role==='tool'?{content:last.content}:{tool_calls:[{id:'call1',type:'function',function:last.content==='баланс'?{name:'accounts',arguments:'{}'}:{name:'propose',arguments:JSON.stringify({accountId:'main',payeeId:'p0',currency:'BYN',amountMinor:7500})}}]};
    return Response.json({choices:[{message}]});
  };
  const chat=app(makeHandler(env,fake));env.APP_ORIGIN=await listen(chat);t.after(()=>chat.close());
  const post=(body,cookie='',origin=env.APP_ORIGIN)=>fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',cookie},body:JSON.stringify(body)});
- const balance=async cookie=>JSON.parse((await (await post({action:'chat',message:'баланс'},cookie)).json()).message).accounts[0].balanceMinor;
- const start=async()=>{const r=await post({action:'chat',message:'баланс'});assert.equal(r.status,200);return {cookie:r.headers.get('set-cookie').split(';')[0],initial:JSON.parse((await r.json()).message).accounts[0].balanceMinor}};
+ const balance=async cookie=>(await (await post({action:'chat',message:'баланс'},cookie)).json()).accounts[0].balanceMinor;
+ const start=async()=>{const r=await post({action:'chat',message:'баланс'});assert.equal(r.status,200);return {cookie:r.headers.get('set-cookie').split(';')[0],initial:(await r.json()).accounts[0].balanceMinor}};
  assert.match(await (await fetch(env.APP_ORIGIN)).text(),/Чем помочь/);
  const a=await start(),b=await start();
- const draft=async()=>{const r=await post({action:'chat',message:'Перевод 7500'},a.cookie);assert.equal(r.status,200);return r.json()};
+ const draft=async()=>{const r=await post({action:'chat',message:'Перевод 7500 с основного'},a.cookie);assert.equal(r.status,200);return r.json()};
  const review=await draft();assert.equal(review.draft.status,'pending');assert.equal(review.draft.currency,'BYN');assert(review.draft.payeeName);
  assert.equal(await balance(a.cookie),a.initial);
  const confirm={action:'confirm',ticket:review.ticket};
@@ -73,12 +78,12 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const ask=async(message,cookie=a.cookie)=>(await post({action:'chat',message},cookie)).json();
  slowJev=true;const started=Date.now();assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);assert(Date.now()-started<5000);
  const list=await ask('Список получателей');assert.match(list.message,/^1\..+\n2\./);
- const follow='Переведи второму 10 BYN';
+ const follow='Переведи второму 10 BYN с основного';
  assert.match((await ask(follow,b.cookie)).message,/Уточните/);
  assert.match((await ask('Переведи пятому 10 BYN')).message,/Уточните/);
  const next=await ask(follow);assert.equal(next.draft.payeeId,'p1');assert.equal(next.draft.amountMinor,1000);
  proposeWrong=true;assert.match((await ask(follow)).message,/Уточните/);
- const big=await ask('Большой перевод');
+ const big=await ask('Большой перевод с основного');
  const denied=await post({action:'confirm',ticket:big.ticket},a.cookie);
  assert.equal(denied.status,409);assert.equal((await denied.json()).code,'insufficient_funds');
  for(let i=0;i<24;i++){
@@ -90,13 +95,13 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert(transactionPage.transactions.every(tx=>tx.id && tx.at && Number.isSafeInteger(tx.amountMinor)));
  assert(Buffer.byteLength(JSON.stringify(transactionPage))<=4000);
  const initial=await balance(a.cookie);
- for(const [message,n] of [['Переводы два',2],['Переводы три',3]]){
+ for(const [message,n] of [['Переводы два с основного',2],['Переводы три с основного',3]]){
    const batch=await ask(message);assert.equal(batch.drafts.length,n);
    assert.equal(new Set(batch.drafts.map(x=>x.ticket)).size,n);
    assert.deepEqual(batch.drafts.map(x=>x.draft.payeeId),['p0','p1','p2'].slice(0,n));
  }
  const rejectedBatch=await ask('Переводы неизвестен');assert.match(rejectedBatch.message,/Уточните/);assert(!rejectedBatch.drafts);
- const {drafts}=await ask('Переводы три');
+ const {drafts}=await ask('Переводы три с основного');
  assert.equal(await balance(a.cookie),initial);
  const act=(i,action,cookie=a.cookie)=>post({action,ticket:drafts[i].ticket},cookie);
  assert.equal((await act(0,'confirm',b.cookie)).status,400);
@@ -107,6 +112,21 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.equal(await balance(a.cookie),initial-100);
  assert.equal((await act(2,'confirm')).status,200);
  assert.equal(await balance(a.cookie),initial-400);
+ const snapshot=async()=>(await ask('баланс')).accounts;
+ const before=await snapshot();assert.equal(before.length,4);
+ assert.match((await ask('Тест 10 BYN')).message,/Уточните счёт/);
+ assert.match((await ask('Тест 10 BYN с архивного')).message,/закрыт/);
+ assert.match((await ask('Тест 10 USD с резервного')).message,/Конвертация/);
+ const reserve=await ask('Тест 10 BYN с резервного');assert.equal(reserve.draft.accountId,'reserve');
+ const command={action:'chat',message:'Тест 10 USD',requestId:randomUUID()};
+ const usd=await (await post(command,a.cookie)).json();assert.equal(usd.draft.accountId,'usd');
+ const same=await (await post(command,a.cookie)).json();assert.equal(same.draft.id,usd.draft.id);
+ const execute=ticket=>post({action:'confirm',ticket},a.cookie).then(r=>r.json());
+ const result=await execute(usd.ticket);assert.equal(result.receipt.transaction.currency,'USD');
+ assert.deepEqual(await execute(same.ticket),result);
+ await post({action:'cancel',ticket:reserve.ticket},a.cookie);
+ const after=await snapshot();for(const acc of before)assert.equal(after.find(a=>a.id===acc.id).balanceMinor,acc.balanceMinor-(acc.id==='usd'?1000:0));
+ await ask('История USD');assert.equal(transactionPage.transactions.length,1);assert.equal(transactionPage.transactions[0].accountId,'usd');
 });
 
 import {boundedJson,codec} from './guards.js';
