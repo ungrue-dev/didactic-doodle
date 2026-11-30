@@ -60,7 +60,8 @@ function groundedRecipient(clause,payees,contextId){
  const payee=named[0];
  const brand=/«([^»]+)»/u.exec(payee.name)?.[1];
  const inflected=payee.name.replace(/^Мастерская /u,'мастерской ').replace(/^Типография /u,'типографии ').replace(/^Студия /u,'студии ');
- for(const alias of [payee.name,inflected,payee.id,brand].filter(Boolean)){
+ const accusative=payee.name.replace(/^Мастерская /u,'мастерскую ').replace(/^Типография /u,'типографию ').replace(/^Студия /u,'студию ');
+ for(const alias of [payee.name,inflected,accusative,payee.id,brand].filter(Boolean)){
    const needle=' '+words(alias)+' ';
    const pos=input.indexOf(needle);
    if(pos<0)continue;
@@ -204,8 +205,20 @@ export function makeHandler(env=process.env, request=fetch){
    const {accounts}=await bank('accounts');
    const recipients=calls.map(c=>payees.find(p=>p.id===c.args.payeeId));
    if(recipients.some(p=>!p || (target && p.id!==target)))return send(200,{message:clarify});
-   const clauses=body.message.split(/;|\n|\s+и\s+/iu);
-   if(clauses.length!==calls.length || calls.some((c,i)=>groundedRecipient(clauses[i],payees,target)!==c.args.payeeId))return send(200,{message:clarify});
+   const group=/^([^:\n]+):\s*([^:]+)$/u.exec(body.message);
+   const count=group && /(?:^|\s)(два|две|три|2|3)\s+(?:отдельных\s+)?(?:учебных\s+)?перевод[а-я]*\s+получателю\s+/iu.exec(group[1]);
+   const shared=count && (['три','3'].includes(count[1].toLowerCase())?3:2)===calls.length && groundedRecipient(group[1],payees);
+   const clauses=(shared?group[2]:body.message).split(/;|\n|\s+и\s+/iu);
+   if(clauses.length!==calls.length)return send(200,{message:clarify});
+   if(shared){
+     // Only inherit the header for amount/currency/source lines with no other recipient text.
+     const line=/^\s*(\d{1,8})(?:[.,](\d{1,2}))?\s+(BYN|USD)\s+(?:с|со)\s+(?:(?:сч[её]та)\s+)?(?:основн(?:ой|ого)|резервн(?:ый|ого)|валютн(?:ый|ого)|main|reserve|usd)(?:\s+сч[её]та)?\s*[.!]?\s*$/iu;
+     if(calls.some(({args},i)=>{
+       const term=line.exec(clauses[i]);
+       return !term || shared!==args.payeeId || term[3].toUpperCase()!==args.currency ||
+         Number(term[1])*100+Number((term[2]||'').padEnd(2,'0'))!==args.amountMinor;
+     }))return send(200,{message:clarify});
+   }else if(calls.some((c,i)=>groundedRecipient(clauses[i],payees,target)!==c.args.payeeId))return send(200,{message:clarify});
    const names={main:/основн|\bmain\b/iu,reserve:/резервн|\breserve\b/iu,usd:/валютн|долларов.*сч[её]т/iu,archive:/архивн|\barchive\b/iu};
    const explicit=text=>accounts.filter(a=>names[a.id]?.test(text));
    const named=explicit(body.message);

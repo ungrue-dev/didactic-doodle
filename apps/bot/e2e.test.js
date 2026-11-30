@@ -45,6 +45,10 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    }
    if(last.content.includes('Космоогурец') && last.content.includes('Реквизитов'))return Response.json({choices:[{message:{content:'Пришлите реквизиты нового поставщика.'}}]});
    if(last.content.includes('сёв щас'))return Response.json({choices:[{message:{content:'Уточните, вам нужен баланс или перевод?'}}]});
+   if(last.content.startsWith('Подготовь два отдельных')){
+     return Response.json({choices:[{message:{tool_calls:[['reserve','BYN',1000],['usd','USD',500]].map(([accountId,currency,amountMinor],i)=>({id:'shared'+i,type:'function',function:{name:'propose',arguments:JSON.stringify({accountId,payeeId:'p0',currency,amountMinor})}}))}}]});
+   }
+   if(last.content.includes('в Типографию') || last.content.includes('в Студию'))return tool('propose',{accountId:'reserve',payeeId:last.content.includes('Типографию')?'p1':'p2',currency:'BYN',amountMinor:1300});
    if(last.content.includes('как обычно')||last.content.includes('Космоогурец')||last.content.includes('или получателю')||last.content.includes('Демо-'))
      return tool('propose',{accountId:'reserve',payeeId:'p0',currency:'BYN',amountMinor:1300});
    if(last.content==='Список получателей')return tool('payees');
@@ -97,6 +101,21 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const known=list.message.split('\n')[0].replace(/^1\. /,'');
  const explicit=await ask('кинь пж 13 BYN с резервного в '+known);
  assert.equal(explicit.draft.payeeName,known);assert.equal(explicit.draft.payeeId,'p0');
+ for(const [i,form] of [[1,'Типографию'],[2,'Студию']]){
+   const alias=/«([^»]+)»/.exec(list.message.split('\n')[i])[1];
+   const phrase='кинь пж 13 BYN с резервного в '+form;
+   assert.match((await ask(phrase)).message,/Уточните получателя/);
+   const named=await ask(phrase+' '+alias);
+   assert.equal(named.draft.payeeId,'p'+i);
+ }
+ const header='Подготовь два отдельных учебных перевода получателю '+known.replace('«','„').replace('»','“')+': ';
+ const terms='10 BYN со счёта Резервный и 5 USD со счёта Валютный';
+ const shared=await ask(header+terms);
+ assert.deepEqual(shared.drafts.map(x=>[x.draft.payeeId,x.draft.amountMinor,x.draft.accountId]),[['p0',1000,'reserve'],['p0',500,'usd']]);
+ assert.notEqual(shared.drafts[0].ticket,shared.drafts[1].ticket);
+ const beforeConflict=draftPosts;
+ assert.match((await ask(header+terms+' для другого поставщика')).message,/Уточните получателя/);
+ assert.equal(draftPosts,beforeConflict);
  const follow='Переведи второму 10 BYN с основного';
  assert.match((await ask(follow,b.cookie)).message,/Уточните/);
  assert.match((await ask('Переведи пятому 10 BYN')).message,/Уточните/);
