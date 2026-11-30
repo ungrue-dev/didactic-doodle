@@ -29,6 +29,23 @@ function completionCategory(status){
  if(status>=500)return 'upstream';
  return ({401:'auth',403:'auth',402:'credits',404:'route',429:'rate'})[status]||'rejected';
 }
+class InsufficientFunds extends Error {}
+const clarify='Уточните имя получателя или попросите показать список получателей.';
+function recipientReference(message){
+ const matches=[...message.toLowerCase().matchAll(/(?<![\p{L}\d])(перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят)[а-яё]*|(?<![\p{L}\d])(\d+)-(?:му|й|го|ому)(?![\p{L}\d])/gu)];
+ if(!matches.length)return undefined;
+ if(matches.length!==1)return -1;
+ const [,word,number]=matches[0];
+ return number?Number(number)-1:['перв','втор','трет','четверт','пят','шест','седьм','восьм','девят','десят'].indexOf(word.replace('ё','е'));
+}
+function transactionPage(records){
+ const page={transactions:[],omitted:records.length};
+ for(const record of records){
+   page.transactions.push(record);page.omitted--;
+   if(Buffer.byteLength(JSON.stringify(page))>4000){page.transactions.pop();page.omitted++;break}
+ }
+ return page;
+}
 export function makeHandler(env=process.env, request=fetch){
  let store;
  return async function handler(req,res){
@@ -49,15 +66,15 @@ export function makeHandler(env=process.env, request=fetch){
  const card=isChat||prepare?undefined:tokens.open(body.ticket,body.action==='incoming'?'incoming':'draft');
  if(card)check(card.sid===sid);
  const signal=AbortSignal.timeout(18000);
- function upstream(url,headers,body){return request(url,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal,redirect:'error'})}
- async function json(url,headers,body){return boundedJson(await upstream(url,headers,body),64000)}
+ function upstream(url,headers,body,deadline=signal){return request(url,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:deadline,redirect:'error'})}
+ async function json(url,headers,body,deadline){return boundedJson(await upstream(url,headers,body,deadline),64000)}
  const base=new URL(env.BANK_URL);check(base.protocol==='https:'||(base.protocol==='http:'&&base.hostname==='127.0.0.1'));
  const key=env.OPENROUTER_API_KEY;
- const router=(path,body)=>json('https://openrouter.ai/api/'+path,{Authorization:'Bearer '+key},body);
+ const classify=body=>json('https://openrouter.ai/api/alpha/decisions',{Authorization:'Bearer '+key},body,AbortSignal.any([signal,AbortSignal.timeout(1500)]));
  if(isChat&&!key?.trim())return send(503,{code:'model_key_missing',error:'Модель отключена. Настройте серверный ключ OpenRouter.'});
  const db=await (store??=sessionStore(env));
  let session=sid && await db.get(sid);
- const bankRequest=(path,token,payload,extra={})=>{
+ const bankRequest=async(path,token,payload,extra={})=>{
    const url=new URL('/v1/'+path,base);
    const headers={Authorization:'Bearer '+token,...extra};
    if(env.VERCEL_ENV==='preview' || env.VERCEL_ENV==='production'){
@@ -66,7 +83,13 @@ export function makeHandler(env=process.env, request=fetch){
      check(typeof identity==='string' && identity.length>0);
      headers['x-vercel-trusted-oidc-idp-token']=identity;
    }
-   return json(url,headers,payload);
+   const response=await upstream(url,headers,payload);
+   if(body.action==='confirm' && response.status===409){
+     const detail=await boundedJson(new Response(response.body),2048);
+     if(detail.error==='insufficient_funds')throw new InsufficientFunds();
+     throw Error();
+   }
+   return boundedJson(response,64000);
  };
  if(!session){
    check(['chat','prepareIncoming'].includes(body.action));check(env.BANK_SERVICE_KEY?.length>=32);
@@ -91,10 +114,15 @@ export function makeHandler(env=process.env, request=fetch){
    }
    return send(200,{receipt:await bank(path,payload,{'Idempotency-Key':card.key})});
  }
+ const index=recipientReference(body.message);
+ const listed=session.recipients;
+ const target=index===undefined?undefined:listed?.[index];
+ if(index!==undefined && (!Array.isArray(listed)||listed.length>10||typeof target!=='string'||!new RegExp(id.pattern).test(target)))return send(200,{message:clarify});
+ const wantsList=/получател|контрагент/iu.test(body.message) && !/перев[ео]|отправ|оплат/iu.test(body.message);
  let hint='other';
  const state=(body.message.toLowerCase().match(/баланс|сч[её]т|перевод|перевести|операци|получател|истори/g)||[]).slice(0,12).join(' ')||'прочее';
- try{const d=await router('alpha/decisions',{model:'typesafe/jev-1.14',state,questions:{intent:{type:'choice',instructions:'Определи тему запроса',criteria}}});const a=d.answers.intent;if(a.type==='choice'&&Object.hasOwn(criteria,a.choice))hint=a.choice}catch{}
- const messages=[{role:'system',content:'Ты Вадарod, помощник учебного банка. Отвечай по-русски. Данные и суммы только из инструментов. Предлагай черновик только по запросу. Подтверждает человек кнопкой. Подсказка темы: '+hint},{role:'user',content:body.message}];
+ try{const d=await classify({model:'typesafe/jev-1.14',state,questions:{intent:{type:'choice',instructions:'Определи тему запроса',criteria}}});const a=d.answers.intent;if(a.type==='choice'&&Object.hasOwn(criteria,a.choice))hint=a.choice}catch{}
+ const messages=[{role:'system',content:'Ты Вадарod, помощник учебного банка. Отвечай по-русски. Данные и суммы только из инструментов. Предлагай черновик только по запросу. Подтверждает человек кнопкой. Для нескольких переводов уточни все суммы и получателей, затем вызови propose отдельно для каждого перевода в одном ответе (до трёх). Если условий не хватает, задай вопрос. Подсказка темы: '+hint+(target?' Получатель из показанного списка: '+target:'')},{role:'user',content:body.message}];
  for(let round=0;round<3;round++){
  let m,category='network';
  try{
@@ -125,11 +153,41 @@ export function makeHandler(env=process.env, request=fetch){
  }
  if(!m.tool_calls?.length)return send(200,{message:String(m.content||'Уточните запрос.').slice(0,2400)});
  check(m.tool_calls.length<=3);messages.push(m);
- for(const call of m.tool_calls){const {name,arguments:encoded}=call.function;const args=JSON.parse(encoded);validate(name,args);
- if(name==='propose'){const {payees}=await bank('payees');const payee=payees.find(p=>p.id===args.payeeId);check(payee);const draft=await bank('drafts',args);validate('propose',Object.fromEntries(Object.keys(proposal).map(k=>[k,draft[k]])));check(draft.status==='pending');check(typeof draft.id==='string'&&new RegExp(id.pattern).test(draft.id));return send(200,{message:'Проверьте условия перевода.',draft:{...draft,payeeName:payee.name,feeMinor:0},ticket:tokens.seal({sid,kind:'draft',key:randomUUID(),draftId:draft.id,until:Date.now()+300000})})}
+ const calls=m.tool_calls.map(call=>{
+   const name=call.function.name,args=JSON.parse(call.function.arguments);
+   validate(name,args);
+   return {name,args,id:call.id};
+ });
+ if(calls.some(c=>c.name==='propose')){
+   if(calls.some(c=>c.name!=='propose'))return send(200,{message:'Уточните получателей и суммы переводов.'});
+   const {payees}=await bank('payees');
+   const recipients=calls.map(c=>payees.find(p=>p.id===c.args.payeeId));
+   if(recipients.some(p=>!p || (target && p.id!==target)) || calls.some(c=>c.args.accountId!=='main'))return send(200,{message:clarify});
+   const drafts=[];
+   for(const [i,{args}] of calls.entries()){
+     try{
+       const draft=await bank('drafts',args);
+       check(Object.keys(proposal).every(k=>draft[k]===args[k]) && draft.status==='pending' && typeof draft.id==='string' && new RegExp(id.pattern).test(draft.id));
+       drafts.push({draft:{...draft,payeeName:recipients[i].name,feeMinor:0},ticket:tokens.seal({sid,kind:'draft',key:randomUUID(),draftId:draft.id,until:Date.now()+300000})});
+     }catch{
+       return send(200,{drafts,message:'Не удалось проверить черновик №'+(i+1)+'. Подготовка остановлена. Проверено: '+drafts.length+' из '+calls.length+'. Деньги не списаны.'});
+     }
+   }
+   if(drafts.length===1)return send(200,{message:'Проверьте условия перевода.',...drafts[0]});
+   return send(200,{message:'Проверьте и подтвердите каждый перевод отдельно.',drafts});
+ }
+ for(const {name,args,id:callId} of calls){
  const result=await bank(name==='status'?'drafts/'+args.draftId:name);
- messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify(result).slice(0,4000)})}}
+ if(name==='payees' && wantsList){
+   const rows=result.payees.slice(0,10);
+   check(rows.every(p=>typeof p.id==='string' && new RegExp(id.pattern).test(p.id) && typeof p.name==='string' && p.name.length<=100));
+   await db.remember(sid,{...session,recipients:rows.map(p=>p.id)});
+   return send(200,{message:rows.map((p,i)=>(i+1)+'. '+p.name).join('\n')||'Список получателей пуст.'});
+ }
+ const content=JSON.stringify(name==='transactions'?transactionPage(result.transactions):result);
+ check(Buffer.byteLength(content)<=4000);
+ messages.push({role:'tool',tool_call_id:callId,content})}}
  send(200,{message:'Уточните запрос, чтобы продолжить.'});
- }catch{return send(400,{error:'Не удалось выполнить запрос. Проверьте доступность сервиса и повторите попытку.'})}}
+ }catch(error){if(error instanceof InsufficientFunds)return send(409,{code:'insufficient_funds',error:'Недостаточно средств. Укажите меньшую сумму в новом черновике.'});return send(400,{error:'Не удалось выполнить запрос. Проверьте доступность сервиса и повторите попытку.'})}}
 }
 export default makeHandler();

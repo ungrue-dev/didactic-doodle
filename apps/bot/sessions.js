@@ -19,6 +19,7 @@ export async function sessionStore(env) {
     }
     return {
       async get(id){const data=await command(['GET','vadarod:chat:'+id]);return data && JSON.parse(data)},
+      async remember(id,data){if(await command(['SET','vadarod:chat:'+id,JSON.stringify(data),'XX','KEEPTTL'])!=='OK')throw Error('Session expired')},
       async put(id,data){await command(['SET','vadarod:chat:'+id,JSON.stringify(data),'EX',86400])}
     };
   }
@@ -27,6 +28,7 @@ export async function sessionStore(env) {
   db.exec('CREATE TABLE IF NOT EXISTS chat_sessions(id TEXT PRIMARY KEY,data TEXT NOT NULL,expires INTEGER NOT NULL)');
   return {
     get(id){const row=db.prepare('SELECT data FROM chat_sessions WHERE id=? AND expires>?').get(id,Date.now());return row && JSON.parse(row.data)},
+    remember(id,data){if(!db.prepare('UPDATE chat_sessions SET data=? WHERE id=? AND expires>?').run(JSON.stringify(data),id,Date.now()).changes)throw Error('Session expired')},
     put(id,data){
       db.prepare('DELETE FROM chat_sessions WHERE expires<=?').run(Date.now());
       db.prepare('INSERT INTO chat_sessions VALUES (?,?,?)').run(id,JSON.stringify(data),Date.now()+86400000)

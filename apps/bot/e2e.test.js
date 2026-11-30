@@ -14,18 +14,37 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>42});
  const origin=await listen(ledger);t.after(()=>ledger.close());
  const env={BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'s'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
+ let slowJev=false,proposeWrong=false,lostConfirmation=false,transactionPage;
  const fake=async(url,o)=>{
-   if(new URL(url).origin===origin)return fetch(url,o);
+   if(new URL(url).origin===origin){
+     const response=await fetch(url,o);
+     if(lostConfirmation && new URL(url).pathname.endsWith('/confirm')){lostConfirmation=false;throw Error('fixture lost reply')}
+     return response;
+   }
    assert.equal(new URL(url).origin,'https://openrouter.ai');
    assert.notEqual(new URL(url).pathname,'/api/v1/key');
    const body=JSON.parse(o.body);
-   if(url.endsWith('/decisions')){assert(!body.state.includes('7500'));return Response.json({answers:{intent:{type:'choice',choice:'transfer'}}})}
+   if(url.endsWith('/decisions')){if(slowJev){slowJev=false;return new Promise((_,reject)=>o.signal.addEventListener('abort',()=>reject(o.signal.reason),{once:true}))}assert(!body.state.includes('7500'));return Response.json({answers:{intent:{type:'choice',choice:'transfer'}}})}
    assert.equal(body.service_tier,'default');
    assert.equal(body.model,'deepseek/deepseek-v4-flash-0731');
    assert.deepEqual(body.provider,{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
    assert.deepEqual(body.tools.map(x=>x.function.name),['accounts','transactions','payees','status','propose']);
    const last=body.messages.at(-1);
+   const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
+   if(last.content.startsWith('Переводы')){
+     const invalid=last.content.includes('неизвестен');
+     const ids=last.content.includes('два')?['p0','p1']:['p0',invalid?'absent':'p1','p2'];
+     return Response.json({choices:[{message:{tool_calls:ids.map((id,i)=>({id:'call'+i,type:'function',function:{name:'propose',arguments:JSON.stringify({accountId:'main',currency:'BYN',payeeId:id,amountMinor:100*(i+1)})}}))}}]});
+   }
+   if(last.content==='Список получателей')return tool('payees');
+   if(last.content==='История')return tool('transactions');
+   if(last.role==='tool' && JSON.parse(last.content).transactions){transactionPage=JSON.parse(last.content);return Response.json({choices:[{message:{content:'Готово'}}]})}
+   if(last.content==='Переведи второму 10 BYN'){
+     assert.match(body.messages[0].content,/p1/);
+     return tool('propose',{accountId:'main',payeeId:proposeWrong?'p0':'p1',amountMinor:1000,currency:'BYN'});
+   }
+   if(last.content==='Большой перевод')return tool('propose',{accountId:'main',payeeId:'p0',amountMinor:1000000000,currency:'BYN'});
    const message=last.role==='tool'?{content:last.content}:{tool_calls:[{id:'call1',type:'function',function:last.content==='баланс'?{name:'accounts',arguments:'{}'}:{name:'propose',arguments:JSON.stringify({accountId:'main',payeeId:'p0',currency:'BYN',amountMinor:7500})}}]};
    return Response.json({choices:[{message}]});
  };
@@ -41,6 +60,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const confirm={action:'confirm',ticket:review.ticket};
  assert.equal((await post(confirm,b.cookie)).status,400);
  assert.equal((await post(confirm,a.cookie,'https://invalid.example')).status,403);
+ lostConfirmation=true;assert.equal((await post(confirm,a.cookie)).status,400);
  const first=await (await post(confirm,a.cookie)).json();assert.equal(first.receipt.transaction.amountMinor,7500);
  assert.deepEqual(await (await post(confirm,a.cookie)).json(),first);
  assert.equal(await balance(a.cookie),a.initial-7500);assert.equal(await balance(b.cookie),b.initial);
@@ -50,6 +70,43 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const incoming={action:'incoming',ticket:prep.ticket};const credit=await (await post(incoming,a.cookie)).json();
  assert.deepEqual(await (await post(incoming,a.cookie)).json(),credit);
  assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);
+ const ask=async(message,cookie=a.cookie)=>(await post({action:'chat',message},cookie)).json();
+ slowJev=true;const started=Date.now();assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);assert(Date.now()-started<5000);
+ const list=await ask('Список получателей');assert.match(list.message,/^1\..+\n2\./);
+ const follow='Переведи второму 10 BYN';
+ assert.match((await ask(follow,b.cookie)).message,/Уточните/);
+ assert.match((await ask('Переведи пятому 10 BYN')).message,/Уточните/);
+ const next=await ask(follow);assert.equal(next.draft.payeeId,'p1');assert.equal(next.draft.amountMinor,1000);
+ proposeWrong=true;assert.match((await ask(follow)).message,/Уточните/);
+ const big=await ask('Большой перевод');
+ const denied=await post({action:'confirm',ticket:big.ticket},a.cookie);
+ assert.equal(denied.status,409);assert.equal((await denied.json()).code,'insufficient_funds');
+ for(let i=0;i<24;i++){
+   const prep=await (await post({action:'prepareIncoming'},a.cookie)).json();
+   assert.equal((await post({action:'incoming',ticket:prep.ticket},a.cookie)).status,200);
+ }
+ await ask('История');assert(transactionPage.omitted>0);
+ assert.equal(transactionPage.transactions.length+transactionPage.omitted,28);
+ assert(transactionPage.transactions.every(tx=>tx.id && tx.at && Number.isSafeInteger(tx.amountMinor)));
+ assert(Buffer.byteLength(JSON.stringify(transactionPage))<=4000);
+ const initial=await balance(a.cookie);
+ for(const [message,n] of [['Переводы два',2],['Переводы три',3]]){
+   const batch=await ask(message);assert.equal(batch.drafts.length,n);
+   assert.equal(new Set(batch.drafts.map(x=>x.ticket)).size,n);
+   assert.deepEqual(batch.drafts.map(x=>x.draft.payeeId),['p0','p1','p2'].slice(0,n));
+ }
+ const rejectedBatch=await ask('Переводы неизвестен');assert.match(rejectedBatch.message,/Уточните/);assert(!rejectedBatch.drafts);
+ const {drafts}=await ask('Переводы три');
+ assert.equal(await balance(a.cookie),initial);
+ const act=(i,action,cookie=a.cookie)=>post({action,ticket:drafts[i].ticket},cookie);
+ assert.equal((await act(0,'confirm',b.cookie)).status,400);
+ const receipt=await (await act(0,'confirm')).json();
+ assert.deepEqual(await (await act(0,'confirm')).json(),receipt);
+ assert.equal((await (await act(1,'cancel')).json()).receipt.status,'cancelled');
+ assert.equal((await act(1,'confirm')).status,400);
+ assert.equal(await balance(a.cookie),initial-100);
+ assert.equal((await act(2,'confirm')).status,200);
+ assert.equal(await balance(a.cookie),initial-400);
 });
 
 import {boundedJson,codec} from './guards.js';
