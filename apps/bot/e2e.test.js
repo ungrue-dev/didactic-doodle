@@ -77,6 +77,8 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      const amount=Number(/пользователя: (\d+) USD/u.exec(body.messages[0].content)[1]);
      return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:amount*100});
    }
+   const remembered=/Условия из предыдущего запроса пользователя: (6000|7000) BYN/.exec(body.messages[0].content);
+   if(remembered && body.messages[0].content.includes('Выбран получатель p0 и счёт main.'))return tool('propose',{accountId:'main',payeeId:'p0',currency:'BYN',amountMinor:Number(remembered[1])*100});
    if(body.messages[0].content.includes('Выбран получатель p0 и счёт main.') && body.messages[0].content.includes('100 BYN'))return tool('propose',{accountId:'main',payeeId:'p0',currency:'BYN',amountMinor:10000});
    if(body.messages[0].content.includes('Выбран получатель') && last.role==='user')return tool('payees');
    if(body.messages[0].content.includes('Выбран получатель'))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:10000});
@@ -231,6 +233,25 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const secondThread=(await historyPost({action:'newChat'})).chat;
  assert.deepEqual((await historyPost({action:'listChats'})).chats.map(c=>c.id),[secondThread.id,firstThread.id]);
  const scoped=(id,message,requestId=randomUUID())=>historyPost({action:'chat',chatId:id,message,requestId});
+ const iterative=(await historyPost({action:'newChat'})).chat;
+ const isolated=(await historyPost({action:'newChat'})).chat;
+ for(const correction of [false,true]){
+   const before=draftPosts;
+   for(const fragment of ['отправь бабки','мастерской хочу перевести','7к']){
+     const reply=await scoped(iterative.id,fragment);assert(!reply.draft);
+     if(fragment==='7к')assert.doesNotMatch(reply.message,/получател|сумму/iu);
+   }
+   assert(!(await scoped(isolated.id,'с основного')).draft);
+   await historyPost({action:'openArchive',chatId:iterative.id});
+   await scoped(iterative.id,'баланс');
+   if(correction){
+     assert.match((await scoped(iterative.id,'7к или 6к')).message,/одну точную сумму/);
+     assert(!(await scoped(iterative.id,'нет, лучше 6к')).draft);
+   }
+   const {draft}=await scoped(iterative.id,'с основного');
+   assert.deepEqual([draft.accountId,draft.payeeId,draft.amountMinor,draft.currency,draft.status],['main','p0',correction?600000:700000,'BYN','pending']);
+   assert.equal(draftPosts,before+1);
+ }
  const beforeThreadDrafts=draftPosts;
  const setup=await scoped(firstThread.id,'переведи деньги');
  assert.match(setup.message,/сумму/);
