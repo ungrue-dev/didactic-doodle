@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import {fixtureRedis} from './fixture-redis.mjs'
 const secret = () => randomBytes(32).toString('hex')
 function entry(directory, relative) {
   return directory ? pathToFileURL(resolve(directory, relative)) : null
@@ -18,8 +19,10 @@ export async function start(port = 0, {model, seed} = {}) {
   const approvalKey = secret()
   const banking = bank({filename: ':memory:', serviceKey, approvalKey, seed})
   const env = {SESSION_DB:":memory:", BANK_SERVICE_KEY:serviceKey, BANK_APPROVAL_KEY:approvalKey, SESSION_SECRET:secret()}
+  const redis=fixtureRedis();Object.assign(env,redis.env)
   if (model) Object.assign(env, {OPENROUTER_API_KEY:'local-fixture', ALLOWED_KEY_CAP_USD:'1'})
   const request = (url, options) => {
+    if (url===redis.url)return redis.request(options)
     if (new URL(url).origin === env.BANK_URL) return fetch(url,options)
     if (model && new URL(url).origin === 'https://openrouter.ai') return model(url,options)
     throw Error('External calls disabled in local runner')

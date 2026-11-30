@@ -1,6 +1,6 @@
 import {once} from 'node:events';
 import test from 'node:test';
-import {DatabaseSync} from 'node:sqlite';
+import {fixtureRedis} from '../../scripts/fixture-redis.mjs';
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -16,10 +16,12 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const origin=await listen(ledger);t.after(()=>ledger.close());
  const env={BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'s'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
  let ambiguousDirectory=false;
+ const redis=fixtureRedis();Object.assign(env,redis.env);
  let draftPosts=0,completionCount=0;
  let replaceContract;
  let slowJev=false,proposeWrong=false,lostConfirmation=false,transactionPage;
  const fake=async(url,o)=>{
+   if(url===redis.url)return redis.request(o);
    if(new URL(url).origin===origin){
      if(new URL(url).pathname==='/v1/drafts' && o.method==='POST')draftPosts++;
      if(new URL(url).pathname.endsWith('/replace') && replaceContract)return replaceContract(url,o);
@@ -69,6 +71,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    }
    if(body.messages[0].content.includes('Выбран получатель') && /^(?:42(?: USD| доллара)?[.!]?|42[.,]50 доллара\.)$/u.test(user))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:user.includes('50')?4250:4200});
    if(user.startsWith('Переведи получателю p0 с валютного 10 USD.'))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:1000});
+   if(body.messages[0].content.includes('Выбран получатель p0 и счёт main.') && body.messages[0].content.includes('100 BYN'))return tool('propose',{accountId:'main',payeeId:'p0',currency:'BYN',amountMinor:10000});
    if(body.messages[0].content.includes('Выбран получатель') && last.role==='user')return tool('payees');
    if(body.messages[0].content.includes('Выбран получатель'))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:10000});
    if(last.role==='tool' && last.content.startsWith('Черновики не созданы.')){
@@ -168,6 +171,28 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const ask=async(message,cookie=a.cookie)=>(await post({action:'chat',message},cookie)).json();
  slowJev=true;const started=Date.now();assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);assert(Date.now()-started<5000);
  assert.deepEqual(await ask('Помоги разобраться в записях'),{message:'Готово'});
+ const flow=await start();
+ const rows=(await ask('кому ты можешь перевести деньги?',flow.cookie)).message;
+ const workshop=/Мастерская «Демо-(\d{3})»/u.exec(rows);
+ const chosen='«Мастерская „Демо-'+workshop[1]+'“';
+ for(const fragments of [['переведи деньги','мастерской, 100 бун с основного',chosen],['переведи деньги',chosen,'с основного','80 BYN','поправка: 100 BYN']]){
+   // Keep currency missing until the last turn in the correction case.
+   if(fragments.length===5)fragments[3]='80';
+   const before=draftPosts;
+   for(const msg of fragments.slice(0,-1))assert(!(await ask(msg,flow.cookie)).draft);
+   const final=await ask(fragments.at(-1),flow.cookie);
+   assert.deepEqual([final.draft.payeeName,final.draft.accountId,final.draft.amountMinor,final.draft.currency,final.draft.status],[workshop[0],'main',10000,'BYN','pending']);
+   assert.equal(draftPosts,before+1);
+ }
+ const checkPrompt='подготовь чек 100 бун мастерской демо '+workshop[1];
+ assert.match((await ask(checkPrompt,flow.cookie)).message,/BYN\?/);
+ assert.match((await ask('да',flow.cookie)).message,/счёт списания/);
+ const checked=(await ask('с основного',flow.cookie)).draft;
+ assert.equal(checked.amountMinor,10000);assert.equal(checked.status,'pending');
+ await ask('переведи деньги',flow.cookie);await ask('100 BYN с основного',flow.cookie);
+ assert(!(await ask(chosen,b.cookie)).draft);
+ await ask('отмена',flow.cookie);assert(!(await ask(chosen,flow.cookie)).draft);
+ assert.equal(await balance(flow.cookie),flow.initial);
  const inquiryPosts=draftPosts;
  assert.deepEqual(await ask('А если я напишу “оплати поставщику”, деньги сразу спишутся?'),{message:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'});
  assert.match((await ask('Как работает черновик?')).message,/ожидает решения/);
@@ -211,8 +236,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  await balance(a.cookie);assert(!(await ask('42')).draft);
  await ask(conflict);assert(!(await ask('10 или 42')).draft);
  await ask(conflict);
- const choiceDb=new DatabaseSync(env.SESSION_DB);
- choiceDb.exec("UPDATE chat_sessions SET data=json_set(data,'$.amountChoice.until',0) WHERE json_type(data,'$.amountChoice')='object'");choiceDb.close();
+ await redis.expire();
  assert(!(await ask('42 USD')).draft);
  const lookedUp=await ask('Подготовь черновик на 42 USD с валютного счёта получателю p0.');
  assert.deepEqual([lookedUp.draft.amountMinor,lookedUp.draft.status],[4200,'pending']);
@@ -267,8 +291,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  await prepare(usdInstruction);assert(!(await ask('мастерская 000')).draft);
  await prepare(usdInstruction);await balance(a.cookie);assert(!(await ask(short)).draft);
  await prepare(usdInstruction);
- const fixtureDb=new DatabaseSync(env.SESSION_DB);
- fixtureDb.exec("UPDATE chat_sessions SET data=json_set(data,'$.pending.until',0) WHERE json_type(data,'$.pending')='object'");fixtureDb.close();
+ await redis.expire();
  assert(!(await ask(short)).draft);
  assert(!(await prepare('космоогурец переведи 100 долларов')).draft);
  ambiguousDirectory=true;
@@ -304,8 +327,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.match((await ask('Переведи пятому 10 BYN')).message,/Уточните/);
  await ask(directoryQuestion);
  assert.equal((await post({action:'prepareIncoming'},a.cookie)).status,200);
- const staleDb=new DatabaseSync(env.SESSION_DB);
- staleDb.exec("UPDATE chat_sessions SET data=json_set(data,'$.listedUntil',0) WHERE json_type(data,'$.listedUntil')='integer'");staleDb.close();
+ await redis.expire();
  assert(!(await ask(follow)).draft);
  await ask(directoryQuestion);
  await post({action:'prepareIncoming'},a.cookie);

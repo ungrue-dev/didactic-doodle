@@ -6,7 +6,15 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+    env:
+      TEST_REDIS_PORT: '6379'
     steps:
+      - run: command -v redis-cli || (sudo apt-get update && sudo apt-get install -y redis-tools)
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

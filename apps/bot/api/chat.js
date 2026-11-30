@@ -1,3 +1,4 @@
+import {chatMemory,MemoryChanged,MemoryUnavailable} from '../chat-memory.js';
 import {boundedJson,codec,exactFields} from '../guards.js';
 import {sessionStore} from '../sessions.js';
 import {createHmac, randomUUID} from 'node:crypto';
@@ -132,6 +133,33 @@ function explicitAmountMinor(clause,currency,payee){
     amount<proposal.amountMinor.minimum || amount>proposal.amountMinor.maximum)return undefined;
  return amount;
 }
+// Accept only complete slot fragments. Unparsed words cannot silently change a saved payment.
+function paymentSlots(text,accounts,payees){
+ let rest=text.trim().replace(/^(?:поправка|исправление|точнее)[,:]?\s+/iu,'');
+ const slots={};
+ const take=(pattern,apply)=>{rest=rest.replace(pattern,(...match)=>{apply(...match);return ' '})};
+ take(/(?<![\p{L}\d])(?:с|со)\s+(?:сч[её]та\s+)?(основного|резервного|валютного)(?:\s+сч[её]та)?(?!\p{L})/iu,(_,name)=>{
+   slots.accountId={основного:'main',резервного:'reserve',валютного:'usd'}[name.toLowerCase()];
+ });
+ take(/(?<![\p{L}\d])(?:usd|доллар(?:а|ов)?|byn|бун|рубль|рубля|рублей)(?!\p{L})/iu,unit=>{
+   slots.currency=/^(?:usd|доллар)/iu.test(unit)?'USD':'BYN';
+ });
+ // A directory suffix belongs to its category, never to the amount.
+ const category=new RegExp('(?<![\\p{L}\\d])(?:получателю\\s+)?[«„“"]*('+categoryPattern+')(?:\\s+[«„“"]*(?:демо[\\s-]*)?(\\d{3})(?!\\d)[»“”"]*)?(?!\\p{L})','iu');
+ take(category,(_,form,suffix)=>{
+   const matches=directoryMatches({category:categoryForms[form.toLowerCase()],suffix},payees);
+   if(suffix && matches.length===1)slots.payeeId=matches[0].id;
+   else slots.recipientHint=matches.slice(0,2).map(p=>p.name);
+ });
+ take(/(?<![\p{L}\d.,+-])\d{1,8}(?:[.,]\d{1,2})?(?![\p{L}\d]|[.,]\d)/u,amount=>{
+   const [whole,fraction='']=amount.split(/[.,]/);
+   slots.amountMinor=Number(whole)*100+Number(fraction.padEnd(2,'0'));
+ });
+ if(!Object.keys(slots).length || !/^[\s,.!]*$/u.test(rest) || /[,\.]\s*[,\.]/u.test(rest.trim()))return;
+ if(slots.amountMinor!==undefined && (slots.amountMinor<1 || slots.amountMinor>proposal.amountMinor.maximum))return;
+ if(slots.accountId && !accounts.some(a=>a.id===slots.accountId && a.status==='open'))return;
+ return slots;
+}
 function transactionPage(records){
  const page={transactions:[],omitted:records.length};
  for(const record of records){
@@ -204,10 +232,10 @@ export function makeHandler(env=process.env, request=fetch){
    res.setHeader('Set-Cookie','vsession='+tokens.seal({sid,kind:'session',until:Date.now()+86400000})+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400'+(origin.protocol==='https:'?'; Secure':''));
  }
  const bank=(path,payload,extra)=>bankRequest(path,payload===undefined?session.sessionToken:session.proposalToken,payload,extra);
+ const saveMemory=isChat?await chatMemory(env,request,sid,session):null;
  async function remember(data){
-   const next={...data,revision:randomUUID()};
-   await db.remember(sid,next,session.revision||'');
-   session=next;
+   await saveMemory(data);
+   session=data;
  }
  async function showPayees(result){
    const rows=result.payees.slice(0,10);
@@ -242,8 +270,8 @@ export function makeHandler(env=process.env, request=fetch){
    check(revision.id!==card.draftId);
    return send(200,reviewCard(revision,terms,account,payee));
  }
- const {pending,amountChoice,listedUntil,...rest}=session;
- if(body.action==='chat' && (pending || amountChoice || listedUntil))await remember(rest);
+ const {pending,amountChoice,collection,listedUntil,recipients:previousRecipients,...rest}=session;
+ if(body.action==='chat' && (pending || amountChoice || collection || listedUntil))await remember(rest);
  if(body.action==='prepareIncoming')return send(200,{ticket:tokens.seal({sid,kind:'incoming',key:randomUUID(),until:Date.now()+300000})});
  if(['confirm','cancel','incoming'].includes(body.action)){
    const incoming=body.action==='incoming';check(incoming?card.kind==='incoming':card.kind==='draft'&&card.draftId);
@@ -289,6 +317,41 @@ export function makeHandler(env=process.env, request=fetch){
    return {currency,choices};
  }
  let typed;
+ const startPayment=/^(?:переведи|отправь|подготовь\s+(?:чек|перевод|черновик))(?:\s+деньги)?(?:\s+(.+?))?[.!]?$/iu.exec(body.message.trim());
+ const collecting=collection?.until>Date.now();
+ if(collecting && /^(?:отмена|отмени|отмени перевод|отменить перевод)[.!]?$/iu.test(body.message.trim()))return send(200,{message:'Подготовка перевода отменена.'});
+ if(startPayment || collecting){
+   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   const fragment=startPayment?startPayment[1]:body.message;
+   const yes=collecting && !startPayment && collection.confirmUnit && /^да[.!]?$/iu.test(body.message.trim());
+   const update=yes?{currency:'BYN',confirmUnit:false}:fragment?paymentSlots(fragment,accounts,payees):{};
+   if(update && startPayment && /^подготовь чек/iu.test(body.message) && /(?:^|\s)бун(?:\s|$)/iu.test(body.message)){
+     delete update.currency;update.confirmUnit=true;
+   }
+   if(update?.currency)update.confirmUnit=false;
+   if(update){
+     const prior=startPayment?{}:collection;
+     const state={...prior,...update,key:prior.key||randomUUID(),until:prior.until||Date.now()+120000};
+     if(update.recipientHint)delete state.payeeId;
+     if(update.payeeId)delete state.recipientHint;
+     const open=accounts.filter(a=>a.status==='open' && (!state.currency||a.currency===state.currency));
+     const account=open.find(a=>a.id===state.accountId);
+     const payee=payees.find(p=>p.id===state.payeeId);
+     const missing=[];
+     if(!payee)missing.push(state.recipientHint?.length?'точное название получателя ('+state.recipientHint.join(' или ')+')':'получателя из справочника');
+     if(!state.amountMinor)missing.push('сумму');
+     if(!state.currency)missing.push('валюту');
+     if(!account)missing.push('счёт списания'+(open.length?' ('+open.map(a=>a.name).join(', ')+')':''));
+     // Keep existing complete single-turn commands on their validated path.
+     if(!startPayment || missing.length){
+       if(missing.length){
+         await remember({...session,collection:state});
+         return send(200,{message:state.confirmUnit?'Вы имели в виду белорусские рубли (BYN)?':'Укажите '+missing.join(', ')+'.'});
+       }
+       typed={collected:true,key:state.key,account,payee,args:{payeeId:payee.id,accountId:account.id,currency:state.currency,amountMinor:state.amountMinor}};
+     }
+   }
+ }
  const numeric=/^(\d{1,8}(?:[.,]\d{1,2})?)(?:\s*(USD|BYN|доллар(?:ов|а)?|рублей|рубля|рубль))?[.!]?$/iu.exec(body.message.trim());
  if(numeric && amountChoice?.until>Date.now()){
    const {currency,choices,accountId,payeeId,key}=amountChoice;
@@ -315,7 +378,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  const recipientHint=transfer?transfer[1]:body.message;
  if(!typed && !transfer && !continuing && /^\d{3}$/u.test(recipientHint.trim()))return send(200,{message:clarify});
- if(reply || (transfer && (requested || /^[а-яё]{2,20}$/iu.test(transfer[1]))) || (continuing && !/^(баланс|история|получатели|операции|счета)$/iu.test(recipientHint.trim()) && /^(?:[а-яё]{2,20}|\d{3})$/iu.test(recipientHint.trim()))){
+ if(!typed && (reply || (transfer && (requested || /^[а-яё]{2,20}$/iu.test(transfer[1]))) || (continuing && !/^(баланс|история|получатели|операции|счета)$/iu.test(recipientHint.trim()) && /^(?:[а-яё]{2,20}|\d{3})$/iu.test(recipientHint.trim())))){
    const name=reply||requested;
    const {payees}=await bank('payees');
    let matches=name?directoryMatches(name,payees):hintMatches(recipientHint,payees,continuing);
@@ -336,7 +399,7 @@ export function makeHandler(env=process.env, request=fetch){
    const payee=matches[0],args={payeeId:payee.id,accountId:sources[0].id,currency,amountMinor};
    validate('propose',args);
    if(!name?.suffix || matches.length!==1){
-     if(!continuing && !requested?.category && !(listedUntil>Date.now() && matches.every(p=>session.recipients?.includes(p.id))))return send(200,{message:clarify});
+     if(!continuing && !requested?.category && !(listedUntil>Date.now() && matches.every(p=>previousRecipients?.includes(p.id))))return send(200,{message:clarify});
      const ids=matches.map(p=>p.id);
      await remember({...session,pending:{ids,accountId:args.accountId,currency,amountMinor,until:continuing?pending.until:Date.now()+120000,key:continuing?pending.key:randomUUID()}});
      return send(200,{message:'Какого получателя вы имеете в виду: '+matches.map(p=>p.name).join(' или ')+'? Для черновика на '+(amountMinor/100)+' '+currency+' со счёта «'+sources[0].name+'» напишите категорию и номер.'});
@@ -344,7 +407,7 @@ export function makeHandler(env=process.env, request=fetch){
    typed={args,account:sources[0],payee,key:continuing?pending.key:body.requestId||randomUUID()};
  }
  const index=recipientReference(body.message);
- const listed=listedUntil>Date.now()?session.recipients:undefined;
+ const listed=listedUntil>Date.now()?previousRecipients:undefined;
  const target=index===undefined?undefined:listed?.[index];
  if(index!==undefined && (!Array.isArray(listed)||listed.length>10||typeof target!=='string'||!new RegExp(id.pattern).test(target)))return send(200,{message:clarify});
  // Only a standalone display request can finish the turn directly from one tool.
@@ -362,7 +425,7 @@ export function makeHandler(env=process.env, request=fetch){
  if(typed){
    const {account,payee,args}=typed;
    messages[0].content+=' Выбран получатель '+payee.id+' и счёт '+account.id+'. Предложи ровно один черновик по условиям пользователя; amountMinor выражается в сотых долях валюты.';
-   if(continuing || (numeric && amountChoice))messages[0].content+=' Условия из предыдущего запроса пользователя: '+(args.amountMinor/100)+' '+args.currency+'.';
+   if(typed.collected || continuing || (numeric && amountChoice))messages[0].content+=' Условия из предыдущего запроса пользователя: '+(args.amountMinor/100)+' '+args.currency+'.';
  }
  const amountQuestion='Уточните точную сумму и валюту перевода.';
  let correcting=false,questionFallback,verifiedOptions;
@@ -520,7 +583,9 @@ export function makeHandler(env=process.env, request=fetch){
  check(Buffer.byteLength(content)<=4000);
  messages.push({role:'tool',tool_call_id:callId,content})}}
  send(200,{message:questionFallback||'Уточните запрос, чтобы продолжить.'});
- }catch(error){if(error.editCode==='draft_unavailable')return send(409,{code:error.editCode,error:'Эта версия уже закрыта, изменена или истекла.'});
+ }catch(error){if(error instanceof MemoryUnavailable)return send(503,{code:'memory_unavailable',error:'Память диалога недоступна. Повторите поручение позже.'});
+ if(error instanceof MemoryChanged)return send(409,{code:'memory_changed',error:'Поступил другой ответ. Повторите уточнение.'});
+ if(error.editCode==='draft_unavailable')return send(409,{code:error.editCode,error:'Эта версия уже закрыта, изменена или истекла.'});
  if(error.editCode==='edit_invalid')return send(422,{code:error.editCode,error:'Банк не принял изменения. Проверьте условия.'});
  if(error instanceof InsufficientFunds)return send(409,{code:'insufficient_funds',error:'Недостаточно средств. Укажите меньшую сумму в новом черновике.'});return send(400,{error:'Не удалось выполнить запрос. Проверьте доступность сервиса и повторите попытку.'})}}
 }
