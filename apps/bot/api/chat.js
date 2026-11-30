@@ -208,7 +208,12 @@ export function makeHandler(env=process.env, request=fetch){
    const group=/^([^:\n]+):\s*([^:]+)$/u.exec(body.message);
    const count=group && /(?:^|\s)(два|две|три|2|3)\s+(?:отдельных\s+)?(?:учебных\s+)?перевод[а-я]*\s+получателю\s+/iu.exec(group[1]);
    const shared=count && (['три','3'].includes(count[1].toLowerCase())?3:2)===calls.length && groundedRecipient(group[1],payees);
-   const clauses=(shared?group[2]:body.message).split(/;|\n|\s+и\s+/iu);
+   let terms=shared?group[2]:body.message;
+   if(shared){
+     const suffix=calls.length===2?/\.\s+Нужны (?:только черновики|два отдельных черновика без отправки)\.\s*$/iu:/\.\s+Нужны только черновики\.\s*$/iu;
+     terms=terms.replace(suffix,'');
+   }
+   const clauses=terms.split(/;|\n|\s+и\s+/iu);
    if(clauses.length!==calls.length)return send(200,{message:clarify});
    if(shared){
      // Only inherit the header for amount/currency/source lines with no other recipient text.

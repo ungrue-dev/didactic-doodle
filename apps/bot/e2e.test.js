@@ -11,7 +11,7 @@ const listen=async s=>{await new Promise(r=>s.listen(0,'127.0.0.1',r));return 'h
 test('separate HTTP services, scoped sessions, human approvals and replay',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'vadarod-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const serviceKey='fixture-service-key-'.repeat(2),approvalKey='fixture-approval-key-'.repeat(2);
- const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>42});
+ const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>1207});
  const origin=await listen(ledger);t.after(()=>ledger.close());
  const env={BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'s'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
  let draftPosts=0;
@@ -113,7 +113,14 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const shared=await ask(header+terms);
  assert.deepEqual(shared.drafts.map(x=>[x.draft.payeeId,x.draft.amountMinor,x.draft.accountId]),[['p0',1000,'reserve'],['p0',500,'usd']]);
  assert.notEqual(shared.drafts[0].ticket,shared.drafts[1].ticket);
+ const live='Подготовь два отдельных учебных перевода получателю Мастерская „Демо-619“: 10 BYN со счёта Резервный и 5 USD со счёта Валютный. Нужны только черновики.';
+ for(const phrase of [live,header+terms+'. Нужны два отдельных черновика без отправки.']){
+   const result=await ask(phrase);
+   assert.deepEqual(result.drafts.map(x=>[x.draft.payeeName,x.draft.accountId,x.draft.amountMinor,x.draft.status]),[['Мастерская «Демо-619»','reserve',1000,'pending'],['Мастерская «Демо-619»','usd',500,'pending']]);
+   assert.notEqual(result.drafts[0].ticket,result.drafts[1].ticket);
+ }
  const beforeConflict=draftPosts;
+ assert.match((await ask(live+' Второй перевод получателю p1.')).message,/Уточните получателя/);
  assert.match((await ask(header+terms+' для другого поставщика')).message,/Уточните получателя/);
  assert.equal(draftPosts,beforeConflict);
  const follow='Переведи второму 10 BYN с основного';
