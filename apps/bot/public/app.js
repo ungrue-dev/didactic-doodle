@@ -111,7 +111,7 @@ function card(d,el=add(log,'aside','')){add(el,'strong','Учебный пере
  };
 }
 let busy=false;
-form.onsubmit=async e=>{e.preventDefault();const message=input.value.trim();if(!message||busy)return;busy=true;input.value='';document.querySelector('#intro').hidden=true;add(log,'article',message).className='mine';const line=add(log,'article','Проверяю…');scroll();try{const d=await post({action:'chat',message,requestId:crypto.randomUUID()});markdown(line,d.message||'');line.classList.add('answer');if(d.draft)card(d);else if(Array.isArray(d.drafts))d.drafts.forEach(card)}catch(e){line.textContent=e.message}finally{busy=false;scroll();input.focus()}};
+form.onsubmit=async e=>{e.preventDefault();const message=input.value.trim();if(!message||busy)return;busy=true;input.value='';document.querySelector('#intro').hidden=true;add(log,'article',message).className='mine';const line=add(log,'article','Проверяю…');scroll();try{const d=await post({action:'chat',message,requestId:crypto.randomUUID()});markdown(line,d.message||'');line.classList.add('answer');if(d.draft)card(d);else if(Array.isArray(d.drafts))d.drafts.forEach(draft=>card(draft))}catch(e){line.textContent=e.message}finally{busy=false;scroll();input.focus()}};
 document.querySelectorAll('#intro nav button').forEach(b=>b.onclick=()=>{input.value=b.textContent;form.requestSubmit()});
 
 document.querySelector('#incoming').onclick=async e=>{
