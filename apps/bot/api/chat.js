@@ -347,7 +347,10 @@ export function makeHandler(env=process.env, request=fetch){
  const listed=listedUntil>Date.now()?session.recipients:undefined;
  const target=index===undefined?undefined:listed?.[index];
  if(index!==undefined && (!Array.isArray(listed)||listed.length>10||typeof target!=='string'||!new RegExp(id.pattern).test(target)))return send(200,{message:clarify});
- const wantsList=/получател|контрагент/iu.test(body.message) && !/перев[ео]|отправ|оплат/iu.test(body.message);
+ // Only a standalone display request can finish the turn directly from one tool.
+ const displayRequest=body.message.trim().replace(/[.!?]$/u,'').trim();
+ const wantsList=/^(?:покажи(?:те)?\s+)?(?:список (?:получателей|контрагентов)|получателей|контрагентов)$/iu.test(displayRequest);
+ const wantsAccounts=/^(?:(?:покажи(?:те)?|скажи(?:те)?)\s+)?(?:баланс|остаток|остатки|сч[её]та|список счетов|сколько денег)(?:\s+(?:на (?:моих |всех )?счетах|на каждом сч[её]те))?$/iu.test(displayRequest);
  const plain=body.message.toLowerCase();
  const clearRead=/баланс|остаток|истори|покажи.*(?:операци|сч[её]т)|список получател/iu.test(plain) &&
    !/переведи|перевод.{0,20}(?:byn|usd)|отправь|кинь|оплати|подготов|затем|потом/iu.test(plain);
@@ -506,11 +509,11 @@ export function makeHandler(env=process.env, request=fetch){
  }
  for(const {name,args,id:callId} of calls){
  const result=await bank(name==='status'?'drafts/'+args.draftId:name==='transactions' && args.accountId?'transactions?accountId='+encodeURIComponent(args.accountId):name);
- if(!typed && name==='accounts' && clearRead && !/черновик|плат[её]ж|перевод/iu.test(plain) && /баланс|остаток|сколько денег|покажи.*сч[её]т/iu.test(plain)){
+ if(!typed && calls.length===1 && name==='accounts' && wantsAccounts){
    const accounts=result.accounts;
    return send(200,{accounts,message:accounts.map(a=>a.name+' · '+new Intl.NumberFormat('ru-RU',{style:'currency',currency:a.currency}).format(a.balanceMinor/100)+(a.status==='closed'?' (закрыт)':'')).join('\n')});
  }
- if(!typed && name==='payees' && wantsList){
+ if(!typed && calls.length===1 && name==='payees' && wantsList){
    return showPayees(result);
  }
  const content=JSON.stringify(name==='transactions'?transactionPage(result.transactions):result);

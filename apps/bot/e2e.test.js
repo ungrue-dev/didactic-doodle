@@ -61,8 +61,10 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    }
    const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
    if(user==='Подготовь черновик на 42 USD с валютного счёта получателю p0.'){
-     if(last.role==='user')return tool('accounts');
-     assert(JSON.parse(last.content).accounts);
+     if(last.role==='user')return Response.json({choices:[{message:{tool_calls:['accounts','payees'].map(name=>({id:name,type:'function',function:{name,arguments:'{}'}}))}}]});
+     const reads=body.messages.slice(-2);
+     assert.deepEqual(reads.map(m=>m.tool_call_id),['accounts','payees']);
+     assert(JSON.parse(reads[0].content).accounts.length && JSON.parse(reads[1].content).payees.length);
      return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:4200});
    }
    if(body.messages[0].content.includes('Выбран получатель') && /^(?:42(?: USD| доллара)?[.!]?|42[.,]50 доллара\.)$/u.test(user))return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:user.includes('50')?4250:4200});
