@@ -89,6 +89,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const draft=async()=>{const r=await post({action:'chat',message:'Перевод 7500 с основного получателю p0'},a.cookie);assert.equal(r.status,200);return r.json()};
  const review=await draft();assert.equal(review.draft.status,'pending');assert.equal(review.draft.currency,'BYN');assert(review.draft.payeeName);
  assert.equal(await balance(a.cookie),a.initial);
+ {
  const editOptions={action:'editOptions',ticket:review.ticket};
  assert.equal((await post(editOptions,b.cookie)).status,400);
  const directory=await (await post(editOptions,a.cookie)).json();
@@ -117,6 +118,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  replaceContract=()=>Response.json({error:'draft_cancelled'},{status:409});
  assert.equal((await (await post(replace,a.cookie)).json()).code,'draft_unavailable');
  replaceContract=undefined;
+ }
  const confirm={action:'confirm',ticket:review.ticket};
  assert.equal((await post(confirm,b.cookie)).status,400);
  assert.equal((await post(confirm,a.cookie,'https://invalid.example')).status,403);
