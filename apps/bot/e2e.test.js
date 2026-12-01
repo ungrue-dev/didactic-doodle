@@ -53,6 +53,12 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
    const last=body.messages.at(-1);
    if(user==='кому ты можешь перевести деньги?' || user==='Список получателей')return last.role==='user'?tool('payees'):Response.json({choices:[{message:{content:JSON.parse(last.content).payees.map((p,i)=>(i+1)+'. '+p.name).join('\n')}}]});
+   if(['переведи деньги','мастерской, 100 бун с основного','с основного','80','поправка: 100 BYN'].includes(user) || user.startsWith('«Мастерская')){
+     if(last.role==='user')return tool('collect',{mode:user==='переведи деньги'?'start':'update'});
+     const result=JSON.parse(last.content);
+     if(result.verifiedTerms && Object.keys(result.verifiedTerms).length===4)return tool('propose',result.verifiedTerms);
+     return Response.json({choices:[{message:{content:result.status?'Черновик ожидает проверки.':'Какие условия уточним?'}}]});
+   }
    if(user==='баланс')return last.role==='user'?tool('accounts'):Response.json({choices:[{message:{content:last.content}}]});
    if(body.tool_choice==='none' && JSON.parse(last.content).status==='pending_human_review')return Response.json({choices:[{message:{content:'Черновик ожидает проверки.'}}]});
    if(body.tool_choice==='none'){

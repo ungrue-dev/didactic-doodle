@@ -393,7 +393,7 @@ export function makeHandler(env=process.env, request=fetch){
    if(mode==='update' && !fresh){feedback(calls,{validation:'no_verified_update'});continue}
    const state={...prior,...fresh,key:prior.key||body.requestId||randomUUID(),until:Date.now()+120000};
    if(fresh?.recipientHint)delete state.payeeId;
-   if(fresh?.accountId && !state.currency)state.currency=accounts.find(a=>a.id===fresh.accountId)?.currency;
+   if(fresh?.accountId && state.amountMinor && !state.currency)state.currency=accounts.find(a=>a.id===fresh.accountId)?.currency;
    const terms=Object.fromEntries(Object.keys(proposal).filter(k=>state[k]!==undefined).map(k=>[k,state[k]]));
    await remember({...session,collection:state}); active=state;collectedThisTurn=Boolean(fresh);
    transferUpdate={binding,terms,operation:state.key};
