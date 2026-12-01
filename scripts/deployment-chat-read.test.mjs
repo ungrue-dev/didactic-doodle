@@ -53,6 +53,55 @@ test('Russian amounts keep their sign after a label or a sentence dash', () => {
   assert.ok(!mentionsMoney('Ожидается минус 398,82 BYN.', 39882))
 })
 
+test('Every open account has its own monthly balance, posted movements and projected close', async () => {
+  const {accounts, monthlyCashflow: flow} = await action('getOverview')
+  const transactions = await activity('transactions')
+  const receipts = await activity('receipts')
+  const {records} = await action('listPromises')
+  const calendar = new Intl.DateTimeFormat('sv-SE', {timeZone: flow.zone})
+  const totalsDebited = new Map(receipts.filter(r => r.transaction && Number.isSafeInteger(r.totalMinor))
+    .map(r => [r.transaction.id, r.totalMinor]))
+  const lastDay = Number(flow.endInclusive.slice(-2))
+  const accountIds = accounts.map(account => account.id).sort()
+  assert.deepEqual(flow.accounts.map(line => line.accountId).sort(), accountIds)
+  assert.equal(flow.zone, 'Europe/Minsk')
+  for (const account of accounts) {
+    const series = flow.accounts.find(line => line.accountId === account.id)
+    assert.equal(series.currency, account.currency)
+    assert.equal(series.accountName, account.name)
+    assert.equal(series.currentBalanceMinor, account.balanceMinor)
+    assert.equal(series.days.length, lastDay)
+    const current = series.days.findIndex(day => day.date === flow.today)
+    assert.ok(current >= 0)
+    let balance = account.balanceMinor
+    for (let i = current; i >= 0; i--) {
+      const day = series.days[i]
+      const posted = transactions.filter(tx => tx.accountId === account.id && calendar.format(new Date(tx.at)) === day.date)
+      let income = 0, outflow = 0
+      for (const tx of posted) {
+        if (tx.direction === 'incoming') income += tx.amountMinor
+        if (tx.direction === 'outgoing') outflow += totalsDebited.get(tx.id) ?? (tx.amountMinor + (tx.feeMinor ?? 0))
+      }
+      assert.equal(day.actualIncomingMinor, income)
+      assert.equal(day.actualOutgoingMinor, outflow)
+      assert.equal(day.actualCloseMinor, balance)
+      balance -= income - outflow
+    }
+    const eligible = accounts.filter(other => other.currency === account.currency)
+    balance = account.balanceMinor
+    for (const day of series.days.slice(current)) {
+      const expected = records.filter(p => p.status === 'open' && !p.transactionId && p.dueDate === day.date
+        && p.currency === account.currency && (p.accountId === account.id || (!p.accountId && eligible.length === 1)))
+        .reduce((sum, p) => sum + p.amountMinor, 0)
+      assert.equal(day.expectedIncomingMinor, expected)
+      assert.ok(Number.isSafeInteger(day.estimatedOutgoingMinor) && day.estimatedOutgoingMinor >= 0)
+      if (account.id !== flow.taxAccountId) assert.equal(day.taxDueMinor ?? 0, 0)
+      balance += expected - day.estimatedOutgoingMinor - (day.taxDueMinor ?? 0)
+      assert.equal(day.projectedCloseMinor, balance)
+    }
+  }
+})
+
 test('Live assistant reads the synthetic bank and preserves financial state', async t => {
   const overview = await action('getOverview')
   const docs = (await action('listDocuments')).documents
@@ -62,10 +111,10 @@ test('Live assistant reads the synthetic bank and preserves financial state', as
   assert.ok(doc)
 
   await t.test('Daily projection agrees with the dashboard down to the kopeck', async () => {
-    const series = overview.monthlyCashflow.currencies.find(row => row.currency === 'BYN')
+    const series = overview.monthlyCashflow.accounts.find(row => row.accountId === 'reserve')
     const last = series.days.at(-1)
     const reply = await ask(await newChat(),
-      `Какой ожидаемый остаток в BYN по всем счетам на конец дня ${last.date}? Назови сумму с копейками по графику.`, 'monthly_cashflow_read')
+      `Какой ожидаемый остаток на резервном счёте на конец дня ${last.date}? Назови сумму с копейками по графику.`, 'monthly_cashflow_read')
     assert.ok(mentionsMoney(reply, last.projectedCloseMinor), 'Projected close absent from the model answer')
   })
   await t.test('Tax due agrees with the register', async () => {
@@ -135,8 +184,9 @@ test('Live assistant prepares actions for human review and accepts no decisions 
     const preview = await prepare('Дай акт на подпись.', 'document', await newChat())
     assert.equal(preview.id, doc.id)
     const day = overview.monthlyCashflow.endInclusive
-    const point = await prepare(`Открой график в USD на ${day}.`, 'cashflow', await newChat())
-    assert.equal(point.currency, 'USD')
+    const point = await prepare(`Открой график резервного счёта на ${day}.`, 'cashflow', await newChat())
+    assert.equal(point.accountId, 'reserve')
+    assert.equal(point.currency, 'BYN')
     assert.equal(point.date, day)
     assert.deepEqual((await action('listDocuments')).documents, documents)
   })
