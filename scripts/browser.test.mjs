@@ -474,7 +474,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('!document.querySelector("form button").disabled');
   const longCorrection='Новая запись: '+'деталь '.repeat(146)+"Поправка к первой коробке: теперь 19 деталей. Формат СВОДКА: сохраняется.";
   await evaluate('document.querySelector("#msg").value='+JSON.stringify(longCorrection)+';document.querySelector("form").requestSubmit()');
-  await waitFor('document.querySelector("#log article:last-child")?.textContent.endsWith("Исправление внесено.") && !document.querySelector("form button").disabled');
+  await waitFor('document.querySelectorAll("#log article").length>=28 && !document.querySelector("form button").disabled');
+  assert.match(await evaluate('document.querySelector("#log article:last-child").textContent.slice(-180)'),/Исправление внесено\.$/u);
   await command('Page.reload',{});
   await waitFor('document.querySelector("#log article:last-child")?.textContent.endsWith("Исправление внесено.") && !document.querySelector("form button").disabled');
   await evaluate('document.querySelector("#msg").value='+JSON.stringify("Пересчитай итог после моего исправления.")+';document.querySelector("form").requestSubmit()');
