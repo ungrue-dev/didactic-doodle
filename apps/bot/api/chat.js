@@ -179,19 +179,25 @@ function writtenPaymentFields(message,accounts,payees){
  // Consume exactly one full directory name and the entire order. Remaining
  // conditions, negatives, another name or an unrecognised amount block this path.
  const candidates=payees.filter(row=>body.includes(normalized(row.name)));
- if(candidates.length!==1)return;
- const payee=candidates[0],name=normalized(payee.name),index=body.indexOf(name);
- if((index>0 && !/[\s,]/u.test(body[index-1])) || (index+name.length<body.length && !/[\s,.!]/u.test(body[index+name.length])))return;
- const before=body.slice(0,index).replace(/(?:^|\s)(?:получателю|для)\s*$/u,' ');
- const rest=(before+' '+body.slice(index+name.length)).replace(/(?:^|\s)на(?: сумму)? (?=\d)/u,' ').trim();
+ if(candidates.length>1)return;
+ const payee=candidates[0];
+ let rest=body;
+ if(payee){
+   const name=normalized(payee.name),index=body.indexOf(name);
+   if((index>0 && !/[\s,]/u.test(body[index-1])) || (index+name.length<body.length && !/[\s,.!]/u.test(body[index+name.length])))return;
+   const before=body.slice(0,index).replace(/(?:^|\s)(?:получателю|для)\s*$/u,' ');
+   rest=(before+' '+body.slice(index+name.length)).trim();
+ }
+ rest=rest.replace(/(?:^|\s)на(?: сумму)? (?=\d)/u,' ').trim();
  const fields=/^[,.!\s]*$/u.test(rest)?{}:paymentSlots(rest,accounts,[]);
+ if(!payee && (!fields?.amountMinor || fields.payeeId))return;
  if(!fields || fields.recipientHint || fields.amountUnspecified)return;
  if(fields.accountId){
    const account=accounts.find(a=>a.id===fields.accountId && a.status==='open');
    if(!account || (fields.currency && fields.currency!==account.currency))return;
    fields.currency=account.currency;
  }
- return {...fields,payeeId:payee.id};
+ return payee?{...fields,payeeId:payee.id}:fields;
 }
 // Accept only complete slot fragments. Unparsed words cannot silently change a saved payment.
 function paymentSlots(text,accounts,payees){
@@ -205,6 +211,9 @@ function paymentSlots(text,accounts,payees){
  const recipientSelection=/^([а-яё]+)\s+(?:хочу\s+)?(?:перевести|отправить)[.!]?$/iu.exec(rest);
  if(recipientSelection)rest=recipientSelection[1];
  else rest=rest.replace(/^переведи,?\s+пожалуйста,?\s+/iu,'').replace(/^подготовь\s+(?:чек|черновик)\s+/iu,'').replace(/(?:^|\s)(?:переведи|отправь)(?=\s)/iu,' ');
+ rest=rest.replace(/(?<!\p{L})(?:рублей|рубля|рубль)\s+в\s+белорусских\s+рублях(?!\p{L})|(?<!\p{L})белорусск(?:их\s+рублей|ий\s+рубль|их\s+рубля)(?!\p{L})/giu,'BYN');
+ const namedSource=/^(основной|резервный|валютный)(?:\s+сч[её]т)?[.!]?$/iu.exec(rest.trim());
+ if(namedSource)rest='с '+{основной:'основного',резервный:'резервного',валютный:'валютного'}[namedSource[1].toLowerCase()];
  const slots=amountUnspecified?{amountUnspecified:true}:{};
  rest=rest.replace(/(?<![\p{L}\d.,+-])(\d{1,8})(?:[.,](\d{1,2}))?\s+(?=(?:usd|byn|бун|доллар(?:а|ов)?|бакс(?:а|ов)?|рублей|рубля|рубль)(?!\p{L}))/iu,(_,whole,fraction='')=>{slots.amountMinor=Number(whole)*100+Number(fraction.padEnd(2,'0'));return ' '});
  const take=(pattern,apply)=>{rest=rest.replace(pattern,(...match)=>{apply(...match);return ' '})};
@@ -236,6 +245,8 @@ function continuationSlots(text,accounts,payees){
  // conjunctions and unparsed prose always take the normal dialogue route.
  if(/(?:переведи|отправь|подготовь|перевести|отправить|черновик)/iu.test(text))return;
  const fields=paymentSlots(text,accounts,payees);
+ if(!fields && /^(?:нет[, ]+пусть будет|поправка|исправь сумму|точнее|сумма вместо прежней)[,:\s]+/iu.test(text.trim()) &&
+   /\d/u.test(text) && !/(?:получател|сч[её]т|назначени|дату)/iu.test(text))return {amountUnspecified:true};
  const named=shortName(text);
  if(fields?.recipientHint && named){
    const found=directoryMatches(named,payees);
@@ -877,6 +888,92 @@ export function makeHandler(env=process.env, request=fetch){
    sealed=true;
  }
  if(declinedRepeat)sealed=true;
+ async function collectPayment(requestedMode){
+   const finish=actions.begin('terms_unknown');
+   const mode=needsDirectory || writtenFields?'start':expectedTool==='collect'?(active?'update':'start'):requestedMode;
+   expectedTool=undefined;
+   if(mode==='clear'){
+     const {collection,...rest}=session;await remember(rest);active=null;transferUpdate=null;
+     finish('terms_cleared');sealed=true;return {cleared:true};
+   }
+   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   const resume=mode==='resume' && /^продолж(?:и|им)(?: этот)? перевод[.!]?$/iu.test(body.message.trim());
+   const yes=mode==='update' && active?.confirmPayee && /^да[.!]?$/iu.test(body.message.trim());
+   const options=amountChoices(accounts,payees);
+   if(options){await remember({...session,collection:undefined,amountChoice:options});active=null;sealed=true;finish('terms_incomplete');return {currency:options.currency,choices:options.choices};}
+   const choice=session.amountChoice?.until>Date.now()?session.amountChoice:null;
+   const numeric=/^(\d{1,8}(?:[.,]\d{1,2})?)(?:\s*(USD|BYN|доллар(?:ов|а)?|бакс(?:ов|а)?|рублей|рубля|рубль))?[.!]?$/iu.exec(body.message.trim());
+   const chosen=numeric && choice && explicitAmountMinor(numeric[1]+' '+(numeric[2]||choice.currency),choice.currency,payees.find(p=>p.id===choice.payeeId));
+   let fresh=writtenFields?writtenFields:resume?{}:yes?{confirmPayee:false}:collecting?continuationSlots(body.message,accounts,payees):paymentSlots(body.message,accounts,payees);
+   if(choice && numeric)fresh=choice.choices.includes(chosen)?{accountId:choice.accountId,payeeId:choice.payeeId,currency:choice.currency,amountMinor:chosen}:undefined;
+   if(mode==='update' && active?.recipientHint?.length && /^\d{3}$/u.test(body.message.trim()))fresh={recipientHint:active.recipientHint};
+   if(mode==='update' && active?.recipientHint?.length && /^да,\s+/iu.test(body.message)){
+     const name=shortName(body.message.trim().replace(/^да,\s+/iu,'').replace(/[.!]+$/u,''));
+     const matches=name?.suffix?directoryMatches(name,payees).filter(p=>active.recipientHint.includes(p.name)):[];
+     if(matches.length===1)fresh={payeeId:matches[0].id};
+   }
+   if(!fresh && mode==='start'){
+     const isolated=/^([а-яё]+)\s+(?:переведи|отправь)\s+(.+)$/iu.exec(body.message);
+     const possible=isolated && hintMatches(isolated[1],payees,false);
+     const money=possible?.length && paymentSlots(isolated[2],accounts,payees);
+     if(money?.amountMinor && money.currency)fresh={...money,recipientHint:possible.slice(0,2).map(p=>p.name)};
+   }
+   // A complete category reply inside an active transfer can identify exactly one directory entry.
+   if(mode==='update' && active && fresh?.recipientHint?.length===1){
+     const name=shortName(body.message);
+     if(name?.category && !name.suffix){
+       const matches=directoryMatches(name,payees);
+       if(matches.length===1)fresh={payeeId:matches[0].id};
+     }
+   }
+   const prior=(mode==='update'||resume)?(active||verified||{}):{};
+   if(mode==='update' && !fresh){sealed=true;finish('terms_incomplete');return {validation:'no_verified_update',selectionRequired:Boolean(active?.recipientHint?.length),amountMinor:active?.amountMinor,currency:active?.currency};}
+   let restoredFields={};
+   if(mode==='update' && collecting && active && savedTransfer?.binding===binding && savedTransfer.operation===active.key && paymentTrail.length){
+     // The first user turn produced the checkpoint. Revalidate a standalone
+     // directory name, then fold only unbroken, subsequent user slot fragments.
+     const [anchor,...later]=paymentTrail;
+     const original=shortName(anchor);
+     if(!prior.payeeId && original){
+       const matches=directoryMatches(original,payees);
+       if(matches.length===1)restoredFields.payeeId=matches[0].id;
+     }
+     for(const text of later){
+       const found=continuationSlots(text,accounts,payees);
+       if(!found || found.recipientHint){restoredFields={};break}
+       Object.assign(restoredFields,found);
+     }
+   }
+   const state={...prior,...restoredFields,...fresh,key:prior.key||body.requestId||randomUUID(),until:Date.now()+120000};
+   if(state.amountUnspecified){delete state.amountUnspecified;delete state.amountMinor}
+   if(restoredFields.payeeId)delete state.recipientHint;
+   if(fresh?.recipientHint)delete state.payeeId;
+   if(fresh?.payeeId)delete state.recipientHint;
+   if(fresh?.accountId && state.amountMinor && !state.currency)state.currency=accounts.find(a=>a.id===fresh.accountId)?.currency;
+   const eligible=accounts.filter(a=>a.status==='open' && a.currency===state.currency);
+   if(!state.accountId && eligible.length===1)state.accountId=eligible[0].id;
+   checkedRecipient=payees.find(p=>p.id===state.payeeId);
+   const terms=Object.fromEntries(Object.keys(proposal).filter(k=>state[k]!==undefined).map(k=>[k,state[k]]));
+   await remember({...session,collection:state}); const restoring=!active && Boolean(verified) && mode==='update';
+   active=state;collectedThisTurn=Boolean(fresh) && !restoring;
+   transferUpdate={binding,terms,operation:state.key};
+   const missingFields=Object.keys(proposal).filter(k=>terms[k]===undefined);
+   finish(missingFields.length?'terms_incomplete':'terms_collected');
+   if(missingFields.length){
+     paymentIssue=localPaymentIssue({missingFields:missingFields.map(k=>paymentFieldLabels[k])});
+     if(missingFields.includes('accountId')){
+       accountChoices=accounts.filter(a=>a.status==='open' && (!state.currency || a.currency===state.currency)).map(a=>a.name+' ('+a.currency+')');
+     }
+     sealed=true;
+     if(body.chatId && missingFields.includes('payeeId') && !state.recipientHint?.length){
+       directory=payeeDirectory(payees);needsDirectory=false;
+       actions.events.push(payees.length?'payees_read':'payees_empty');
+     }
+   }else if(collecting && fresh && !resume && !restoring && !state.confirmPayee){
+     readyToPropose=true;expectedTool='propose';
+   }
+   return {verifiedTerms:terms,missingFields:missingFields.map(key=>paymentFieldLabels[key]),...(directory?{payees:directory.payees}:{}),restored:restoring,recipientName:checkedRecipient?.name,possibleRecipients:state.recipientHint};
+ }
  async function prepareVerifiedDraft(args){
    expectedTool=undefined;
    const finish=actions.begin('terms_unknown');
@@ -963,6 +1060,18 @@ export function makeHandler(env=process.env, request=fetch){
  if(selectedPayee && !selectedReady){
    const missingFields=Object.keys(proposal).filter(key=>active[key]===undefined).map(key=>paymentFieldLabels[key]);
    paymentIssue=localPaymentIssue({missingFields});
+ }
+ // Collect every recognized payment fragment before accepting prose or another tool. In particular,
+ // a later account choice must not resurrect the previous amount after an explicit correction.
+ if(collecting && expectedTool==='collect'){
+   const result=await collectPayment(active?'update':'start');
+   const call=m.tool_calls?.length===1 && m.tool_calls[0];
+   if(call?.function?.name==='collect'){
+     messages.push({role:'assistant',content:null,tool_calls:[call]},{role:'tool',tool_call_id:call.id,content:JSON.stringify(result)});
+   }else{
+     messages.push({role:'system',content:JSON.stringify({verifiedCollection:result})});
+   }
+   continue;
  }
  if(readyToPropose && expectedTool==='propose'){
    // An explicit complete order is grounded in the user's fields. Never dispatch model-selected replacements.
@@ -1258,91 +1367,9 @@ export function makeHandler(env=process.env, request=fetch){
  }
  if(calls.some(c=>c.name==='collect')){
    if(calls.length!==1){feedback(calls,{validation:'collect_separately'});continue}
-   const finish=actions.begin('terms_unknown');
-   const mode=needsDirectory || writtenFields?'start':expectedTool==='collect'?(active?'update':'start'):calls[0].args.mode;
-   expectedTool=undefined;
-   if(mode==='clear'){
-     const {collection,...rest}=session;await remember(rest);active=null;transferUpdate=null;
-     finish('terms_cleared');sealed=true;feedback(calls,{cleared:true});continue
-   }
-   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
-   const resume=mode==='resume' && /^продолж(?:и|им)(?: этот)? перевод[.!]?$/iu.test(body.message.trim());
-   const yes=mode==='update' && active?.confirmPayee && /^да[.!]?$/iu.test(body.message.trim());
-   const options=amountChoices(accounts,payees);
-   if(options){await remember({...session,collection:undefined,amountChoice:options});active=null;sealed=true;finish('terms_incomplete');feedback(calls,{currency:options.currency,choices:options.choices});continue}
-   const choice=session.amountChoice?.until>Date.now()?session.amountChoice:null;
-   const numeric=/^(\d{1,8}(?:[.,]\d{1,2})?)(?:\s*(USD|BYN|доллар(?:ов|а)?|бакс(?:ов|а)?|рублей|рубля|рубль))?[.!]?$/iu.exec(body.message.trim());
-   const chosen=numeric && choice && explicitAmountMinor(numeric[1]+' '+(numeric[2]||choice.currency),choice.currency,payees.find(p=>p.id===choice.payeeId));
-   let fresh=writtenFields?writtenFields:resume?{}:yes?{confirmPayee:false}:collecting?continuationSlots(body.message,accounts,payees):paymentSlots(body.message,accounts,payees);
-   if(choice && numeric)fresh=choice.choices.includes(chosen)?{accountId:choice.accountId,payeeId:choice.payeeId,currency:choice.currency,amountMinor:chosen}:undefined;
-   if(mode==='update' && active?.recipientHint?.length && /^\d{3}$/u.test(body.message.trim()))fresh={recipientHint:active.recipientHint};
-   if(mode==='update' && active?.recipientHint?.length && /^да,\s+/iu.test(body.message)){
-     const name=shortName(body.message.trim().replace(/^да,\s+/iu,'').replace(/[.!]+$/u,''));
-     const matches=name?.suffix?directoryMatches(name,payees).filter(p=>active.recipientHint.includes(p.name)):[];
-     if(matches.length===1)fresh={payeeId:matches[0].id};
-   }
-   if(!fresh && mode==='start'){
-     const isolated=/^([а-яё]+)\s+(?:переведи|отправь)\s+(.+)$/iu.exec(body.message);
-     const possible=isolated && hintMatches(isolated[1],payees,false);
-     const money=possible?.length && paymentSlots(isolated[2],accounts,payees);
-     if(money?.amountMinor && money.currency)fresh={...money,recipientHint:possible.slice(0,2).map(p=>p.name)};
-   }
-   // A complete category reply inside an active transfer can identify exactly one directory entry.
-   if(mode==='update' && active && fresh?.recipientHint?.length===1){
-     const name=shortName(body.message);
-     if(name?.category && !name.suffix){
-       const matches=directoryMatches(name,payees);
-       if(matches.length===1)fresh={payeeId:matches[0].id};
-     }
-   }
-   const prior=(mode==='update'||resume)?(active||verified||{}):{};
-   if(mode==='update' && !fresh){sealed=true;finish('terms_incomplete');feedback(calls,{validation:'no_verified_update',selectionRequired:Boolean(active?.recipientHint?.length),amountMinor:active?.amountMinor,currency:active?.currency});continue}
-   let restoredFields={};
-   if(mode==='update' && collecting && active && savedTransfer?.binding===binding && savedTransfer.operation===active.key && paymentTrail.length){
-     // The first user turn produced the checkpoint. Revalidate a standalone
-     // directory name, then fold only unbroken, subsequent user slot fragments.
-     const [anchor,...later]=paymentTrail;
-     const original=shortName(anchor);
-     if(!prior.payeeId && original){
-       const matches=directoryMatches(original,payees);
-       if(matches.length===1)restoredFields.payeeId=matches[0].id;
-     }
-     for(const text of later){
-       const found=continuationSlots(text,accounts,payees);
-       if(!found || found.recipientHint){restoredFields={};break}
-       Object.assign(restoredFields,found);
-     }
-   }
-   const state={...prior,...restoredFields,...fresh,key:prior.key||body.requestId||randomUUID(),until:Date.now()+120000};
-   if(state.amountUnspecified){delete state.amountUnspecified;delete state.amountMinor}
-   if(restoredFields.payeeId)delete state.recipientHint;
-   if(fresh?.recipientHint)delete state.payeeId;
-   if(fresh?.payeeId)delete state.recipientHint;
-   if(fresh?.accountId && state.amountMinor && !state.currency)state.currency=accounts.find(a=>a.id===fresh.accountId)?.currency;
-   const eligible=accounts.filter(a=>a.status==='open' && a.currency===state.currency);
-   if(!state.accountId && eligible.length===1)state.accountId=eligible[0].id;
-   checkedRecipient=payees.find(p=>p.id===state.payeeId);
-   const terms=Object.fromEntries(Object.keys(proposal).filter(k=>state[k]!==undefined).map(k=>[k,state[k]]));
-   await remember({...session,collection:state}); const restoring=!active && Boolean(verified) && mode==='update';
-   active=state;collectedThisTurn=Boolean(fresh) && !restoring;
-   transferUpdate={binding,terms,operation:state.key};
-   const missingFields=Object.keys(proposal).filter(k=>terms[k]===undefined);
-   finish(missingFields.length?'terms_incomplete':'terms_collected');
-   if(missingFields.length){
-     paymentIssue=localPaymentIssue({missingFields:missingFields.map(k=>paymentFieldLabels[k])});
-     if(missingFields.includes('accountId')){
-       accountChoices=accounts.filter(a=>a.status==='open' && (!state.currency || a.currency===state.currency)).map(a=>a.name+' ('+a.currency+')');
-     }
-     sealed=true;
-     if(body.chatId && missingFields.includes('payeeId') && !state.recipientHint?.length){
-       directory=payeeDirectory(payees);needsDirectory=false;
-       actions.events.push(payees.length?'payees_read':'payees_empty');
-     }
-   }else if(collecting && fresh && !resume && !restoring && !state.confirmPayee){
-     readyToPropose=true;expectedTool='propose';
-   }
-   feedback(calls,{verifiedTerms:terms,missingFields:missingFields.map(key=>paymentFieldLabels[key]),...(directory?{payees:directory.payees}:{}),restored:restoring,recipientName:checkedRecipient?.name,possibleRecipients:state.recipientHint});continue;
+   feedback(calls,await collectPayment(calls[0].args.mode));continue;
  }
+
  if(calls.length===1 && calls[0].name==='propose' && expectedTool==='propose' && !Object.keys(proposal).every(k=>calls[0].args[k]===active[k])){feedback(calls,{validation:'verified_terms_required',verifiedTerms:Object.fromEntries(Object.keys(proposal).map(k=>[k,active[k]]))});continue}
  if(calls.length===1 && calls[0].name==='propose' && collectedThisTurn && Object.keys(proposal).every(k=>calls[0].args[k]===active[k])){
    feedback(calls,await prepareVerifiedDraft(calls[0].args));continue;
@@ -1443,9 +1470,9 @@ export function makeHandler(env=process.env, request=fetch){
    if((args.offerSelection || needsDirectory) && body.chatId){
      directory=payeeDirectory(result.payees);
      if(needsDirectory){
-       active={key:body.requestId||randomUUID(),until:Date.now()+120000};
+       active={...active,key:active?.key||body.requestId||randomUUID(),until:Date.now()+120000};
        await remember({...session,collection:active});
-       transferUpdate={binding,operation:active.key,terms:{}};
+       transferUpdate={binding,operation:active.key,terms:Object.fromEntries(Object.keys(proposal).filter(key=>active[key]!==undefined).map(key=>[key,active[key]]))};
        needsDirectory=false;sealed=true;
      }
    }

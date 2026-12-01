@@ -273,3 +273,34 @@ test('Live Jev recognizes an incomplete promise and the assistant retains its am
   await turn('Да, подтверждаю.')
   await unchanged()
 })
+
+test('Live iterative transfers use the last field or click to return a pending bank draft', async () => {
+  const overview = await action('getOverview')
+  const ledger = await activity('transactions')
+  const ids = new Set((await activity('pending')).map(row => row.id))
+  const turn = (chatId, message, selection) => action('chat', {chatId, message, requestId: randomUUID(), ...(selection && {selection})})
+  async function checkCard(reply, payee, minor) {
+    assert.ok(reply.ticket && reply.actionLog?.includes('draft_created'), reply.error || reply.message)
+    assert.deepEqual([reply.draft.payeeId, reply.draft.accountId, reply.draft.amountMinor, reply.draft.currency, reply.draft.status],
+      [payee.id, 'main', minor, 'BYN', 'pending'])
+    assert.ok(!ids.has(reply.draft.id))
+    ids.add(reply.draft.id)
+    assert.deepEqual(new Set((await activity('pending')).map(row => row.id)), ids)
+  }
+
+  const byClick = await newChat()
+  const needingRecipient = await turn(byClick, 'Подготовь перевод 75 BYN с основного счёта')
+  assert.ok(needingRecipient.payeeDirectory && !needingRecipient.draft, needingRecipient.error || needingRecipient.message)
+  const {listId, payees} = needingRecipient.payeeDirectory
+  const payee = payees.find(p => p.name.startsWith('Типография «Демо-'))
+  assert.ok(payee, 'Expected a session-specific print shop in the bank directory')
+  const chosen = await turn(byClick, 'Выбираю получателя: '+payee.name+' ('+payee.id+')', {id:payee.id,listId})
+  await checkCard(chosen, payee, 7500)
+
+  const byName = await newChat()
+  const needingAccount = await turn(byName, 'Переведи 500 белорусских рублей получателю '+payee.name)
+  assert.ok(!needingAccount.draft && !needingAccount.drafts)
+  await checkCard(await turn(byName, 'основной'), payee, 50000)
+  assert.deepEqual((await action('getOverview')).accounts, overview.accounts)
+  assert.deepEqual(await activity('transactions'), ledger)
+})
