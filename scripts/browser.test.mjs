@@ -471,6 +471,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelectorAll("#log article").length===24 && !document.querySelector("form button").disabled');
   await evaluate('document.querySelector("#msg").value='+JSON.stringify("Дай итог по двум коробкам: сколько деталей всего?")+';document.querySelector("form").requestSubmit()');
   await waitFor('document.querySelector("#log article:last-child")?.textContent==="Контекст проверен."');
+  {
   // Assert model-transport behavior against independent bank reads in the same browser session.
   const transactions=()=>evaluate('fetch("/api/activity?view=transactions").then(r=>r.json()).then(d=>d.transactions)');
   const mainBalance=async()=>(await api({action:'chat',message:'баланс'})).accounts.find(a=>a.id==='main');
@@ -494,5 +495,6 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('document.querySelectorAll("#log button[data-action=confirm]").length'),0);
   assert.deepEqual(await transactions(),beforeTransactions);
   assert.equal((await mainBalance()).balanceMinor,account.balanceMinor);
+  }
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
 })
