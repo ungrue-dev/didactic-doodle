@@ -665,3 +665,47 @@ test('very large conversations keep all user instructions and relevant assistant
  assert.equal(archiveText('Первая строка\nВторая строка','assistant'),'Первая строка\nВторая строка');
  assert.equal(archiveText('обычный текст '.repeat(75)+' секрет: пример','user'),'Сообщение скрыто.');
 });
+
+test('every fragment reaches the provider and only model-requested reviews can be created', async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'agent-turns-')); t.after(()=>rm(dir,{recursive:true,force:true}));
+ const serviceKey='s'.repeat(32),approvalKey='a'.repeat(32);
+ const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>1207});
+ const origin=await listen(ledger); t.after(()=>ledger.close());
+ const redis=fixtureRedis();
+ const env={...redis.env,BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'k'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
+ let first=true, draftPosts=0;
+ const turns=[];
+ const requested={accountId:'main',payeeId:'p0',amountMinor:600000,currency:'BYN'};
+ const transport=async(url,options)=>{
+   if(url===redis.url)return redis.request(options);
+   if(new URL(url).origin===origin){
+     assert(!url.endsWith('/confirm'));
+     if(url.endsWith('/v1/drafts')){draftPosts++;assert.deepEqual(JSON.parse(options.body),requested)}
+     return fetch(url,options);
+   }
+   assert.equal(url,'https://openrouter.ai/api/v1/chat/completions');
+   const {messages}=JSON.parse(options.body);
+   const user=messages.findLast(m=>m.role==='user').content;
+   if(first){turns.push(user);first=false}
+   if(user==='сбой')return new Response(null,{status:503});
+   const call=(name,args)=>({role:'assistant',tool_calls:[{id:'fixture',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
+   const last=messages.at(-1);
+   let message={role:'assistant',content:'Ответ для проверки транспорта.'};
+   if(last.role==='user' && user!=='мастерской')message=call('collect',{mode:user==='отправь бабки'?'start':'update'});
+   if(user==='с основного' && last.role==='tool' && JSON.parse(last.content).verifiedTerms)message=call('propose',requested);
+   return Response.json({choices:[{message}]});
+ };
+ const server=app(makeHandler(env,transport));
+ const address=await listen(server);env.APP_ORIGIN=address;t.after(()=>server.close());
+ let cookie='';
+ for(const message of ['мастерской','отправь бабки','мастерской хочу перевести','7к','нет, лучше 6к','сбой','с основного']){
+   first=true;
+   const response=await fetch(address+'/api/chat',{method:'POST',headers:{origin:address,cookie,'content-type':'application/json'},body:JSON.stringify({action:'chat',message})});
+   if(response.headers.has('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];
+   const data=await response.json();
+   assert.equal(turns.at(-1),message);assert.equal(response.status,message==='сбой'?503:200,JSON.stringify(data));
+   if(message==='с основного'){assert.equal(data.draft.amountMinor,600000);assert.equal(data.draft.status,'pending')}
+   else assert.equal(draftPosts,0);
+ }
+ assert.equal(draftPosts,1);
+});
