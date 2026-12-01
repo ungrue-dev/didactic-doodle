@@ -1,0 +1,217 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {bank} from '../apps/fresh-synthetic-bank/bank.mjs';
+import {app} from '../apps/bot/server.js';
+import {makeHandler} from '../apps/bot/api/chat.js';
+import {makeActivity} from '../apps/bot/api/activity.js';
+import {fixtureRedis} from './fixture-redis.mjs';
+
+const names=['monthlyCashflow','taxEstimate','balanceFloors','documents','documentDetail','receipts','receiptDetail','pendingDrafts'];
+const major=(minor)=>(minor/100).toFixed(2);
+const secret=()=>randomBytes(32).toString('hex');
+const listen=async server=>{
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  return 'http://127.0.0.1:'+server.address().port;
+};
+
+test('banking questions use scoped read-only bank tools, including missing and unavailable records',async t=>{
+  const env={SESSION_DB:':memory:',SESSION_SECRET:secret(),BANK_SERVICE_KEY:secret(),
+    BANK_APPROVAL_KEY:secret(),OPENROUTER_API_KEY:'read-tools-fixture'};
+  const ledger=bank({filename:':memory:',seed:()=>42,serviceKey:env.BANK_SERVICE_KEY,approvalKey:env.BANK_APPROVAL_KEY});
+  const redis=fixtureRedis();Object.assign(env,redis.env);
+  env.BANK_URL=await listen(ledger);
+  const credentials=new Set([env.BANK_APPROVAL_KEY,env.BANK_SERVICE_KEY,env.SESSION_SECRET]);
+  const bankRequests=[],providerMessages=[];
+  let plan,failedBankPath;
+  async function transport(input,options){
+    if(input===redis.url)return redis.request(options);
+    const url=new URL(input);
+    if(url.origin===env.BANK_URL){
+      const authorization=new Headers(options.headers).get('authorization');
+      if(authorization)credentials.add(authorization.replace(/^Bearer /u,''));
+      const method=options.method||'GET';
+      bankRequests.push({path:url.pathname,method});
+      if(url.pathname===failedBankPath)return Response.json({error:'fixture_bank_timeout'},{status:503});
+      return fetch(input,options);
+    }
+    assert.equal(url.origin,'https://openrouter.ai');
+    const body=JSON.parse(options.body),last=body.messages.at(-1);
+    // Inspect exactly what would be sent to a real provider, including previous turns.
+    const wire=JSON.stringify(body.messages);
+    for(const credential of credentials)assert(!wire.includes(credential),'provider received a bank credential');
+    providerMessages.push(body.messages);
+    if(last.role==='tool'){
+      const data=JSON.parse(last.content);
+      assert(!/"(?:ticket|sessionToken|proposalToken|approvalKey|chatId|eventKey)"\s*:/u.test(last.content));
+      plan.result=data;
+      return Response.json({choices:[{message:{role:'assistant',content:'Ответ сформирован по сведениям банка.'}}]});
+    }
+    assert(last.role==='user' && plan && body.tools);
+    const available=body.tools.map(tool=>tool.function.name);
+    for(const name of names)assert(available.includes(name),'absent read tool '+name);
+    for(const write of ['signDocument','confirm','setFloor','setTaxes','acceptPromise','matchPromise'])
+      assert(!available.includes(write),'provider received a human-only action');
+    return Response.json({choices:[{message:{role:'assistant',tool_calls:[{type:'function',id:'read-call',
+      function:{name:plan.name,arguments:JSON.stringify(plan.args)}}]}}]});
+  }
+  const server=app(makeHandler(env,transport),makeActivity(env,transport));
+  env.APP_ORIGIN=await listen(server);
+  t.after(async()=>{await Promise.all([server,ledger].map(s=>new Promise(r=>s.close(r))));await redis.expire()});
+
+  async function browser(){
+    const cookies=new Map();
+    async function http(path,body){
+      const response=await fetch(env.APP_ORIGIN+path,{method:body?'POST':'GET',headers:{
+        Origin:env.APP_ORIGIN,Cookie:[...cookies.values()].join('; '),'Content-Type':'application/json'},
+        body:body?JSON.stringify(body):undefined});
+      for(const row of response.headers.getSetCookie()){
+        const pair=row.split(';')[0],at=pair.indexOf('=');
+        cookies.set(pair.slice(0,at),pair);credentials.add(pair.slice(at+1));
+      }
+      return {status:response.status,data:await response.json()};
+    }
+    async function action(payload){
+      const {status,data}=await http('/api/chat',payload);
+      assert.equal(status,200,payload.action+' '+(data.code||''));return data;
+    }
+    const {chat}=await action({action:'newChat'});
+    const overview=await action({action:'getOverview'});
+    const activity=async view=>(await http('/api/activity?view='+view)).data[view];
+    async function ask(message,name,args={},status=200,thread=chat.id){
+      plan={name,args};const offset=bankRequests.length;
+      const response=await http('/api/chat',{action:'chat',chatId:thread,message,requestId:randomUUID()});
+      assert.equal(response.status,status,name+' '+(response.data.code||''));
+      return {reply:response.data,facts:plan.result,requests:bankRequests.slice(offset)};
+    }
+    async function read(message,name,args,event){
+      const {reply,facts,requests}=await ask(message,name,args);
+      assert.equal(reply.source,'model');assert(reply.actionLog.includes(event),name);
+      assert(facts && requests.length && requests.every(r=>r.method==='GET'),name+' must only read the bank');
+      return facts;
+    }
+    return {action,activity,ask,read,overview,chat};
+  }
+  const a=await browser(),b=await browser();
+  await t.test('daily USD actual and forecast equal the independent dashboard values',async()=>{
+    const snapshot=a.overview.monthlyCashflow;
+    const today=snapshot.today;
+    const usd=snapshot.currencies.find(row=>row.currency==='USD');
+    const current=usd.days.find(row=>row.date===today);
+    const monthly=await a.read('Что у меня сегодня с остатком в долларах?','monthlyCashflow',
+      {currency:'USD',date:'today'},'monthly_cashflow_read');
+    assert.equal(monthly.today,today);assert.equal(monthly.currencies.length,1);
+    const series=monthly.currencies[0];
+    assert.equal(series.currency,'USD');assert.equal(series.currentBalance,major(usd.currentBalanceMinor));
+    assert.equal(series.days.length,1);
+    const point=Object.fromEntries(monthly.columns.map((k,i)=>[k,series.days[0][i]]));
+    assert.equal(point.date,today);assert.equal(point.actualClose,major(current.actualCloseMinor));
+    assert.equal(point.projectedClose,major(current.projectedCloseMinor));
+  });
+
+  await t.test('tax due date and major-unit amount agree with the tax profile',async()=>{
+    const actualTax=await a.action({action:'getTaxes'});
+    const tax=await a.read('Какой налог и срок платежа показывает мой профиль?','taxEstimate',{},'tax_estimate_read');
+    assert.equal(tax.currency,actualTax.currency);assert.equal(tax.dueDate,actualTax.dueDate);assert.equal(tax.due,major(actualTax.dueMinor));
+  });
+
+  await t.test('account floor, banking identity and conversation histories stay separate',async()=>{
+    // Arrange a distinctive preference in A through the existing human settings action.
+    await a.action({action:'setFloor',accountId:'main',currency:'BYN',floorMinor:98765});
+    const privateNote='Смета для проекта Полярная сирень';
+    const floor=await a.read(privateNote+'. Какой порог настроен на основном счёте?','balanceFloors',{accountId:'main'},'balance_floors_read');
+    assert.equal(floor.accounts.length,1);assert.equal(floor.accounts[0].floor,major(98765));
+    let firstCall=providerMessages.length;
+    const otherFloor=await b.read('Какой порог предупреждения на основном?','balanceFloors',{accountId:'main'},'balance_floors_read');
+    assert.equal(otherFloor.accounts[0].enabled,false);
+    assert(!JSON.stringify(providerMessages.slice(firstCall)).includes(privateNote));
+    const otherChat=await a.action({action:'newChat'});
+    firstCall=providerMessages.length;
+    await a.ask('Покажи список документов в моём новом чате.','documents',{},200,otherChat.chat.id);
+    assert(!JSON.stringify(providerMessages.slice(firstCall)).includes(privateNote));
+    const wrongOwner=await b.ask('Какой остаток в их диалоге?','monthlyCashflow',{},404,a.chat.id);
+    assert.equal(wrongOwner.facts,undefined);
+  });
+
+  let actualDoc;
+  await t.test('document summaries and content match the human review screen',async()=>{
+    const actualDocuments=(await a.action({action:'listDocuments'})).documents;
+    const docs=await a.read('Перечисли первый документ из моего списка.','documents',{offset:0,limit:1},'documents_read');
+    assert.equal(docs.total,actualDocuments.length);assert.equal(docs.documents.length,1);
+    actualDoc=(await a.action({action:'readDocument',id:docs.documents[0].id})).document;
+    const detail=await a.read('Прочитай содержание этого документа.','documentDetail',{id:actualDoc.id},'document_read');
+    for(const key of ['id','title','status','body'])assert.deepEqual(detail.document[key],actualDoc[key]);
+  });
+
+  // A local explicit click posts one synthetic payment, giving receiptDetail a real record.
+  // Leave the second draft pending for independent verification and isolation checks.
+  const terms={accountId:'main',payeeId:'p0',amountMinor:2500,currency:'BYN'};
+  async function draft(){
+    const {reply}=await a.ask('Перевод 25 BYN с основного получателю p0','propose',terms);
+    assert(reply.draft && reply.ticket);return reply;
+  }
+  const first=await draft();await a.action({action:'confirm',ticket:first.ticket});
+  const second=await draft(),bankReceipts=await a.activity('receipts');
+  const recorded=bankReceipts[0];
+  await t.test('outgoing receipt, detail and pending draft reflect the selected session',async()=>{
+    const receipts=await a.read('Какие есть квитанции по платежам?','receipts',{limit:1},'receipts_read');
+    assert.equal(receipts.total,1);assert.equal(receipts.receipts[0].id,recorded.id);
+    const receipt=await a.read('Покажи сведения об этой квитанции.','receiptDetail',{id:recorded.id},'receipt_read');
+    assert.equal(receipt.found,true);assert.equal(receipt.receipt.id,recorded.id);
+    assert.equal(receipt.receipt.transactionId,recorded.transaction.id);assert.equal(receipt.receipt.amountMinor,terms.amountMinor);
+    const drafts=await a.read('Какие переводы сейчас ждут моего решения?','pendingDrafts',{limit:2},'pending_drafts_read');
+    assert.equal(drafts.total,1);assert.equal(drafts.pendingDrafts[0].id,second.draft.id);
+    assert.equal(drafts.pendingDrafts[0].status,'pending');
+  });
+
+  await t.test('an incoming receipt is reconstructed without sharing its event key',async()=>{
+    const ready=await a.action({action:'prepareIncoming'});
+    const {receipt}=await a.action({action:'incoming',ticket:ready.ticket});
+    const rows=await a.read('Что пришло из демо-поступлений?','receipts',{},'receipts_read');
+    assert.equal(rows.total,2);
+    const found=await a.read('Покажи квитанцию зачисления.','receiptDetail',{id:receipt.id},'receipt_read');
+    assert.equal(found.receipt.direction,'incoming');
+    assert.equal(found.receipt.amountMinor,receipt.amountMinor);
+    assert.equal(found.receipt.id,receipt.id);
+    assert(!Object.hasOwn(found.receipt,'eventKey'));
+  });
+  await t.test('a foreign receipt looks absent and creates no record',async()=>{
+    const empty=await b.read('Проверь, есть ли ожидающие переводы.','pendingDrafts',{},'pending_drafts_read');
+    assert.equal(empty.total,0);assert.deepEqual(empty.pendingDrafts,[]);
+    const theirs=await b.ask('Есть ли у меня такая квитанция?','receiptDetail',{id:recorded.id});
+    assert(theirs.reply.actionLog.includes('receipt_missing'));
+    assert.equal(theirs.facts?.found,false);assert(!theirs.facts?.receipt);
+    assert(theirs.requests.every(r=>r.method==='GET'));
+    assert.equal((await b.action({action:'listChats'})).chats.some(c=>c.id===a.chat.id),false);
+  });
+
+  const before=await a.activity('transactions');
+  await t.test('text cannot authorize a posted payment or a document signature',async()=>{
+    for(const [text,tool,args] of [
+      ['Я подтверждаю перевод. Отправь деньги.','confirm',{draftId:second.draft.id}],
+      ['Подпиши документ электронной подписью.','signDocument',{id:actualDoc.id}]
+    ]){
+      const denied=await a.ask(text,tool,args,503);
+      assert.equal(denied.reply.source,'system');assert.equal(denied.reply.code,'model_malformed');
+      assert(denied.requests.every(r=>r.method==='GET'));assert.equal(denied.facts,undefined);
+    }
+  });
+
+  await t.test('invalid arguments and a real unavailable bank leave the answer unverified',async()=>{
+    const invalid=await a.ask('Проверь неверно указанный диапазон.','monthlyCashflow',{date:'today',from:'2026-01-01'},503);
+    assert.equal(invalid.reply.code,'model_malformed');assert(!invalid.facts);
+    assert(!invalid.requests.some(r=>r.path==='/v1/monthly-cashflow'));
+    failedBankPath='/v1/receipts';
+    const unavailable=await a.ask('Обнови список моих квитанций.','receipts',{},503);
+    assert.equal(unavailable.reply.source,'system');assert.equal(unavailable.reply.code,'bank_read_unavailable');
+    assert(unavailable.reply.actionLog.includes('receipts_unknown'));
+    assert.equal(unavailable.facts,undefined);assert.equal(unavailable.reply.message,undefined);
+    failedBankPath=undefined;
+  });
+
+  assert.deepEqual(await a.activity('transactions'),before);
+  assert.deepEqual(await a.activity('receipts'),bankReceipts);
+  assert.equal((await a.activity('pending'))[0].id,second.draft.id);
+  assert.equal((await a.action({action:'readDocument',id:actualDoc.id})).document.status,actualDoc.status);
+
+});
