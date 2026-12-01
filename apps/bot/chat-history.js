@@ -64,10 +64,14 @@ export function chatHistory(env,request,sid){
      if(!raw)return null;
      const turns=JSON.parse(raw);
      const messages=conversationMessages(turns,requestId,query);
-     const last=turns.findLast(turn=>Object.hasOwn(turn,'transferContext'));
+     const position=turns.findLastIndex(turn=>turn.id!==requestId && Object.hasOwn(turn,'transferContext'));
+     const last=turns[position];
+     // Replay only user evidence after the last checkpoint of this specific payment.
+     const paymentTrail=last?.transferContext && turns.length-position<=12
+       ? turns.slice(position).filter(t=>t.id!==requestId && t.source!=='system').map(t=>t.user) : [];
      const previous=turns.findLastIndex(t=>t.actionLog?.some(code=>code==='promise_saved'||code==='promise_preview') && t.id!==requestId);
      const promiseInputs=turns.slice(previous+1).filter(t=>t.id!==requestId).slice(-7).map(t=>t.user);
-     return {remaining:100-turns.length,messages,promiseInputs,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
+     return {remaining:100-turns.length,messages,promiseInputs,paymentTrail,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async read(id,cursor,includeIndex=false){
      const {page:index,meta,turns:raw}=await page(id,0,includeIndex?100:0);

@@ -51,7 +51,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.equal(body.model,'deepseek/deepseek-v4-flash-0731');
    assert.deepEqual(body.provider,{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
-   assert.deepEqual(body.tools.map(x=>x.function.name),['transactionReference','collect','accounts','transactions','payees','status','propose','promises','incomeForecast','registerPromise','proposeBatch']);
+   if(body.tool_choice==='none')assert.equal(Object.hasOwn(body,'tools'),false);else assert.deepEqual(body.tools.map(x=>x.function.name),['transactionReference','collect','accounts','transactions','payees','status','propose','promises','incomeForecast','registerPromise','proposeBatch']);
    const user=body.messages.findLast(m=>m.role==='user').content;
    assert.deepEqual(body.reasoning,{effort:'low'});
    if(user.includes('перевод') || user.includes('как обычно') || user.includes('сёв щас'))assert.deepEqual(body.reasoning,{effort:'low'});
@@ -1074,4 +1074,63 @@ test('income forecast exposes dated tax, reserve, source and signed net in major
  assert.equal(forecast.tax.dueDate,'2026-07-22');assert.deepEqual(forecast.tax.sources,taxes.sources);
  assert.equal(forecast.periods[0].currencies[0].netAfterTax,'-2.66 BYN');
  assert.equal(forecast.periods[0].currencies[1].netAfterTax,null);
+});
+
+test('payment fragments revalidate skipped archive turns, present real payees and preserve unrelated questions',async t=>{
+ const redis=fixtureRedis(), serviceKey='s'.repeat(32), approvalKey='a'.repeat(32);
+ const ledger=bank({filename:':memory:',serviceKey,approvalKey,seed:()=>42});
+ const env={...redis.env,BANK_URL:await listen(ledger),BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,
+   SESSION_DB:':memory:',SESSION_SECRET:'x'.repeat(40),OPENROUTER_API_KEY:'fixture'};
+ t.after(()=>ledger.close());t.after(redis.expire);
+ const call=(name,args)=>({tool_calls:[{id:'one',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
+ let evidence, writes=0, offered, unrelated=false;
+ const fetcher=async(url,o)=>{
+   if(url===redis.url)return redis.request(o);
+   if(new URL(url).origin===env.BANK_URL){
+     if(new URL(url).pathname==='/v1/drafts'){writes++;assert.deepEqual(JSON.parse(o.body),{accountId:'main',currency:'BYN',payeeId:'p0',amountMinor:600000})}
+     return fetch(url,o);
+   }
+   const req=JSON.parse(o.body), name=req.tool_choice?.function?.name;
+   const user=req.messages.findLast(m=>m.role==='user').content;
+   const last=req.messages.at(-1);
+   let message;
+   if(name==='collect')message=call('collect',{mode:'start'}); // Model forgets that this is a correction.
+   else if(name==='payees')message=call('collect',{mode:'start'}); // Alternative spelling of the initial intent.
+   else if(name==='propose'){
+     evidence=JSON.parse(last.content).verifiedTerms;
+     message=call('propose',evidence);
+   }else if(req.tool_choice==='none'){
+     assert.equal(req.tools,undefined);
+     const facts=JSON.parse(last.content);
+     if(facts.payees)offered=facts.payees;
+     message={content:'Ответ по фактам '+(facts.status || facts.missingFields.join(','))};
+   }else{
+     assert.equal(user,'Когда платить налог?');unrelated=true;
+     message={content:'Какой налог вы имеете в виду?'};
+   }
+   return Response.json({choices:[{message}]});
+ };
+ const server=app(makeHandler(env,fetcher));env.APP_ORIGIN=await listen(server);t.after(()=>server.close());
+ const jar={};
+ async function post(data){
+   const res=await fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{Origin:env.APP_ORIGIN,
+     'Content-Type':'application/json',Cookie:Object.values(jar).join('; ')},body:JSON.stringify(data)});
+   for(const line of res.headers.getSetCookie()){const cookie=line.split(';')[0];jar[cookie.split('=')[0]]=cookie}
+   const value=await res.json();assert.equal(res.status,200,JSON.stringify(value));return value;
+ }
+ const {chat}=await post({action:'newChat'});
+ const ask=message=>post({action:'chat',chatId:chat.id,requestId:crypto.randomUUID(),message});
+ const prompt=await ask('Оплати');assert.deepEqual(prompt.payeeDirectory.payees,offered);
+ const selected=await ask('мастерской');assert(!selected.draft);
+ assert.deepEqual(selected.actionLog,['terms_incomplete']);
+ // Existing archived user turns where an earlier model only read the directory or answered in prose.
+ const {codec}=await import('./guards.js'); const {chatHistory}=await import('./chat-history.js');
+ const owner=codec(env.SESSION_SECRET).open(jar.varchive.slice('varchive='.length),'archive').sid;
+ const history=chatHistory(env,fetcher,owner);
+ for(const [text,answer] of [['7к','Другая сумма 4444'],['нет, пусть будет 6к','Неверное предположение 3333']]){
+   await history.append(chat.id,crypto.randomUUID(),text,{source:'model',message:answer});
+ }
+ const result=await ask('в бунах, с основы');
+ assert.equal(result.draft.amountMinor,600000);assert.equal(result.source,'model');assert.equal(writes,1);
+ await ask('типографии');assert(!(await ask('Когда платить налог?')).draft);assert(unrelated);assert.equal(writes,1);
 });

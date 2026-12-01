@@ -182,8 +182,28 @@ function paymentSlots(text,accounts,payees){
  });
  if(!Object.keys(slots).length || !/^[\s,.!]*$/u.test(rest) || /[,\.]\s*[,\.]/u.test(rest.trim()))return;
  if(slots.amountMinor!==undefined && (!Number.isSafeInteger(slots.amountMinor) || slots.amountMinor<1 || slots.amountMinor>proposal.amountMinor.maximum))return;
- if(slots.accountId && !accounts.some(a=>a.id===slots.accountId && a.status==='open'))return;
+ if(slots.accountId && accounts && !accounts.some(a=>a.id===slots.accountId && a.status==='open'))return;
  return slots;
+}
+function continuationSlots(text,accounts,payees){
+ // Standalone fragments may update an active draft. Questions, new commands,
+ // conjunctions and unparsed prose always take the normal dialogue route.
+ if(/(?:переведи|отправь|подготовь|перевести|отправить|черновик)/iu.test(text))return;
+ const fields=paymentSlots(text,accounts,payees);
+ const named=shortName(text);
+ if(fields?.recipientHint && named){
+   const found=directoryMatches(named,payees);
+   if(found.length===1){delete fields.recipientHint;fields.payeeId=found[0].id}
+ }
+ return fields;
+}
+function payeeDirectory(payees){
+ const rows=payees.slice(0,40).map(({id:payeeId,name})=>{
+   check(typeof payeeId==='string' && new RegExp(id.pattern).test(payeeId) && typeof name==='string' && name.length>0 && name.length<=100);
+   return {id:payeeId,name};
+ });
+ check(new Set(rows.map(p=>p.id)).size===rows.length);
+ return {listId:randomUUID(),payees:rows};
 }
 function transactionPage(records){
  const page={transactions:[],omitted:records.length};
@@ -198,7 +218,7 @@ export function makeHandler(env=process.env, request=fetch){
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
  let record;
- let conversation=[],promiseInputs=[],savedTransfer,transferUpdate,reference,refUpdate;
+ let conversation=[],promiseInputs=[],paymentTrail=[],savedTransfer,transferUpdate,reference,refUpdate;
  const actions=agentActions();
  const send=async(status,data)=>{
    if(data.error)data={...data,source:'system'};
@@ -287,7 +307,7 @@ export function makeHandler(env=process.env, request=fetch){
    }
    const window=await history.conversation(body.chatId,body.requestId,body.message);
    if(!window)return send(404,{error:'Чат не найден.'});
-   conversation=window.messages;promiseInputs=window.promiseInputs;savedTransfer=window.transferContext;reference=window.reference;
+   conversation=window.messages;promiseInputs=window.promiseInputs;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;reference=window.reference;
 
    if(!window.remaining)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
    record=response=>history.append(body.chatId,body.requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate);
@@ -514,12 +534,22 @@ export function makeHandler(env=process.env, request=fetch){
    : send(503,{code,error});
  const feedback=(calls,result)=>{for(const c of calls)messages.push({role:'tool',tool_call_id:c.id,content:JSON.stringify(result)})};
  let retriedToolFormat=false, directory, promiseReview;
+ const standaloneName=shortName(body.message);
+ const fragment=continuationSlots(body.message,null,[]);
+ const barePayment=!repeating && !body.selection && /^(?:оплати|переведи деньги|подготовь плат[её]ж)[.!]?$/iu.test(body.message.trim());
+ const collecting=!repeating && !body.selection && Boolean(
+   (active && fragment) || standaloneName && !standaloneName.suffix && categoryForms[words(body.message)]
+ );
+ let expectedTool=collecting?'collect':undefined;
+ let needsDirectory=Boolean(barePayment && body.chatId);
  modelLoop: for(let round=0;round<5;round++){
  let m,category='network';
- const toolChoice=repeatStep && repeatStep!=='done' ? {type:'function',function:{name:repeatStep}} : (sealed || round===4 || repeating)?'none':undefined;
+ const requestedTool=repeatStep && repeatStep!=='done'?repeatStep:expectedTool || (needsDirectory?'payees':undefined);
+ const toolChoice=requestedTool?{type:'function',function:{name:requestedTool}}:(sealed || round===4 || repeating)?'none':undefined;
  const roundStarted=performance.now();
  try{
-   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages,tools,tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
+   const requestMessages=toolChoice==='none'?messages.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать получателя.'}:m):messages;
+   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages:requestMessages,...(toolChoice==='none'?{}:{tools}),tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
    if(!response.ok){
      category=completionCategory(response.status);
      if(response.status===429){
@@ -562,6 +592,11 @@ export function makeHandler(env=process.env, request=fetch){
      if(round>=3)return providerFailure('model_malformed',completionErrors.malformed);
      messages.push({role:'assistant',content:m.content},{role:'system',content:'Сторонние реквизиты не принимаются. Ответь пользователю в рамках возможностей справочника.'});continue
    }
+   if(expectedTool || needsDirectory){
+     if(round>=3)return providerFailure('model_malformed',completionErrors.malformed);
+     messages.push({role:'system',content:JSON.stringify({requiredTool:expectedTool || 'payees',reason:'verify_current_payment_fragment'})});
+     continue;
+   }
    if(repeating && repeatStep!=='done')return providerFailure('model_malformed',completionErrors.malformed);
    if(repeating && !cards.length && !choice && (pending || nextChoice))await remember({...session,repeatChoice:nextChoice});
    if(unresolvedBatch && !keepBatchEvidence)await remember({...session,batchEvidence:undefined});
@@ -597,6 +632,12 @@ export function makeHandler(env=process.env, request=fetch){
      return {name,args,id:call.id};
    });
  }catch{return providerFailure('model_malformed',completionErrors.malformed)}
+ if(needsDirectory && (calls.length!==1 || !['collect','payees'].includes(calls[0].name))){
+   feedback(calls,{requiredTool:'payees',validation:'directory_required'});continue;
+ }
+ if(expectedTool && (calls.length!==1 || calls[0].name!==expectedTool)){
+   feedback(calls,{validation:'verify_current_payment_fragment',requiredTool:expectedTool});continue;
+ }
  if(calls.some(c=>c.name==='proposeBatch')){
    if(calls.length!==1 || repeating || selectedPayee){feedback(calls,{validation:'batch_requires_separate_request'});continue}
    const finish=actions.begin('terms_unknown');
@@ -720,7 +761,8 @@ export function makeHandler(env=process.env, request=fetch){
  if(calls.some(c=>c.name==='collect')){
    if(calls.length!==1){feedback(calls,{validation:'collect_separately'});continue}
    const finish=actions.begin('terms_unknown');
-   const mode=calls[0].args.mode;
+   const mode=needsDirectory?'start':expectedTool==='collect'?(active?'update':'start'):calls[0].args.mode;
+   expectedTool=undefined;
    if(mode==='clear'){
      const {collection,...rest}=session;await remember(rest);active=null;transferUpdate=null;
      finish('terms_cleared');sealed=true;feedback(calls,{cleared:true});continue
@@ -733,7 +775,7 @@ export function makeHandler(env=process.env, request=fetch){
    const choice=session.amountChoice?.until>Date.now()?session.amountChoice:null;
    const numeric=/^(\d{1,8}(?:[.,]\d{1,2})?)(?:\s*(USD|BYN|доллар(?:ов|а)?|бакс(?:ов|а)?|рублей|рубля|рубль))?[.!]?$/iu.exec(body.message.trim());
    const chosen=numeric && choice && explicitAmountMinor(numeric[1]+' '+(numeric[2]||choice.currency),choice.currency,payees.find(p=>p.id===choice.payeeId));
-   let fresh=resume?{}:yes?{confirmPayee:false}:paymentSlots(body.message,accounts,payees);
+   let fresh=resume?{}:yes?{confirmPayee:false}:collecting?continuationSlots(body.message,accounts,payees):paymentSlots(body.message,accounts,payees);
    if(choice && numeric)fresh=choice.choices.includes(chosen)?{accountId:choice.accountId,payeeId:choice.payeeId,currency:choice.currency,amountMinor:chosen}:undefined;
    if(mode==='update' && active?.recipientHint?.length && /^\d{3}$/u.test(body.message.trim()))fresh={recipientHint:active.recipientHint};
    if(mode==='update' && active?.recipientHint?.length && /^да,\s+/iu.test(body.message)){
@@ -757,7 +799,24 @@ export function makeHandler(env=process.env, request=fetch){
    }
    const prior=(mode==='update'||resume)?(active||verified||{}):{};
    if(mode==='update' && !fresh){sealed=true;finish('terms_incomplete');feedback(calls,{validation:'no_verified_update',selectionRequired:Boolean(active?.recipientHint?.length),amountMinor:active?.amountMinor,currency:active?.currency});continue}
-   const state={...prior,...fresh,key:prior.key||body.requestId||randomUUID(),until:Date.now()+120000};
+   let restoredFields={};
+   if(collecting && active && savedTransfer?.binding===binding && savedTransfer.operation===active.key && paymentTrail.length){
+     // The first user turn produced the checkpoint. Revalidate a standalone
+     // directory name, then fold only unbroken, subsequent user slot fragments.
+     const [anchor,...later]=paymentTrail;
+     const original=shortName(anchor);
+     if(!prior.payeeId && original){
+       const matches=directoryMatches(original,payees);
+       if(matches.length===1)restoredFields.payeeId=matches[0].id;
+     }
+     for(const text of later){
+       const found=continuationSlots(text,accounts,payees);
+       if(!found || found.recipientHint){restoredFields={};break}
+       Object.assign(restoredFields,found);
+     }
+   }
+   const state={...prior,...restoredFields,...fresh,key:prior.key||body.requestId||randomUUID(),until:Date.now()+120000};
+   if(restoredFields.payeeId)delete state.recipientHint;
    if(fresh?.recipientHint)delete state.payeeId;
    if(fresh?.payeeId)delete state.recipientHint;
    if(fresh?.accountId && state.amountMinor && !state.currency)state.currency=accounts.find(a=>a.id===fresh.accountId)?.currency;
@@ -770,10 +829,20 @@ export function makeHandler(env=process.env, request=fetch){
    transferUpdate={binding,terms,operation:state.key};
    const missingFields=Object.keys(proposal).filter(k=>terms[k]===undefined);
    finish(missingFields.length?'terms_incomplete':'terms_collected');
-   if(missingFields.length)sealed=true;
-   feedback(calls,{verifiedTerms:terms,missingFields,restored:restoring,recipientName:checkedRecipient?.name,possibleRecipients:state.recipientHint});continue;
+   if(missingFields.length){
+     sealed=true;
+     if(body.chatId && missingFields.includes('payeeId') && !state.recipientHint?.length){
+       directory=payeeDirectory(payees);needsDirectory=false;
+       actions.events.push(payees.length?'payees_read':'payees_empty');
+     }
+   }else if(collecting && fresh && (fresh.currency || prior.currency || restoredFields.currency) && !restoring && !state.confirmPayee){
+     expectedTool='propose';
+   }
+   feedback(calls,{verifiedTerms:terms,missingFields,...(directory?{payees:directory.payees}:{}),restored:restoring,recipientName:checkedRecipient?.name,possibleRecipients:state.recipientHint});continue;
  }
+ if(calls.length===1 && calls[0].name==='propose' && expectedTool==='propose' && !Object.keys(proposal).every(k=>calls[0].args[k]===active[k])){feedback(calls,{validation:'verified_terms_required',verifiedTerms:Object.fromEntries(Object.keys(proposal).map(k=>[k,active[k]]))});continue}
  if(calls.length===1 && calls[0].name==='propose' && collectedThisTurn && Object.keys(proposal).every(k=>calls[0].args[k]===active[k])){
+   expectedTool=undefined;
    const args=calls[0].args;
    const finish=actions.begin('terms_unknown');
    const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
@@ -858,10 +927,14 @@ export function makeHandler(env=process.env, request=fetch){
  if(name==='accounts')accountRows=result.accounts;
  if(name==='payees'){
    const rows=result.payees.slice(0,40);
-   if(args.offerSelection && body.chatId){
-     const items=rows.map(({id:payeeId,name})=>{check(typeof payeeId==='string' && new RegExp(id.pattern).test(payeeId) && typeof name==='string' && name.length>0 && name.length<=100);return {id:payeeId,name}});
-     check(new Set(items.map(p=>p.id)).size===items.length);
-     directory={listId:randomUUID(),payees:items};
+   if((args.offerSelection || needsDirectory) && body.chatId){
+     directory=payeeDirectory(rows);
+     if(needsDirectory){
+       active={key:body.requestId||randomUUID(),until:Date.now()+120000};
+       await remember({...session,collection:active});
+       transferUpdate={binding,operation:active.key,terms:{}};
+       needsDirectory=false;sealed=true;
+     }
    }
    await remember({...session,recipients:rows.map(p=>p.id),listedUntil:Date.now()+120000});
  }
