@@ -920,7 +920,7 @@ test('a slow second completion can finish past 18s; the 30s deadline keeps the v
      message={tool_calls:[{id:'terms',function:{name:'collect',arguments:JSON.stringify({mode:user==='7к'?'start':'update'})}}]};
    }else{
      assert.equal(JSON.parse(options.body).tool_choice,'none');
-     assert.ok(JSON.parse(last.content).missingFields.includes('payeeId'));
+     assert.ok(JSON.parse(last.content).missingFields.includes('получатель'));
      if(user!=='7к'){
        assert.equal(JSON.parse(last.content).verifiedTerms.amountMinor,600000);
        waits.set(user,(waits.get(user)||0)+1);
@@ -1083,7 +1083,7 @@ test('payment fragments revalidate skipped archive turns, present real payees an
    SESSION_DB:':memory:',SESSION_SECRET:'x'.repeat(40),OPENROUTER_API_KEY:'fixture'};
  t.after(()=>ledger.close());t.after(redis.expire);
  const call=(name,args)=>({tool_calls:[{id:'one',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
- let evidence, writes=0, offered, unrelated=false;
+ let evidence, writes=0, offered, unrelated=false, corrected=false;
  const fetcher=async(url,o)=>{
    if(url===redis.url)return redis.request(o);
    if(new URL(url).origin===env.BANK_URL){
@@ -1101,9 +1101,15 @@ test('payment fragments revalidate skipped archive turns, present real payees an
      message=call('propose',evidence);
    }else if(req.tool_choice==='none'){
      assert.equal(req.tools,undefined);
-     const facts=JSON.parse(last.content);
+     const facts=JSON.parse(req.messages.findLast(m=>m.role==='tool').content);
      if(facts.payees)offered=facts.payees;
-     message={content:'Ответ по фактам '+(facts.status || facts.missingFields.join(','))};
+     if(user==='мастерской'){
+       assert.ok(facts.missingFields.includes('счёт списания'));
+       const prompt=req.messages[0].content;
+       assert.ok(prompt.includes('Основной (BYN)') && prompt.includes('Резервный (BYN)'));
+       if(last.role==='system'){corrected=true;message={content:'С какого счёта — основной или резервный?'}}
+       else message={content:'Укажите номер счёта (accountId) и валюту (currency).'};
+     }else message={content:'Ответ по фактам '+(facts.status || facts.missingFields.join(','))};
    }else{
      assert.equal(user,'Когда платить налог?');unrelated=true;
      message={content:'Какой налог вы имеете в виду?'};
@@ -1121,7 +1127,7 @@ test('payment fragments revalidate skipped archive turns, present real payees an
  const {chat}=await post({action:'newChat'});
  const ask=message=>post({action:'chat',chatId:chat.id,requestId:crypto.randomUUID(),message});
  const prompt=await ask('Оплати');assert.deepEqual(prompt.payeeDirectory.payees,offered);
- const selected=await ask('мастерской');assert(!selected.draft);
+ const selected=await ask('мастерской');assert(!selected.draft);assert.ok(corrected);assert.equal(selected.message,'С какого счёта — основной или резервный?');
  assert.deepEqual(selected.actionLog,['terms_incomplete']);
  // Existing archived user turns where an earlier model only read the directory or answered in prose.
  const {codec}=await import('./guards.js'); const {chatHistory}=await import('./chat-history.js');

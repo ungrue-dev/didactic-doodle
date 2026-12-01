@@ -1,4 +1,4 @@
-import {actionFacts,narrationRules,unsupportedActionClaim} from '../action-narration.js';
+import {actionFacts,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
 import {explicitBatchRequest,batchRows,completeRowQuotes,batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
@@ -560,7 +560,7 @@ export function makeHandler(env=process.env, request=fetch){
    ? send(200,{...cardData(),...(promiseReview?{promiseReview}:{}),code,error})
    : send(503,{code,error});
  const feedback=(calls,result)=>{for(const c of calls)messages.push({role:'tool',tool_call_id:c.id,content:JSON.stringify(result)})};
- let retriedToolFormat=false, directory, promiseReview;
+ let retriedToolFormat=false, directory, promiseReview, accountChoices;
  const standaloneName=shortName(body.message);
  const fragment=continuationSlots(body.message,null,[]);
  const barePayment=!repeating && !body.selection && /^(?:оплати|переведи деньги|подготовь плат[её]ж)[.!]?$/iu.test(body.message.trim());
@@ -590,7 +590,7 @@ export function makeHandler(env=process.env, request=fetch){
  let m,category='network';
  const requestedTool=repeatStep && repeatStep!=='done'?repeatStep:expectedTool || (needsDirectory?'payees':undefined);
  const toolChoice=requestedTool?{type:'function',function:{name:requestedTool}}:(sealed || round===4 || repeating)?'none':undefined;
- const facts=actionFacts({directory,selectedPayee,promiseReview,cards,decision,active});
+ const facts=actionFacts({directory,selectedPayee,promiseReview,cards,decision,active,accountChoices});
  const roundStarted=performance.now();
  try{
    const finalContext=toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards):messages;
@@ -888,6 +888,9 @@ export function makeHandler(env=process.env, request=fetch){
    const missingFields=Object.keys(proposal).filter(k=>terms[k]===undefined);
    finish(missingFields.length?'terms_incomplete':'terms_collected');
    if(missingFields.length){
+     if(missingFields.includes('accountId')){
+       accountChoices=accounts.filter(a=>a.status==='open' && (!state.currency || a.currency===state.currency)).map(a=>a.name+' ('+a.currency+')');
+     }
      sealed=true;
      if(body.chatId && missingFields.includes('payeeId') && !state.recipientHint?.length){
        directory=payeeDirectory(payees);needsDirectory=false;
@@ -896,7 +899,7 @@ export function makeHandler(env=process.env, request=fetch){
    }else if(collecting && fresh && (fresh.currency || prior.currency || restoredFields.currency) && !restoring && !state.confirmPayee){
      expectedTool='propose';
    }
-   feedback(calls,{verifiedTerms:terms,missingFields,...(directory?{payees:directory.payees}:{}),restored:restoring,recipientName:checkedRecipient?.name,possibleRecipients:state.recipientHint});continue;
+   feedback(calls,{verifiedTerms:terms,missingFields:missingFields.map(key=>paymentFieldLabels[key]),...(directory?{payees:directory.payees}:{}),restored:restoring,recipientName:checkedRecipient?.name,possibleRecipients:state.recipientHint});continue;
  }
  if(calls.length===1 && calls[0].name==='propose' && expectedTool==='propose' && !Object.keys(proposal).every(k=>calls[0].args[k]===active[k])){feedback(calls,{validation:'verified_terms_required',verifiedTerms:Object.fromEntries(Object.keys(proposal).map(k=>[k,active[k]]))});continue}
  if(calls.length===1 && calls[0].name==='propose' && collectedThisTurn && Object.keys(proposal).every(k=>calls[0].args[k]===active[k])){
