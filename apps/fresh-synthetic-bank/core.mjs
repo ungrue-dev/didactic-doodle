@@ -1,3 +1,4 @@
+import {monthlyCashflow} from './monthly-cashflow.mjs'
 import {businessData} from './demo-data.mjs'
 import {listFloors,setFloor,reviewFloor,paymentCost} from './balance-floor.mjs'
 import {businessDocuments} from './documents.mjs'
@@ -95,6 +96,10 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           s.keys['k:'+key]=target
         }
         if(resource==='documents')return businessDocuments(row,method,id,action,b,approved,key,clock())
+        if(pathname==='/v1/monthly-cashflow'){
+          check(method==='GET',405,'cashflow_method')
+          return {status:200,result:monthlyCashflow(s,accounts,clock())}
+        }
         if(pathname==='/v1/taxes')return taxRoute(s,method,b,clock())
         if(resource==='promise-reviews'){
           if(method==='GET' && !id && !action)return {status:200,result:{date:dueDate(q.get('date'),clock())}};

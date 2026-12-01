@@ -36,6 +36,7 @@ export async function checkDocumentReview({evaluate,waitFor,key,view,api,motion}
   await waitFor('document.querySelector(".document-list [role=status]").textContent.includes("нет документов")')
   assert.equal(await evaluate('document.querySelectorAll(".document-list li").length'),0)
   await evaluate('window.documentFault=null')
+  await view('chat')
   await view('documents')
   const rows='document.querySelectorAll(".document-list li button")'
   await waitFor(rows+'.length===3')
@@ -76,7 +77,7 @@ export async function checkDocumentReview({evaluate,waitFor,key,view,api,motion}
     assert.match(await evaluate('document.querySelector(".document-receipt").textContent'),new RegExp(signed.document.receipt.id))
     assert.equal(await evaluate('Boolean('+buttonExpression('Перейти к подписи')+')'),false)
     await key('Escape','Escape')
-    await waitFor('!document.querySelector("'+selector+'")')
+    await waitFor('!document.querySelector("'+selector+'") && document.activeElement===('+row+')')
   }
   // Close the dialog while a committed signature is still travelling to the browser.
   const delivery=rows+'[2]'

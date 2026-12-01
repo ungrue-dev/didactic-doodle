@@ -51,7 +51,10 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.equal(body.model,'deepseek/deepseek-v4-flash-0731');
    assert.deepEqual(body.provider,{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
-   if(body.tool_choice==='none')assert.equal(Object.hasOwn(body,'tools'),false);else assert.deepEqual(body.tools.map(x=>x.function.name),['transactionReference','collect','accounts','transactions','payees','status','propose','promises','incomeForecast','registerPromise','proposeBatch']);
+   if(body.tool_choice==='none')assert.equal(Object.hasOwn(body,'tools'),false);else assert.deepEqual(body.tools.map(x=>x.function.name).sort(),[
+     'transactionReference','collect','accounts','transactions','payees','status','propose','promises','incomeForecast','registerPromise','proposeBatch',
+     'monthlyCashflow','taxEstimate','balanceFloors','documents','documentDetail','receipts','receiptDetail','pendingDrafts'
+   ].sort());
    const user=body.messages.findLast(m=>m.role==='user').content;
    assert.deepEqual(body.reasoning,{effort:'low'});
    if(user.includes('перевод') || user.includes('как обычно') || user.includes('сёв щас'))assert.deepEqual(body.reasoning,{effort:'low'});
@@ -1209,4 +1212,40 @@ test('model narrates card actions without requesting additional bank fields or p
  assert.equal(promiseFinals,2);assert.ok(promise.promiseReview);
  assert.match(promise.message,/нажмите «Записать обещание»/u);
  assert.deepEqual((await post({action:'listPromises'})).records,previous);
+});
+
+test('dashboard reads the monthly cash flow with the session read token and tolerates a chart outage',async t=>{
+ const serviceKey='s'.repeat(32);
+ const ledger=bank({filename:':memory:',serviceKey,approvalKey:'a'.repeat(32),seed:()=>2});
+ const env={BANK_URL:await listen(ledger),BANK_SERVICE_KEY:serviceKey,SESSION_SECRET:'x'.repeat(32),SESSION_DB:':memory:'};
+ t.after(()=>ledger.close());
+ const chart={month:'2026-12',start:'2026-12-01',endInclusive:'2026-12-31',today:'2026-12-01',zone:'Europe/Minsk',
+   method:'test fixture',currencies:[{currency:'BYN',currentBalanceMinor:10000,taxKnown:true,days:[{
+     date:'2026-12-01',actualIncomingMinor:0,actualOutgoingMinor:100,actualCloseMinor:10000,expectedIncomingMinor:200,
+     estimatedOutgoingMinor:50,taxDueMinor:0,projectedCloseMinor:10150}]}]};
+ let accountsToken,chartToken,chartReads=0,chartStatus=200;
+ const transport=(url,options)=>{
+   if(new URL(url).pathname==='/v1/accounts')accountsToken=options.headers.Authorization;
+   if(new URL(url).pathname==='/v1/monthly-cashflow'){
+     assert.equal(options.method,'GET');assert.equal(options.body,undefined);
+     chartReads++;chartToken=options.headers.Authorization;
+     return Promise.resolve(Response.json(chartStatus===200?chart:{error:'unavailable'},{status:chartStatus}));
+   }
+   return fetch(url,options);
+ };
+ const server=app(makeHandler(env,transport));env.APP_ORIGIN=await listen(server);t.after(()=>server.close());
+ let cookie='';
+ async function overview(){
+   const res=await fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{Origin:env.APP_ORIGIN,'Content-Type':'application/json',Cookie:cookie},
+     body:JSON.stringify({action:'getOverview'})});
+   if(res.headers.has('set-cookie'))cookie=res.headers.get('set-cookie').split(';')[0];
+   assert.equal(res.status,200);return res.json();
+ }
+ const {monthlyCashflow,...cards}=await overview();assert.deepEqual(monthlyCashflow,chart);
+ assert.ok(accountsToken && accountsToken!==('Bearer '+serviceKey));assert.equal(chartToken,accountsToken);
+ assert.ok(cards.accounts.length && cards.transactions.length && cards.taxes);
+ for(const status of [404,503]){
+   chartStatus=status;assert.deepEqual(await overview(),{...cards,monthlyCashflow:null});
+ }
+ assert.equal(chartReads,3);
 });

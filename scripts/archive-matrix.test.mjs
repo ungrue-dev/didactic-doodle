@@ -92,6 +92,9 @@ test('A full 100-turn archive preserves all four pages and rejects an additional
   }while(cursor!==undefined);
   assert.deepEqual(new Set(all.filter(m=>m.role==='user').map(m=>m.text)),new Set(messages));
   assert.deepEqual((await post({action:'openArchive',chatId})).messages,all);
+  const current=await post({action:'openArchive',chatId,includeIndex:false});
+  assert.equal(current.chat.id,chatId);assert.deepEqual(current.messages,all);
+  assert.equal(Object.hasOwn(current,'chats'),false);assert.equal(Object.hasOwn(current,'nextCursor'),false);
   assert((await post({action:'newChat'})).chat.id!==chatId);
 });
 

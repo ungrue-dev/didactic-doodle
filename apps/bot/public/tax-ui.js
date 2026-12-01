@@ -69,7 +69,7 @@ export function renderTaxes(parent,tax,post,refresh) {
   if(tax.priorDueDate && tax.priorOutstandingMinor>0)row('Срок предыдущего платежа',tax.priorDueDate);
   if(tax.filingDate)row('Срок декларации',tax.filingDate);
   if(Number.isSafeInteger(tax.reserveMinor))row('Налоговый резерв',amount(tax.reserveMinor,tax.currency));
-  const detail=el(box,'details');el(detail,'summary','Расчёт и источники');
+  const detail=el(box,'details');el(detail,'summary','Расчёт налога');
   if(!tax.supported)el(box,'p',tax.reason || 'Расчёт для выбранного режима или периода недоступен.');
   if(tax.overdueMinor>0)row('Просрочено по текущему сроку',amount(tax.overdueMinor,tax.currency));
   if(Number.isFinite(tax.ratePercent))el(detail,'p','Ставка · '+tax.ratePercent+'%');
@@ -78,12 +78,5 @@ export function renderTaxes(parent,tax,post,refresh) {
   if(Number.isSafeInteger(tax.accruedMinor))el(detail,'p','Начислено с начала года · '+amount(tax.accruedMinor,tax.currency));
   if(Number.isSafeInteger(tax.priorOutstandingMinor))el(detail,'p','Долг за прошлые периоды · '+amount(tax.priorOutstandingMinor,tax.currency));
   if(tax.asOf)el(detail,'p','Дата расчёта · '+tax.asOf);
-  el(detail,'p',tax.source==='user'?'Исходные суммы введены пользователем.':'Расчёт по учебным исходным данным.');
-  for(const text of tax.assumptions || [])el(detail,'p',text);
-  for(const source of tax.sources || []){
-    let url;try{url=new URL(source.url)}catch{continue}
-    if(url.protocol!=='https:')continue;
-    const a=el(detail,'a',source.title);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';
-  }
   const button=el(box,'button','Изменить налоговые данные');button.onclick=()=>edit(tax,post,refresh);
 }

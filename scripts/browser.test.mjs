@@ -9,6 +9,8 @@ import {join} from 'node:path'
 import {start} from './loopback.mjs'
 
 import {fixtureModel} from './model-fixture.mjs'
+import {navigation,checkSectionNavigation} from './browser-navigation.mjs'
+import {checkMonthlyCashflow} from './browser-monthly-cashflow.mjs'
 import {checkDocumentReview} from './browser-documents.mjs'
 for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['tablet',768,1024,'reduce'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:60000}, async t => {
   const timeoutMessage='Проверка журнала при тайм-ауте';
@@ -101,6 +103,11 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     }
     throw Error('Timed out: '+expression)
   }
+  async function reload(){
+    await evaluate('window.beforeNavigationReload=true')
+    await command('Page.reload',{})
+    await waitFor('!window.beforeNavigationReload && document.readyState==="complete" && Boolean(document.querySelector("footer form")?.onsubmit)')
+  }
   async function capture(label) {
     if (!process.env.SCREENSHOT_DIR) return
     await mkdir(process.env.SCREENSHOT_DIR,{recursive:true})
@@ -122,35 +129,30 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await assertOnest('.overview h1')
   const fontRequests=await evaluate(`performance.getEntriesByType('resource').filter(e=>/\\.woff2$/.test(e.name)).map(e=>[new URL(e.name).origin===location.origin,new URL(e.name).pathname,e.responseStatus]).sort((a,b)=>a[1].localeCompare(b[1]))`)
   assert.deepEqual(fontRequests,[[true,'/fonts/onest-cyrillic.woff2',200],[true,'/fonts/onest-latin.woff2',200]])
-  await waitFor('!document.querySelector("#new-chat").disabled')
-  const openThreads=async()=>{
-    if(width<=800){
-      await evaluate('document.querySelector("#drawer-open").click()')
-      await waitFor('document.querySelector(".thread-drawer[open]")')
-    }
-  }
-  await waitFor('!document.querySelector("#new-chat").disabled');
+  const {view,press,click:clickControl}=navigation({command,evaluate,waitFor})
+  const openThreads=async()=>{await view('chats');await waitFor('document.querySelector(".archive-new:enabled")')}
+  const ready='document.querySelector("footer form")?.onsubmit && !document.querySelector("footer form button").disabled'
   const api=body=>evaluate('fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:'+JSON.stringify(JSON.stringify(body))+'}).then(async r=>{if(!r.ok)throw Error(await r.text());return r.json()})');
-  await waitFor('localStorage.getItem("vadarod.activeChat") && !document.querySelector("#new-chat").disabled');
+  await waitFor('localStorage.getItem("vadarod.activeChat") && !document.querySelector("footer form button").disabled');
   const firstDashboard=await evaluate('localStorage.getItem("vadarod.activeChat")');
   assert.equal((await api({action:'listChats'})).chats.length,1);
-  await evaluate('document.querySelector("[data-view=overview]").click()');
+  await view('overview');
   assert.equal((await api({action:'listChats'})).chats.length,1);
-  await evaluate('document.querySelector("[data-view=chats]").click()');
+  await openThreads();
   await waitFor('document.querySelector(".archive-entry time")');
-  await evaluate('document.querySelector(".archive-entry").click()');
+  await clickControl('.archive-entry');
   await waitFor('document.querySelector("[data-view=chat][aria-current]")');
   assert.equal((await api({action:'listChats'})).chats.length,1);
-  await evaluate('document.querySelector("[data-view=overview]").click()');
+  await view('overview');
   await waitFor('localStorage.getItem("vadarod.activeChat") && localStorage.getItem("vadarod.activeChat")!== '+JSON.stringify(firstDashboard));
-  await command('Page.reload',{});
-  await waitFor('document.querySelectorAll("#thread-list button").length===3 && !document.querySelector("#new-chat").disabled');
+  await reload();
+  await waitFor(ready+' && localStorage.getItem("vadarod.activeChat")');
   assert.equal((await api({action:'listChats'})).chats.length,3);
   // Start the existing archive and transfer scenarios in a separate session.
   await evaluate('history.replaceState(null,"","#chat");localStorage.clear()');
   await command('Network.clearBrowserCookies',{});
-  await command('Page.reload',{});
-  await waitFor('document.querySelector("form")?.onsubmit && !document.querySelector("#new-chat").disabled');
+  await reload();
+  await waitFor('document.querySelector("form")?.onsubmit && !document.querySelector("footer form button").disabled');
   const {chat:old}=await api({action:'newChat'});
   const firstMessage='Перевод 75 BYN с основного получателю p0';
   const saved=await api({action:'chat',chatId:old.id,message:firstMessage,requestId:crypto.randomUUID()});
@@ -160,22 +162,27 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     const {chat}=await api({action:'newChat'});
     await api({action:'chat',chatId:chat.id,message,requestId:crypto.randomUUID()});
   }
-  const titles=()=>evaluate('[...document.querySelectorAll("#thread-list button")].map(b=>b.textContent)');
+  const titles=()=>evaluate('[...document.querySelectorAll(".archive-entry strong")].map(b=>b.textContent)');
   const order=['история','баланс',firstMessage];
-  await command('Page.reload',{});
-  await waitFor('document.querySelectorAll("#thread-list button").length===3');
+  await reload();
   await openThreads();
+  await waitFor('document.querySelectorAll(".archive-entry").length===3');
   assert.deepEqual(await titles(),order);
-  await evaluate('document.querySelector("#thread-list button:last-child").click()');
+  await clickControl('.archive-panel li:last-child .archive-entry');
   const draftSteps=['Проверил условия перевода','Создал черновик перевода','Черновик ожидает вашего подтверждения'];
   const items=selector=>evaluate('[...document.querySelector('+JSON.stringify(selector)+').querySelectorAll(".agent-actions li")].map(li=>li.textContent)');
-  const selected='#thread-list button:last-child[aria-current="page"]';
-  await waitFor('document.querySelector('+JSON.stringify(selected)+') && document.querySelectorAll("#log article").length===52');
-  assert.deepEqual(await titles(),order);
-  await command('Page.reload',{});
-  await waitFor('document.querySelector('+JSON.stringify(selected)+') && document.querySelectorAll("#log article").length===52');
-  assert.deepEqual(await titles(),order);
-  assert.equal(await evaluate('document.querySelectorAll("#thread-list [aria-current]").length'),1);
+  const restored='location.hash==="#chat" && document.querySelectorAll("#log article").length===52'
+  await waitFor(restored)
+  assert.equal(await evaluate('document.querySelector(".archive-panel")?.checkVisibility() || false'),false)
+  await reload()
+  await waitFor(restored)
+  assert.equal(await evaluate('localStorage.getItem("vadarod.activeChat")'),old.id)
+  await openThreads()
+  await waitFor('document.querySelector(".archive-entry[aria-current]")')
+  assert.deepEqual(await titles(),order)
+  assert.equal(await evaluate('[...document.querySelectorAll(".archive-entry[aria-current] strong")].map(e=>e.textContent).join()'),firstMessage)
+  await clickControl('.archive-entry[aria-current]')
+  await waitFor(restored)
   assert.deepEqual(await items('#log article:nth-child(2)'),draftSteps);
   const firstPanel='#log article:nth-child(2) .agent-actions';
   assert.equal(await evaluate('document.querySelector('+JSON.stringify(firstPanel)+').open'),false);
@@ -183,12 +190,12 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('document.querySelector('+JSON.stringify(firstPanel)+').open'),true);
   assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
   await openThreads();
-  await evaluate('document.querySelector("#thread-list button:nth-child(2)").click()');
-  await waitFor('document.querySelectorAll("#log article").length===2 && !document.querySelector(".thread-drawer")');
+  await clickControl('.archive-panel li:nth-child(2) .archive-entry');
+  await waitFor('document.querySelectorAll("#log article").length===2 && location.hash==="#chat"');
   assert.deepEqual(await items('#log article:nth-child(2)'),['Проверил счета и остатки']);
   await openThreads();
-  await evaluate('document.querySelector("#thread-list button:last-child").click()');
-  await waitFor('document.querySelectorAll("#log article").length===52 && !document.querySelector(".thread-drawer")');
+  await clickControl('.archive-panel li:last-child .archive-entry');
+  await waitFor('document.querySelectorAll("#log article").length===52 && location.hash==="#chat"');
   assert.deepEqual(await items('#log article:nth-child(2)'),draftSteps);
   for(let n=0;n<18;n++)await api({action:'newChat'});
   const firstPage=await api({action:'listChats'});assert.equal(firstPage.nextCursor,20);
@@ -202,30 +209,30 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   // Simulate the same fixed archive round-trip cost on each revision.
   await command('Network.enable',{});
   await command('Network.emulateNetworkConditions',{offline:false,latency:100,downloadThroughput:-1,uploadThroughput:-1});
-  await command('Page.reload',{});
+  await reload();
   await waitFor('document.querySelectorAll("#log article").length===52');
   assert.deepEqual(await evaluate('[...document.querySelectorAll("#log article.mine")].map(el=>el.textContent)'),expected.filter(m=>m.role==='user').map(m=>m.text));
   assert.equal(await evaluate('document.querySelectorAll("#log button").length'),0);
-  await openThreads();
-  await waitFor('document.querySelectorAll("#thread-list button").length===21');
-  console.log('Archive browser benchmark',kind,await evaluate('({reads:performance.getEntriesByType("resource").filter(e=>e.name.endsWith("/api/chat")).length,elapsedMs:Math.round(performance.now())})'));
-  assert.equal(await evaluate('performance.getEntriesByType("resource").filter(e=>e.name.endsWith("/api/chat")).length'),1);
-  await command('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
-  await capture('persistent-chat-history');
-  if(width<=800){
-    for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-    await waitFor('!document.querySelector(".thread-drawer") && document.activeElement.id==="drawer-open"');
-    await openThreads();
-  }
+  // Reloading the conversation restores all 52 messages in one request. The archive is a separate page.
+  console.log('Archive browser benchmark',kind,await evaluate('({reads:performance.getEntriesByType("resource").filter(e=>e.name.endsWith("/api/chat")).length,elapsedMs:Math.round(performance.now())})'))
+  assert.equal(await evaluate('performance.getEntriesByType("resource").filter(e=>e.name.endsWith("/api/chat")).length'),1)
+  await command('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1})
+  await openThreads()
+  await waitFor('document.querySelectorAll(".archive-entry").length===20')
+  await clickControl('.archive-more')
+  await waitFor('document.querySelectorAll(".archive-entry").length===21')
+  assert.equal((await titles()).at(-1),firstMessage)
+  await capture('persistent-chat-history')
   const archiveCalls=()=>evaluate('performance.getEntriesByType("resource").filter(e=>e.name.endsWith("/api/chat")).length');
   const callsBeforeBlank=await archiveCalls();
-  await evaluate('document.querySelector("#new-chat").click()');
-  await waitFor('document.querySelectorAll("#thread-list button").length===22 && !document.querySelector("#new-chat").disabled');
+  await clickControl('.archive-new');
+  await waitFor(ready+' && location.hash==="#chat" && localStorage.getItem("vadarod.activeChat")');
   const emptyChat=await evaluate('localStorage.getItem("vadarod.activeChat")');
   assert.ok(emptyChat);
   assert.equal(await archiveCalls(),callsBeforeBlank+1);
-  await command('Page.reload',{});
-  await waitFor('document.querySelectorAll("#thread-list button").length===22 && !document.querySelector("#new-chat").disabled');
+  assert.equal((await api({action:'openArchive'})).chats.length,22);
+  await reload();
+  await waitFor(ready+' && location.hash==="#chat" && localStorage.getItem("vadarod.activeChat")');
   assert.equal(await evaluate('localStorage.getItem("vadarod.activeChat")'),emptyChat);
   await evaluate(`window.blankActions=[];
     const defaultFetch=window.fetch.bind(window);
@@ -250,10 +257,10 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('document.querySelector("#msg").value'),'баланс');
   await evaluate('AbortSignal.timeout=realTimeout;window.fetch=defaultFetch;true');
   await openThreads();
-  await evaluate('document.querySelector("#new-chat").click()');
-  await waitFor('!document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer") && !document.querySelector("#log article")');
-  await evaluate('document.querySelector("[data-view=overview]").click()');
-  await waitFor('!document.querySelector("#new-chat").disabled && document.querySelector("[data-view=overview][aria-current]")');
+  await clickControl('.archive-new');
+  await waitFor('!document.querySelector("#intro").hidden && location.hash==="#chat" && !document.querySelector("#log article")');
+  await view('overview');
+  await waitFor('!document.querySelector("footer form button").disabled && document.querySelector("[data-view=overview][aria-current]")');
   const geometry=await evaluate(`(()=>{
     const a=document.querySelector('.overview').getBoundingClientRect(),b=document.querySelector('.assistant-pane').getBoundingClientRect();
     return {side:b.left>=a.right,stack:b.top>=a.bottom,hero:getComputedStyle(document.querySelector('.overview-hero')).backgroundColor};
@@ -261,6 +268,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(kind==='desktop'?geometry.side:geometry.stack,true);
   assert.equal(geometry.hero,'rgb(18, 58, 54)');
   await capture('start')
+  await checkMonthlyCashflow({evaluate,waitFor,command,api,kind})
   await evaluate(`window.responses=[];
     const originalFetch=window.fetch.bind(window);
     window.fetch=async (...args)=>{
@@ -286,10 +294,10 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     const i=await chat('баланс')
     return evaluate('responses['+i+'].data.accounts[0].balanceMinor')
   }
-  const view = name => evaluate('document.querySelector("[data-view='+name+']").click()')
   await view('pending')
   const emptyPending='document.querySelector("#activity").textContent.includes("Нет переводов на подтверждении")'
   await waitFor(emptyPending)
+  await view('receipts')
   await evaluate("window.pendingFetch=window.fetch;window.fetch=(url,init)=>url==='/api/activity?view=pending'?Promise.resolve(Response.json({error:'fixture'},{status:503})):pendingFetch(url,init);true")
   await view('pending')
   await waitFor('document.querySelector("#activity button")?.textContent==="Повторить"')
@@ -298,6 +306,10 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await view('receipts')
   await waitFor('document.querySelector("#activity").textContent.includes("после подтверждения")')
   await view('chat')
+  if(width<=800){
+    assert.notEqual(await evaluate('document.activeElement.id'),'msg','mobile navigation leaves the keyboard closed')
+    await clickControl('#msg')
+  }
   assert.equal(await evaluate('document.activeElement.id'), 'msg')
   assert.equal(await evaluate('getComputedStyle(document.activeElement).outlineStyle'), 'none')
   assert.equal(await evaluate('getComputedStyle(document.querySelector("footer form")).borderTopColor'), 'rgb(104, 107, 119)')
@@ -324,7 +336,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const pick=await chat('мастерская '+number)
   const pending=await evaluate('responses['+pick+'].data.draft')
   assert.deepEqual([pending.payeeName,pending.currency,pending.accountId,pending.amountMinor,pending.status],['Мастерская «Демо-'+number+'»','USD','usd',10000,'pending'])
-  await perform('[...document.querySelectorAll("aside button")].find(b=>!b.disabled && b.textContent==="Отклонить").click()')
+  await perform('[...document.querySelectorAll("aside button")].find(b=>b.checkVisibility() && !b.disabled && b.textContent==="Отклонить").click()')
   await view('pending');await waitFor(emptyPending);await view('chat')
   const missing=await chat('слушай кинь пж 13 рублей с резервного, как обычно')
   assert.equal(await evaluate('Boolean(responses['+missing+'].data.draft)'),false)
@@ -354,7 +366,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('responses['+propose+'].data.draft.amountMinor'),7500)
   assert.deepEqual(await items('#log .answer:last-of-type'),draftSteps);
   assert.equal(await balance(),first)
-  const click = text => '[...document.querySelectorAll("button")].reverse().find(b=>!b.disabled && b.textContent==='+JSON.stringify(text)+').click()'
+  const click = text => '[...document.querySelectorAll("button")].reverse().find(b=>b.checkVisibility() && !b.disabled && b.textContent==='+JSON.stringify(text)+').click()'
   const beforeOpen=await evaluate('responses.length')
   await view('pending')
   await waitFor('document.querySelector("#activity .pending-source")')
@@ -367,7 +379,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('responses.length'),beforeOpen)
   const confirmed=await perform(click('Подтвердить'))
   await waitFor('Boolean(document.querySelector("dialog[open]"))')
-  assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog")).animationName'),motion==='reduce'?'none':'appear')
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog[open]")).animationName'),motion==='reduce'?'none':'appear')
   for (const preference of ['reduce', 'no-preference']) {
     await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:preference}]})
     const styles=await evaluate(`['dialog[open]','#log .answer','#log aside'].map(selector=>{
@@ -376,12 +388,12 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     })`)
     assert.deepEqual(styles,preference==='reduce'?Array(3).fill(['none','0s']):[['appear','0.22s'],['message-arrival','0.15s'],['message-arrival','0.15s']])
     if(preference==='no-preference'){
-      assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog")).getPropertyValue("--receipt-y").trim()'),kind==='mobile'?'18px':'0px')
+      assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog[open]")).getPropertyValue("--receipt-y").trim()'),kind==='mobile'?'18px':'0px')
     }
   }
   await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:motion}]})
-  await assertOnest('dialog h2')
-  assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog h2")).fontVariantNumeric'),'tabular-nums')
+  await assertOnest('dialog[open] h2')
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog[open] h2")).fontVariantNumeric'),'tabular-nums')
   assert.ok(await evaluate('[...document.querySelectorAll("dialog[open],#log aside")].every(el=>el.scrollWidth<=el.clientWidth+1)'))
   await capture('receipt')
   await evaluate(click('Закрыть'))
@@ -395,12 +407,12 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await key('Enter','Enter')
   await waitFor('document.querySelector("dialog[open]")')
   await key('Escape','Escape')
-  await waitFor('!document.querySelector("dialog")')
+  await waitFor('!document.querySelector("dialog[open]")')
   assert.equal(await evaluate('document.activeElement.closest("#activity li")!==null'),true)
   await view('transactions')
   await waitFor('document.querySelectorAll("#activity li").length>=3')
   assert.equal(await evaluate('document.querySelectorAll("#activity li").length===document.querySelectorAll("#activity li button.activity-text").length'),true)
-  assert.equal(await evaluate('getComputedStyle(document.querySelector("[data-view=transactions]")).backgroundColor'),'rgba(0, 0, 0, 0)')
+  if(width>800)assert.equal(await evaluate('getComputedStyle(document.querySelector("[data-view=transactions]")).backgroundColor'),'rgba(0, 0, 0, 0)')
   assert.equal(await evaluate('document.querySelector("[data-view=transactions]").getAnimations().some(a=>a.id==="text-activation")'),motion!=='reduce')
   assert.ok(await evaluate('document.querySelector("#activity").textContent.includes("75,00")'))
   const isolated=await evaluate('fetch("/api/activity?view=receipts",{credentials:"omit"}).then(r=>r.json())')
@@ -467,14 +479,14 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:motion}]})
   async function verifyIncomeReceipt(){
     await waitFor('document.querySelector("dialog[open]")')
-    assert.equal(await evaluate('document.querySelector("dialog h2").textContent'),money)
-    assert.equal(await evaluate('document.querySelector("dialog p:last-of-type").textContent'),'Номер операции · '+tx.id)
+    assert.equal(await evaluate('document.querySelector("dialog[open] h2").textContent'),money)
+    assert.equal(await evaluate('document.querySelector("dialog[open] p:last-of-type").textContent'),'Номер операции · '+tx.id)
   }
   await evaluate('document.querySelector("#income-open").focus()')
   await key('Enter','Enter')
   await verifyIncomeReceipt()
   await key('Escape','Escape')
-  await waitFor('!document.querySelector("dialog") && document.activeElement.id==="income-open"')
+  await waitFor('!document.querySelector("dialog[open]") && document.activeElement.id==="income-open"')
   await evaluate('document.querySelector("#income-dismiss").focus()')
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'),'Закрыть уведомление')
   await key('Enter','Enter')
@@ -510,7 +522,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('responses['+usd+'].data.draft.currency'),'USD')
   await perform(click('Подтвердить'))
   await waitFor('Boolean(document.querySelector("dialog[open]"))')
-  assert.match(await evaluate('document.querySelector("dialog").textContent'),/USD|\$/)
+  assert.match(await evaluate('document.querySelector("dialog[open]").textContent'),/USD|\$/)
   await evaluate(click('Закрыть'))
   assert.equal(await balance(),first-7500+amount-1000)
   for(const tab of ['receipts','transactions']){
@@ -550,7 +562,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.ok(await evaluate('[...document.querySelectorAll("aside")].some(el=>el.textContent.includes('+JSON.stringify(batchDrafts[0].draft.id)+') && el.querySelector("button[data-action=confirm]:enabled"))'))
   await perform(click('Подтвердить'))
   await waitFor('document.querySelector("dialog[open]")')
-  assert.match(await evaluate('document.querySelector("dialog h2").textContent'),/12,34/)
+  assert.match(await evaluate('document.querySelector("dialog[open] h2").textContent'),/12,34/)
   await evaluate(click('Закрыть'))
   assert.ok(await evaluate('document.getElementById('+JSON.stringify('draft-'+revisions[0])+').textContent.includes("После подтверждения изменить платёж нельзя")'))
   {
@@ -565,16 +577,23 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
       document.querySelector('#msg').value='баланс';document.querySelector('form').requestSubmit();true`)
     await waitFor('!!window.releaseReply')
     await openThreads()
-    await evaluate('[...document.querySelectorAll("#thread-list button")].find(b=>b.textContent==='+JSON.stringify(firstMessage)+').click()')
+    await waitFor('document.querySelector(".archive-entry")');
+    while(true){
+      const loaded=await titles();
+      if(loaded.includes(firstMessage))break;
+      await clickControl('.archive-more');
+      await waitFor('document.querySelectorAll(".archive-entry").length>'+loaded.length)
+    }
+    await press('[...document.querySelectorAll(".archive-entry")].find(b=>b.querySelector("strong").textContent==='+JSON.stringify(firstMessage)+')')
     await waitFor('document.querySelectorAll("#log article").length===52')
     await evaluate('releaseReply();window.fetch=beforeDelayed;true')
-    await waitFor('!document.querySelector(".thread-drawer") && !document.querySelector("form button").disabled')
+    await waitFor('location.hash==="#chat" && !document.querySelector("form button").disabled')
     assert.equal(await evaluate('document.querySelectorAll("#log article").length'),52)
     assert.equal(await evaluate('localStorage.getItem("vadarod.activeChat")'),old.id)
   }
   await evaluate('window.beforeReceiptReload=true')
-  await command('Page.reload',{})
-  await waitFor('!window.beforeReceiptReload && document.querySelectorAll("#log article").length===52 && !document.querySelector("#new-chat").disabled')
+  await reload()
+  await waitFor('!window.beforeReceiptReload && document.querySelectorAll("#log article").length===52 && !document.querySelector("footer form button").disabled')
   await view('transactions')
   const creditLabel='Поступление · '+money
   await waitFor('[...document.querySelectorAll("#activity li button")].some(b=>b.textContent==='+JSON.stringify(creditLabel)+')')
@@ -582,13 +601,13 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await key('Enter','Enter')
   await verifyIncomeReceipt()
   await key('Escape','Escape')
-  await waitFor('!document.querySelector("dialog") && document.activeElement.closest("#activity li")!==null')
+  await waitFor('!document.querySelector("dialog[open]") && document.activeElement.closest("#activity li")!==null')
   const boxChat=(await api({action:'newChat'})).chat;
   for(const message of [...["В первой коробке 17 деталей.","Во второй коробке 26 деталей.","Начинай итог с префикса СВОДКА:"],...Array(9).fill('баланс')]){
     await api({action:'chat',chatId:boxChat.id,message,requestId:crypto.randomUUID()});
   }
   await evaluate('history.replaceState(null,"","#chat");localStorage.setItem("vadarod.activeChat",'+JSON.stringify(boxChat.id)+')');
-  await command('Page.reload',{});
+  await reload();
   await waitFor('document.querySelectorAll("#log article").length===24 && !document.querySelector("form button").disabled');
   await evaluate('document.querySelector("#msg").value='+JSON.stringify("Дай итог по двум коробкам: сколько деталей всего?")+';document.querySelector("form").requestSubmit()');
   await waitFor('document.querySelector("#log article:last-child")?.textContent==="Контекст проверен."');
@@ -597,7 +616,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await evaluate('document.querySelector("#msg").value='+JSON.stringify(longCorrection)+';document.querySelector("form").requestSubmit()');
   await waitFor('document.querySelectorAll("#log article").length>=28 && !document.querySelector("form button").disabled');
   assert.match(await evaluate('document.querySelector("#log article:last-child").textContent.slice(-180)'),/Исправление внесено\.$/u);
-  await command('Page.reload',{});
+  await reload();
   await waitFor('document.querySelector("#log article:last-child")?.textContent.endsWith("Исправление внесено.") && !document.querySelector("form button").disabled');
   await evaluate('document.querySelector("#msg").value='+JSON.stringify("Пересчитай итог после моего исправления.")+';document.querySelector("form").requestSubmit()');
   await waitFor('document.querySelector("#log article:last-child")?.textContent==="Обе длинные реплики доставлены."');
@@ -612,8 +631,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert(match?.currency===account.currency && account.status==='open');
   const chainChat=(await api({action:'newChat'})).chat;
   await evaluate('localStorage.setItem("vadarod.activeChat",'+JSON.stringify(chainChat.id)+')');
-  await command('Page.reload',{});
-  await waitFor('document.querySelector("#thread-list [aria-current]") && !document.querySelector("form button").disabled && document.querySelectorAll("#log article").length===0');
+  await reload();
+  await waitFor('location.hash==="#chat" && document.querySelector("footer form")?.onsubmit && !document.querySelector("form button").disabled && document.querySelectorAll("#log article").length===0');
   async function chainTurn(message,expected){
     await evaluate('document.querySelector("#msg").value='+JSON.stringify(message)+';document.querySelector("form").requestSubmit()');
     await waitFor('document.querySelector("#log article:last-child")?.firstElementChild?.textContent==='+JSON.stringify(expected));
@@ -674,7 +693,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelector("#log article:last-child")?.textContent.includes("Истекло время ожидания ответа модели.") && !document.querySelector("form button").disabled');
   assert.equal(await evaluate('document.querySelector("#log article:last-child strong")?.textContent'),'Сообщение сервиса');
   assert.deepEqual(await items('#log article:last-child'),['Проверил счета и остатки']);
-  await command('Page.reload',{});
+  await reload();
   await waitFor('document.querySelector("#log article.archived:last-child")?.textContent.includes("Истекло время ожидания ответа модели.")');
   assert.equal(await evaluate('document.querySelector("#log article:last-child strong")?.textContent'),'Сообщение сервиса');
   assert.deepEqual(await items('#log article:last-child'),['Проверил счета и остатки']);
@@ -688,8 +707,9 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
       }
       return createChatFetch(...args);
     };
-    document.querySelector('#new-chat').click()`);
-  await waitFor('window.releaseChatCreation && !document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer")');
+    true`);
+  await clickControl('.archive-new');
+  await waitFor('window.releaseChatCreation && !document.querySelector("#intro").hidden && location.hash==="#chat"');
   assert.ok(await evaluate('document.querySelector("#intro nav [data-batch-example]")'));
   await evaluate('document.querySelector("#intro nav button").focus()');
   await key('Enter','Enter');
@@ -713,7 +733,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await view('pending')
   await waitFor('document.querySelector("#activity .pending-source")')
   await evaluate('window.pendingReload=true')
-  await command('Page.reload',{})
+  await reload()
   await waitFor('!window.pendingReload && document.querySelector("[data-view=pending][aria-current]") && document.querySelector("#activity .pending-source")')
   const beforeOpenArchive=await evaluate('fetch("/api/activity?view=receipts").then(r=>r.json())')
   await evaluate('document.querySelector("#activity .pending-source").click()')
@@ -732,14 +752,14 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     await waitFor('!document.querySelector('+JSON.stringify(selector)+')');
     assert.equal(await countPromises(),beforeReview+change);
   }
-  await command('Page.reload',{});
+  await reload();
   await waitFor('document.querySelector("#log .archived")');
   assert.equal(await evaluate('document.querySelectorAll("[data-promise-decision]").length'),0);
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
   // Resolve each immutable bank draft separately after changing chats and reloading.
   await openThreads();
-  await evaluate('document.querySelector("#new-chat").click()');
-  await waitFor('!document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer")');
+  await clickControl('.archive-new');
+  await waitFor('!document.querySelector("#intro").hidden && location.hash==="#chat"');
   await evaluate('document.querySelector("[data-batch-example]").click()');
   await waitFor('document.querySelectorAll(".batch-drafts aside").length===2');
   const ids=await evaluate('[...document.querySelectorAll(".batch-drafts aside")].map(node=>node.id.slice(6))');
@@ -747,10 +767,10 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const receipts=()=>evaluate("fetch('/api/activity?view=receipts').then(r=>r.json()).then(data=>data.receipts)");
   const receiptCount=(await receipts()).length;
   await openThreads();
-  await evaluate('document.querySelector("#new-chat").click()');
-  await waitFor('!document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer")');
+  await clickControl('.archive-new');
+  await waitFor('!document.querySelector("#intro").hidden && location.hash==="#chat"');
   await view('pending');
-  await command('Page.reload',{});
+  await reload();
   const pendingButton=id=>'#activity [data-review-draft="'+id+'"]';
   const reviewButton=id=>'document.querySelector('+JSON.stringify(pendingButton(id))+')';
   await waitFor(reviewButton(ids[0]));
@@ -788,5 +808,6 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const closedStatus=await evaluate('fetch("/api/activity?view=draft&id='+ids[1]+'").then(r=>r.status)');
   assert.equal(closedStatus,409);
   await checkDocumentReview({evaluate,waitFor,key,view,api,motion});
+  await checkSectionNavigation({command,evaluate,waitFor,view,press,click:clickControl,width,height});
 
 })

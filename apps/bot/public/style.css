@@ -58,24 +58,12 @@ dialog[open]{--receipt-x:18px;--receipt-y:0px;animation:appear var(--motion-pane
 
 aside,dialog,#activity{font-variant-numeric:tabular-nums}
 
-body{--rail:clamp(200px,20vw,272px);padding-inline-start:var(--rail)}
-#rail-slot{position:fixed;inset:0 auto 0 0;width:var(--rail);background:#e9eaed;border-right:1px solid #d9dadf}
-#threads{height:100%;display:flex;flex-flow:column nowrap;align-items:stretch;gap:6px;padding:20px 14px;overflow:auto}
-#threads button{text-align:left}
-#new-chat{font-weight:600}
-#threads h2{margin:22px 8px 4px;font-size:13px;color:#585964}
-#thread-list{display:grid;gap:2px}
-#thread-list button{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:transparent;border:0;border-radius:8px}
-#thread-list [aria-current]{background:white;color:#145a42}
-#thread-status{margin:6px 8px;font-size:14px;overflow-wrap:anywhere}
-#thread-status:empty,#drawer-open,#drawer-close{display:none}
+body{--rail:0px;padding-inline-start:var(--rail)}
+#rail-slot{display:none;position:fixed;inset:0 auto 0 0;width:var(--rail);background:#e9eaed;border-right:1px solid #d9dadf}
 main{padding-inline:max(18px,calc((100vw - var(--rail) - 720px)/2))}
 @media(max-width:800px){
  body{--rail:0px}
  #rail-slot{display:none}
- #drawer-open,#drawer-close{display:block}
- dialog.thread-drawer{inset:0 auto 0 0;width:min(310px,90vw);padding:0;background:#e9eaed;animation:none}
- #drawer-close{align-self:flex-end;background:transparent;border:0}
 }
 
 header {
@@ -91,7 +79,7 @@ header {
 .header-brand span { color: #585964; font-size: 12px; line-height: 1.2 }
 header nav { display: flex; align-items: center; gap: 2px; flex-wrap: nowrap }
 header button { font-size: 14px; line-height: 1.25; white-space: nowrap }
-header nav button, header #drawer-open {
+header nav button {
   color: #51525c;
   background: transparent;
   border: 0;
@@ -99,7 +87,7 @@ header nav button, header #drawer-open {
   padding: 9px 10px;
 }
 header nav button[aria-current="page"] { background: #e4efe6; color: #145a42; font-weight: 600 }
-header nav button:hover, header #drawer-open:hover { background: #e5e5e9 }
+header nav button:hover { background: #e5e5e9 }
 header #incoming { margin-inline-start: auto; padding: 7px 12px; background: transparent; border: 1px solid #c5c5ce; border-radius: 8px }
 header #incoming:hover { background: white }
 header button:focus-visible { outline: 2px solid #187653; outline-offset: 2px }
@@ -109,7 +97,6 @@ header button:focus-visible { outline: 2px solid #187653; outline-offset: 2px }
 }
 @media (max-width: 640px) {
   header { display: grid; grid-template-columns: auto 1fr auto; gap: 5px 8px; padding: 8px 12px 5px }
-  header #drawer-open { padding-inline: 6px; min-height: 44px }
   .header-brand strong { font-size: 20px }
   .header-brand span { font-size: 11px }
   header #incoming { grid-column: 3; grid-row: 1; font-size: 12px; padding: 7px 9px }
@@ -136,9 +123,8 @@ header button:focus-visible { outline: 2px solid #187653; outline-offset: 2px }
 @keyframes income-stroke{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
 @keyframes income-detail{from{opacity:.45;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
 
-header nav button,#thread-list button{transition:background-color var(--motion-quick),color var(--motion-quick)}
+header nav button{transition:background-color var(--motion-quick),color var(--motion-quick)}
 #rail-slot{animation:rail-entry var(--motion-panel) var(--motion-ease)}
-dialog.thread-drawer[open]{animation:rail-entry var(--motion-panel) var(--motion-ease)}
 @keyframes rail-entry{from{opacity:.65;transform:translateX(-12px)}}
 #activity>ul,.draft-editor form{animation:message-arrival var(--motion-quick) var(--motion-ease)}
 .waiting::after{content:'';display:inline-block;width:5px;height:5px;margin-inline-start:6px;border-radius:50%;background:#187653;vertical-align:middle;animation:activity-breathe 1s ease-in-out infinite alternate}
@@ -153,12 +139,12 @@ header nav button:is([data-view=transactions],[data-view=receipts],[data-view=pe
 
 /* Business workspace */
 body{--line:#dce5df;--deep:#123a36;--green:#187653;--muted:#587068;color:#172f29;background:#f5f7f6}
-#rail-slot,dialog.thread-drawer{background:#fafcfb;border-color:var(--line)}
+#rail-slot{background:#fafcfb;border-color:var(--line)}
 .rail-brand{display:flex;align-items:center;gap:10px;margin:0 0 24px;font-size:20px;font-weight:720;letter-spacing:-.8px}
 .rail-brand img{flex:none}
 header{background:white;border-bottom:1px solid var(--line)}
-header nav button[data-view=chat][aria-current=page],#thread-list button[aria-current=page]{background:#e4efe6;color:#145a42}
-header #incoming,#new-chat{color:#145a42;border-color:var(--line);background:white}
+header nav button[data-view=chat][aria-current=page]{background:#e4efe6;color:#145a42}
+header #incoming{color:#145a42;border-color:var(--line);background:white}
 main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(320px,1fr);gap:20px;padding:clamp(16px,2.4vw,40px);align-items:start;min-height:0}
 .overview h1{font-size:clamp(27px,2.8vw,42px);font-weight:650;letter-spacing:-.055em;margin:0 0 20px}
 .overview-hero{background:var(--deep);color:#fff;border-radius:18px;padding:clamp(20px,3vw,42px)}
@@ -234,11 +220,6 @@ body[data-page=chat] .assistant-pane { max-width:790px; height:100%; margin:auto
 .large-value,.summary-metrics strong { display:block; font-size:clamp(29px,3.8vw,54px); font-weight:530; line-height:1.15; letter-spacing:-.06em; font-variant-numeric:tabular-nums }
 .large-value small,.summary-metrics strong small { font-size:.39em; font-weight:500; letter-spacing:0;color:inherit }
 .projection p { font-size:12px }
-.projection-chart { width:43%; min-width:85px; flex:none }
-.projection-chart svg { display:block; width:100%; height:86px }
-.projection-line { stroke-dasharray:1; animation:draw-projection .8s ease-out both }
-@keyframes draw-projection { from { stroke-dashoffset:1 } }
-.axis { font-size:10px; color:#c0d8c8 }
 .projection-note { border-top:1px solid #557467; color:#d8e6db; padding-top:11px; font-size:12px; white-space:normal }
 .summary-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px }
 .summary-metrics>div,.ledger-preview { background:white; border:1px solid var(--line); border-radius:14px; padding:15px 18px }
@@ -269,8 +250,6 @@ body[data-page=overview] main { grid-template-columns:minmax(0,1fr) minmax(292px
  .wide-rail nav { display:flex; flex-direction:column; gap:2px }
  .wide-rail nav button { display:block; text-align:left; font-size:14px; padding:8px 11px; border:none; background:transparent; color:#445f52; line-height:1.4; border-radius:8px }
  .wide-rail nav button:hover,.wide-rail nav button[aria-current] { color:#145a42; background:#e4efe6; font-weight:600 }
- #threads { height:auto; overflow:visible; border-top:1px solid var(--line); padding-top:14px }
- #threads .rail-brand {display:none}
  header { min-height:66px; padding-inline:clamp(18px,2.4vw,36px) }
  .header-brand { display:flex; align-items:center; gap:12px }
  .header-brand strong { font-size:15px }
@@ -285,10 +264,8 @@ body[data-page=overview] main { grid-template-columns:minmax(0,1fr) minmax(292px
  header nav button {flex:none;font-size:12px;padding:6px 8px;min-height:38px}
  body[data-page=overview] .assistant-pane {min-height:460px;flex:none}
  body[data-page=overview] main:has(#intro[hidden]) .overview {display:none}
- .projection-chart svg {height:61px}
 }
 @media(max-width:400px){#dashboard .overview-hero,.ledger-preview{padding:14px}.summary-metrics>div{padding:11px}.overview-hero .large-value{font-size:30px}.header-brand span{font-size:10px}}
-@media(prefers-reduced-motion:reduce){.projection-line{animation:none}}
 .wide-rail nav :is([data-view=transactions],[data-view=receipts],[data-view=pending])[aria-current] { background:transparent; color:#145a42; text-decoration:underline; text-underline-offset:4px }
 nav[aria-label=Разделы] button svg,.ledger-avatar svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
 .wide-rail nav button{display:flex;align-items:center;gap:10px}
@@ -302,7 +279,6 @@ header nav svg{display:none}
 .tax-panel dd {margin:0;font-weight:600}
 .tax-panel details {padding:8px 0;border-top:1px solid var(--line);font-size:13px}
 .tax-panel summary {cursor:pointer}
-.tax-panel a {display:block;color:#1a7052;overflow-wrap:anywhere;width:fit-content}
 .tax-panel button,.tax-actions button {color:#18553d;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px}
 .tax-dialog {overflow:auto}
 .tax-dialog form {display:grid;gap:8px;border:0;padding:0}
@@ -330,3 +306,56 @@ header nav svg{display:none}
 .pending-review{max-inline-size:min(34rem,92vw);max-block-size:85vh;overflow:auto}
 .pending-review aside>strong{display:block;margin-bottom:.6rem}
 .pending-review button,#activity .pending-source{margin:.4rem .3rem .1rem 0}
+
+.cashflow-head .currency-options {display:flex;gap:2px;border:1px solid #54766e;border-radius:9px;padding:2px}
+.cashflow-head .currency-options button {border:0;border-radius:6px;color:#dcf0e2;background:transparent;padding:4px 10px;font:550 12px/1.35 Onest,system-ui,sans-serif}
+.cashflow-head .currency-options button[aria-pressed=true] {background:#d8f6ba;color:#163d34}
+.cashflow-head .currency-options button:focus-visible,.cashflow-stage:focus-visible {outline:2px solid #efffd4;outline-offset:3px}
+.cashflow-value {margin-top:12px}
+#dashboard .cashflow-value p {max-width:none;color:#c5dcd0;font-size:12px;margin:5px 0}
+.cashflow-value .large-value small {font-size:.36em;color:#d9ecdf}
+.monthly-cashflow {margin:14px 0 0}
+.cashflow-legend {display:flex;align-items:center;gap:6px 15px;flex-wrap:wrap;font-size:11px;color:#e3eee6;line-height:1.55}
+.cashflow-legend span {display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.cashflow-legend span::before {content:'';display:block;width:17px;border-top:2px solid #d5f993}
+.cashflow-legend .key-forecast::before {border-top-style:dashed}
+.cashflow-legend :is(.key-credit,.key-debit)::before {width:6px;height:7px;border:0;border-radius:1px;background:#a0d8bd}
+.cashflow-legend .key-debit::before {background:#eeb487}
+.cashflow-layout {display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:8px;margin:12px 0 8px;align-items:start}
+.cashflow-scale,.cashflow-plot {height:clamp(135px,16vw,188px)}
+.cashflow-scale {position:relative;width:max-content;min-width:4.7ch;font-size:10px;font-variant-numeric:tabular-nums;color:#c4dbcf}
+.cashflow-scale span {display:block;position:relative;line-height:0;text-align:right;white-space:nowrap}
+.cashflow-stage {min-width:0;position:relative;border-radius:2px;touch-action:pan-y;cursor:crosshair}
+.cashflow-plot {display:block;width:100%;overflow:visible}
+.cashflow-grid {stroke:#5a7d71;stroke-opacity:.55;stroke-width:1;vector-effect:non-scaling-stroke}
+.cashflow-baseline {stroke:#83a496;stroke-width:1;vector-effect:non-scaling-stroke}
+.cashflow-actual,.cashflow-forecast,.cashflow-point {stroke:#d9f99a}
+.cashflow-actual {stroke-width:2.6}
+.cashflow-forecast {stroke-width:2.1;stroke-dasharray:4 4}
+.cashflow-point {stroke-width:4.3}
+.cashflow-credit {fill:#a0d8bd}
+.cashflow-debit {fill:#eeb487}
+.cashflow-today,.cashflow-cursor {stroke:#f3f8df;stroke-opacity:.58;stroke-width:1;vector-effect:non-scaling-stroke}
+.cashflow-cursor {stroke-dasharray:2 3}
+.cashflow-cursor.same-day {opacity:0}
+.cashflow-today-label {position:absolute;top:-3px;transform:translateX(-50%);background:var(--deep);color:#e0f9b9;font-size:10px;line-height:16px;padding:0 3px;white-space:nowrap}
+.cashflow-today-label.at-start {transform:none}
+.cashflow-today-label.at-end {transform:translateX(-100%)}
+.cashflow-dates {height:20px;position:relative;color:#c4dbcf;font-size:10px}
+.cashflow-dates span {position:absolute;top:1px;transform:translateX(-50%);width:max-content;white-space:nowrap}
+.cashflow-day {border-top:1px solid #51736a;padding:9px 0 11px;font-variant-numeric:tabular-nums}
+.cashflow-day-head {display:flex;justify-content:space-between;align-items:baseline;color:#e9f4e8;font-size:13px;font-weight:600}
+.cashflow-day-head span {font-size:10px;color:#c5dace}
+.cashflow-day dl {margin:5px 0 0;font-size:12px}
+.cashflow-day dl>div {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;line-height:1.45}
+.cashflow-day dl[data-columns="2"]>div {grid-template-columns:minmax(0,1.15fr) repeat(2,minmax(0,1fr))}
+.cashflow-day dd {margin:0;text-align:right;overflow-wrap:anywhere}
+.cashflow-day dt {color:#cedfd3}
+.cashflow-day .cashflow-table-head {color:#b7d1c2;font-size:10px}
+.cashflow-day dl>div:last-child {font-weight:650;margin-top:3px}
+@media(prefers-reduced-motion:no-preference){
+  .cashflow-plot {animation:cashflow-reveal .48s ease-out both}
+  @keyframes cashflow-reveal {from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
+}
+
+@media(max-width:400px){header {grid-template-columns:auto minmax(0,1fr) auto}.header-brand {min-width:0}}

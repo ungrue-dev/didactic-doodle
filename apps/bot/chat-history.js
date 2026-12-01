@@ -76,11 +76,11 @@ export function chatHistory(env,request,sid){
        lastTurn?.actionLog?.includes('promise_preview')?'promise':lastTurn?.reviewReminder;
      return {remaining:100-turns.length,messages,promiseInputs,paymentTrail,lastReview,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
-   async read(id,cursor,includeIndex=false){
+   async read(id,cursor,includeIndex=false,allTurns=includeIndex){
      const {page:index,meta,turns:raw}=await page(id,0,includeIndex?100:0);
      if(!meta || !raw)return null;
      const chat=JSON.parse(meta);
-     const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=includeIndex?0:Math.max(0,end-25);
+     const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=allTurns?0:Math.max(0,end-25);
      return {chat,...(includeIndex?index:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:t.source==='system'?'notice':'assistant',text:t.assistant,...actionLogFields(t.actionLog)}])};
    },
    async append(id,requestId,message,response,transferContext,reference,reviewReminder){
