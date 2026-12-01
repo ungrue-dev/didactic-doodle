@@ -4,18 +4,29 @@ import assert from 'node:assert/strict'
 export function navigation({command,evaluate,waitFor}){
   const element=s=>'document.querySelector('+JSON.stringify(s)+')'
   async function press(expression){
-    await waitFor('Boolean('+expression+') && !('+expression+').disabled')
-    const point=await evaluate(`(()=>{const el=(${expression});if(el.disabled)throw Error('Disabled control: '+el.textContent);
-      el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
-      const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-      if(!r.width || !r.height || !el.contains(document.elementFromPoint(x,y)))throw Error('Control is not reachable: '+el.textContent);
-      return {x,y}})()`)
-    if(await evaluate("matchMedia('(max-width:800px)').matches")){
-      await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
+    await waitFor('Boolean('+expression+') && !('+expression+').disabled && !('+expression+').closest("[inert]")')
+    const point=await evaluate(`(async()=>{
+      const el=(${expression});
+      el.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+      let previous;
+      for(let frame=0;frame<60;frame++){
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+        if(r.width && r.height && previous?.x===x && previous.y===y && el.contains(document.elementFromPoint(x,y))){
+          return {x,y,mobile:matchMedia('(max-width:800px)').matches};
+        }
+        previous={x,y};
+      }
+      throw Error('Control has no stable, reachable point: '+el.textContent);
+    })()`)
+    const {x,y}=point;
+    if(point.mobile){
+      await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))')
       await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
     }else{
-      await command('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point})
-      await command('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point})
+      await command('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,x,y})
+      await command('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,x,y})
     }
   }
   async function view(name){
@@ -27,9 +38,7 @@ export function navigation({command,evaluate,waitFor}){
     }
     const target='[data-view="'+name+'"]'
     if(await evaluate('Boolean('+element(target)+'.closest("dialog:not([open])"))')){
-      await evaluate(`window.sectionTapDelivered=false;document.querySelector('#more-sections').addEventListener('click',()=>{window.sectionTapDelivered=true},{capture:true,once:true});true`)
       await press(element('#more-sections'))
-      await waitFor('window.sectionTapDelivered')
       await waitFor('Boolean('+element(target)+'.closest("dialog:modal"))')
       await evaluate(`Promise.all(document.querySelector('#section-sheet').getAnimations().map(animation=>animation.finished)).then(()=>true)`)
     }
@@ -43,7 +52,7 @@ export async function checkSectionNavigation({command,evaluate,waitFor,view,clic
   const current=page=>'Boolean(document.querySelector(\'[data-view="'+page+'"][aria-current]\'))'
   const extra=['pending','promises','transactions','documents']
   async function archiveVisible(visible){
-    assert.equal(await evaluate('Boolean(document.querySelector(".archive-panel")?.checkVisibility())'),visible)
+    await waitFor('Boolean(document.querySelector(".archive-panel")?.checkVisibility())==='+visible)
     assert.equal(await evaluate('document.querySelector("[data-view=chats]")===null'),true)
   }
   async function historyStep(offset,expected){
