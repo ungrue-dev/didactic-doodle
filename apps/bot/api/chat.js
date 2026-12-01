@@ -900,16 +900,24 @@ export function makeHandler(env=process.env, request=fetch){
  let paymentReport;
  let paymentIssue=batchOverLimit?localPaymentIssue({validation:'batch_limit'}):null;
  if(selectedPayee && !selectedReady)sealed=true;
+ async function sendPaymentResult(data){
+   if(directory && !cards.length){
+     await remember({...session,payeeOffer:{listId:directory.listId,count:directory.payees.length,digest:directoryDigest(directory.payees),until:Date.now()+120000}});
+     return send(200,{...data,payeeDirectory:directory});
+   }
+   return send(200,data);
+ }
  const providerFailure=(code,error)=>{
    if(code==='model_malformed' && paymentIssue?.missingFields?.length && paymentIssue.draftRequestSent===false && !paymentReport && !cards.length){
-     return send(200,{code:'payment_clarification',error:paymentIssue.next});
+     return sendPaymentResult({code:'payment_clarification',error:paymentIssue.next});
    }
    if(paymentIssue || paymentReport || cards.length){
      const verified=paymentIssue || paymentReport || draftIssue(cards.map(c=>({status:c.draft.status})),cards.length);
      // A provider failure after a write is never permission to replay the payment.
      const providerNotice=error.replace(/\s*Повторите (?:запрос|попытку позже)\./gu,'');
-     return send(200,{...cardData(),code,error:providerNotice+' '+issueSummary(verified)});
+     return sendPaymentResult({...cardData(),code,error:providerNotice+' '+issueSummary(verified)});
    }
+   if(directory)return sendPaymentResult({code,error:'Выберите получателя из банковского справочника.'});
    return promiseReview || workspaceReview
      ? send(200,{...(promiseReview?{promiseReview}:{}),...(workspaceReview?{workspaceReview}:{}),code,error})
      : send(503,{code,error});
@@ -1200,7 +1208,7 @@ export function makeHandler(env=process.env, request=fetch){
  if(!m.tool_calls?.length){
    const draftFacts=paymentIssue || paymentReport || (cards.length?draftIssue(cards.map(c=>({status:c.draft.status})),cards.length):null);
    if(draftFacts && m.content && ungroundedPaymentError(m.content,draftFacts)){
-     if(rejectedPaymentNarration || round>=4)return send(200,{...cardData(),code:'payment_summary_unverified',error:issueSummary(draftFacts)});
+     if(rejectedPaymentNarration || round>=4)return sendPaymentResult({...cardData(),code:'payment_summary_unverified',error:paymentIssue?.missingFields?.length?paymentIssue.next:issueSummary(draftFacts)});
      rejectedPaymentNarration=draftFacts;sealed=true;
      if(!cards.length)messages.push({role:'system',content:'Исправь предыдущий ответ: опирайся на проверенные поля и результаты по строкам.'});
      continue;
@@ -1251,8 +1259,7 @@ export function makeHandler(env=process.env, request=fetch){
    }
    if(selectedPayee && !cards.length){await remember({...session,collection:active,payeeOffer:undefined});transferUpdate={binding,operation:active.key,terms:Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]]))}}
    if(!selectedPayee && !directory && session.payeeOffer)await remember({...session,payeeOffer:undefined});
-   if(directory && !cards.length){await remember({...session,payeeOffer:{listId:directory.listId,count:directory.payees.length,digest:directoryDigest(directory.payees),until:Date.now()+120000}})}
-   return send(200,{source:'model',message:answer,...(payerDirectory?{payerDirectory}:{}),...(workspaceReview?{workspaceReview}:{}),...(promiseReview?{promiseReview}:{}),...(directory && !cards.length?{payeeDirectory:directory}:{}),...(accountRows?{accounts:accountRows}:{}),...cardData()});
+   return sendPaymentResult({source:'model',message:answer,...(payerDirectory?{payerDirectory}:{}),...(workspaceReview?{workspaceReview}:{}),...(promiseReview?{promiseReview}:{}),...(accountRows?{accounts:accountRows}:{}),...cardData()});
  }
  if(sealed || round>=4 || m.tool_calls.length>3)return providerFailure('model_malformed',completionErrors.malformed);
  messages.push({...m,role:'assistant'});

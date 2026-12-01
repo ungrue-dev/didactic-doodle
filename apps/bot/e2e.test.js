@@ -1619,7 +1619,7 @@ test('opening the directory preserves a fully specified amount and source until 
     else if(name==='propose'){
       const terms=system.find(m=>m?.verifiedTerms?.payeeId)?.verifiedTerms;
       seen.push(terms);message={tool_calls:[request('propose',terms)]};
-    }else if(fresh){assert.deepEqual(fresh.missingFields,['получатель']);message={content:'Выберите получателя из списка.'}}
+    }else if(fresh){assert.deepEqual(fresh.missingFields,['получатель']);message={content:prompt.includes('75 BYN')?'Черновик готов.':'Выберите получателя из списка.'}}
     else message={content:prompt.startsWith('Выбираю')?'Черновик доступен для проверки.':'Выберите получателя из списка.'};
     return Response.json({choices:[{message:{role:'assistant',...message}}]});
   };
@@ -1643,6 +1643,17 @@ test('opening the directory preserves a fully specified amount and source until 
   assert.deepEqual(seen,[{payeeId:p.id,accountId:'main',currency:'BYN',amountMinor:750000}]);
   assert.deepEqual([result.draft.payeeId,result.draft.currency,result.draft.accountId,result.draft.amountMinor,result.draft.status],[p.id,'BYN','main',750000,'pending']);
   assert.deepEqual((await activity('pending')).map(p=>p.id),[result.draft.id]);
+  const another=(await post({action:'newChat'})).chat.id;
+  const askAgain=(message,extra={})=>post({action:'chat',chatId:another,requestId:randomUUID(),message,...extra});
+  const fallback=await askAgain('Подготовь перевод 75 BYN с основного счёта');
+  assert.equal(fallback.code,'payment_summary_unverified');
+  assert.equal(fallback.draft,undefined);
+  const offered=fallback.payeeDirectory;
+  assert.ok(offered.payees.some(row=>row.id===p.id));
+  const card=await askAgain('Выбираю получателя: '+p.name+' ('+p.id+')',{selection:{listId:offered.listId,id:p.id}});
+  assert.equal(card.draft.amountMinor,7500);
+  assert.equal(card.draft.payeeId,p.id);
+  assert(card.actionLog.includes('draft_created'));
   assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
   assert.deepEqual(await activity('transactions'),ledger);
 });
