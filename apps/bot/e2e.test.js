@@ -53,6 +53,17 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      return Response.json({choices:[{message:{content}}]});
    }
    if(user==='А если я напишу “оплати поставщику”, деньги сразу спишутся?')return Response.json({choices:[{message:{content:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'}}]});
+   if(user.startsWith('Длинная заметка '))return Response.json({choices:[{message:{content:'Ответ '.repeat(100).trimEnd()+'.'}}]});
+   if(user==='Проверь весь контекст на границе архива.'){
+     const prior=body.messages.slice(1,-1);
+     assert.equal(prior.length,198);
+     for(let i=0;i<99;i++){
+       assert.equal(prior[2*i].role,'user');assert.equal(prior[2*i].content.length,600);
+       assert(prior[2*i].content.startsWith('Длинная заметка '+i+' '));
+       assert.equal(prior[2*i+1].role,'assistant');assert.equal(prior[2*i+1].content.length,600);
+     }
+     return Response.json({choices:[{message:{content:'Граница проверена.'}}]});
+   }
    if(user==='Наш талисман — сапфировая выдра.')return Response.json({choices:[{message:{content:'Запомнил название.'}}]});
    if(user==='Какой у нас талисман?'){
      const prior=body.messages.slice(1,-1);
@@ -290,6 +301,15 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const restored=(await scoped(savedFlow.id,'продолжи перевод')).draft;
  assert.deepEqual([restored.payeeId,restored.accountId,restored.currency,restored.amountMinor,restored.status],['p0','main','BYN',600000,'pending']);
  assert(!(await scoped(savedFlow.id,'продолжи перевод')).draft);
+ const boundary=(await historyPost({action:'newChat'})).chat;
+ for(let i=0;i<99;i++)await scoped(boundary.id,('Длинная заметка '+i+' '+'часть '.repeat(110)).slice(0,599)+'!');
+ assert.equal((await scoped(boundary.id,'Проверь весь контекст на границе архива.')).message,'Граница проверена.');
+ assert.equal((await scoped(boundary.id,'Ещё сообщение')).code,'archive_limit');
+ const cancelFlow=(await historyPost({action:'newChat'})).chat;
+ const writes=draftPosts;
+ for(const msg of ['отправь бабки','мастерской хочу перевести','7к или 6к','отмена','продолжи перевод'])assert(!(await scoped(cancelFlow.id,msg)).draft);
+ assert(!(await scoped(isolated.id,'продолжи перевод')).draft);
+ assert.equal(draftPosts,writes);
  const beforeThreadDrafts=draftPosts;
  const setup=await scoped(firstThread.id,'переведи деньги');
  assert.match(setup.message,/сумму/);

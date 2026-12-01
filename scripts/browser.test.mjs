@@ -462,5 +462,14 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await verifyIncomeReceipt()
   await key('Escape','Escape')
   await waitFor('!document.querySelector("dialog") && document.activeElement.closest("#activity li")!==null')
+  const boxChat=(await api({action:'newChat'})).chat;
+  for(const message of [...["В первой коробке 17 деталей.","Во второй коробке 26 деталей.","Начинай итог с префикса СВОДКА:"],...Array(9).fill('баланс')]){
+    await api({action:'chat',chatId:boxChat.id,message,requestId:crypto.randomUUID()});
+  }
+  await evaluate('localStorage.setItem("vadarod.activeChat",'+JSON.stringify(boxChat.id)+')');
+  await command('Page.reload',{});
+  await waitFor('document.querySelectorAll("#log article").length===24 && !document.querySelector("form button").disabled');
+  await evaluate('document.querySelector("#msg").value='+JSON.stringify("Дай итог по двум коробкам: сколько деталей всего?")+';document.querySelector("form").requestSubmit()');
+  await waitFor('document.querySelector("#log article:last-child")?.textContent==="Контекст проверен."');
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
 })
