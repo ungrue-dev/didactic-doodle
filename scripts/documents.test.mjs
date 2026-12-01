@@ -6,20 +6,22 @@ import {mkdtemp,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {start} from './loopback.mjs'
+import {businessDocuments} from '../apps/fresh-synthetic-bank/documents.mjs'
 import {bank,signature} from '../apps/fresh-synthetic-bank/bank.mjs'
+
+function client(url){
+  let cookie=''
+  return async (data,options={})=>{
+    const response=await fetch(url+'/api/chat',{method:'POST',headers:{Origin:url,'Content-Type':'application/json',Cookie:cookie,...options},body:JSON.stringify(data)})
+    if(response.headers.has('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0]
+    return {status:response.status,data:await response.json()}
+  }
+}
 
 test('document review needs a human action bound to the displayed version and session',async t=>{
   const demo=await start()
   t.after(demo.close)
-  function client(){
-    let cookie=''
-    return async (data,options={})=>{
-      const response=await fetch(demo.url+'/api/chat',{method:'POST',headers:{Origin:demo.url,'Content-Type':'application/json',Cookie:cookie,...options},body:JSON.stringify(data)})
-      if(response.headers.has('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0]
-      return {status:response.status,data:await response.json()}
-    }
-  }
-  const user=client(),other=client()
+  const user=client(demo.url),other=client(demo.url)
   const list=()=>user({action:'listDocuments'})
   const read=()=>user({action:'readDocument',id:'act'})
   assert.equal((await list()).data.documents.length,3)
@@ -40,6 +42,46 @@ test('document review needs a human action bound to the displayed version and se
   assert.equal((await read()).data.ticket,undefined)
   assert.equal((await list()).data.documents.find(d=>d.id==='act').status,'signed')
   assert.equal((await other({action:'readDocument',id:'act'})).data.document.status,'pending')
+})
+
+test('expired document review must be opened again; a competing review cannot replace its receipt',async t=>{
+  let elapsed=0
+  const realNow=Date.now.bind(Date)
+  t.mock.method(Date,'now',()=>realNow()+elapsed)
+  const demo=await start()
+  t.after(demo.close)
+  const user=client(demo.url)
+  const list=()=>user({action:'listDocuments'})
+  const read=()=>user({action:'readDocument',id:'act'})
+  const sign=ticket=>user({action:'signDocument',ticket,confirmed:true})
+  await list()
+  const expired=(await read()).data
+  // Advance only the server clock in this process. The session outlives the displayed card.
+  elapsed=300001
+  assert.equal((await sign(expired.ticket)).status,409)
+  const first=(await read()).data,otherTab=(await read()).data
+  assert.equal(first.document.status,'pending')
+  assert.equal(first.document.revision,expired.document.revision)
+  assert.notEqual(first.ticket,otherTab.ticket)
+  const signed=await sign(first.ticket)
+  assert.equal(signed.status,200)
+  assert.equal((await sign(otherTab.ticket)).status,409)
+  assert.deepEqual((await sign(first.ticket)).data,signed.data)
+  assert.deepEqual((await read()).data,{document:signed.data.document})
+  assert.equal((await list()).data.documents.filter(d=>d.status==='signed').length,1)
+})
+
+test('changing displayed business terms invalidates the previous document revision',()=>{
+  const row={id:'fixture',state:{customer:'Заказчик',payees:[{name:'Исполнитель А'},{name:'Исполнитель Б'},{name:'Исполнитель В'}]}}
+  const read=()=>businessDocuments(row,'GET','act').result
+  const previous=read()
+  row.state.payees[0].name='Исполнитель Г'
+  const updated=read()
+  assert.notEqual(updated.body,previous.body)
+  assert.notEqual(updated.revision,previous.revision)
+  assert.throws(()=>businessDocuments(row,'POST','act','sign',{revision:previous.revision},()=>assert.fail('stale revision reached approval')), {status:409})
+  assert.equal(read().status,'pending')
+  assert.equal(read().receipt,undefined)
 })
 
 test('SQLite bank persists signed evidence across restart and requires approval for the exact revision',async t=>{

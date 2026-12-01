@@ -1134,3 +1134,73 @@ test('payment fragments revalidate skipped archive turns, present real payees an
  assert.equal(result.draft.amountMinor,600000);assert.equal(result.source,'model');assert.equal(writes,1);
  await ask('типографии');assert(!(await ask('Когда платить налог?')).draft);assert(unrelated);assert.equal(writes,1);
 });
+
+test('model narrates card actions without requesting additional bank fields or promising execution',async t=>{
+ const {actionFacts,unsupportedActionClaim}=await import('./action-narration.js');
+ const facts=actionFacts({promiseReview:{ticket:'private',terms:{}},cards:[]});
+ assert.deepEqual(facts.actions,['Записать обещание','Отказаться']);
+ assert.ok(!JSON.stringify(facts).includes('private'));
+ assert.ok(unsupportedActionClaim('Для записи укажите номер договора.',facts));
+ assert.ok(unsupportedActionClaim('Когда уточните сумму, я выполню операцию.',facts));
+ assert.ok(unsupportedActionClaim('Ответьте «да», чтобы зарегистрировать поступление.',facts));
+ assert.ok(unsupportedActionClaim('Обещание зарегистрировано.',facts));
+ assert.ok(unsupportedActionClaim('Я сразу зарегистрирую обещание.',facts));
+ assert.ok(!unsupportedActionClaim('Для этого не нужен договор. Кнопка «Записать обещание» находится в карточке.',facts));
+ const {start}=await import('../../scripts/loopback.mjs');
+ let directoryFinals=0,promiseFinals=0,proposed;
+ const tool=(name,args)=>({tool_calls:[{id:'one',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
+ const model=(_url,options)=>{
+   const q=JSON.parse(options.body), last=q.messages.at(-1), prompt=q.messages[0].content;
+   const user=q.messages.findLast(m=>m.role==='user').content;
+   let message;
+   if(user==='Оплати'){
+     if(last.role==='user')message=tool('payees',{offerSelection:true});
+     else {
+       assert.equal(q.tools,undefined);assert.ok(prompt.includes('"kind":"directory"'));
+       directoryFinals++;
+       message={content:directoryFinals===1?'Для этого укажите назначение платежа.':'Выберите получателя из списка.'};
+     }
+   }else if(user.startsWith('Выбираю получателя')){
+     assert.ok(prompt.includes('"kind":"recipientSelected"'));message={content:'Какую сумму подготовить?'};
+   }else if(user==='12 BYN с основного'){
+     if(q.tool_choice?.function?.name==='collect')message=tool('collect',{mode:'update'});
+     else if(q.tool_choice?.function?.name==='propose'){
+       proposed=JSON.parse(last.content).verifiedTerms;message=tool('propose',proposed);
+     }else message={content:'Черновик готов. Решение принимается в карточке.'};
+   }else{
+     if(user.startsWith('Клиент')){
+       if(last.role==='user')message=tool('registerPromise',{payer:'Колос',amountMinor:25000,currency:'BYN',date:'завтра'});
+       else {
+         assert.ok(prompt.includes('"kind":"promiseReview"'));assert.ok(!prompt.includes('ticket'));
+         promiseFinals++;
+         message={content:promiseFinals===1?'Чтобы подготовить карточку обещания, мне нужны реквизиты поручения: от какого счёта ООО «Колос» поступит платёж, номер и дата договора (если есть), а также назначение платежа. Уточните эти данные — и я сразу зарегистрирую обещание на 250,00 BYN к завтрашнему дню.':'Карточка готова. Чтобы записать обещание, нажмите «Записать обещание».'};
+       }
+       return Response.json({choices:[{message}]});
+     }
+     assert.ok(['да','подтверди'].includes(user));assert.equal(q.tools,undefined);assert.equal(q.tool_choice,'none');
+     assert.ok(prompt.includes('"kind":"paymentDecision"'));assert.ok(prompt.includes('"pendingInThisChat":1'));
+     message={content:'Черновик ожидает решения. Используйте кнопку «Подтвердить» в карточке.'};
+   }
+   return Response.json({choices:[{message}]});
+ };
+ const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+ const jar={};async function post(body){
+   const res=await fetch(demo.url+'/api/chat',{method:'POST',headers:{Origin:demo.url,'Content-Type':'application/json',Cookie:Object.values(jar).join('; ')},body:JSON.stringify(body)});
+   for(const line of res.headers.getSetCookie()){const cookie=line.split(';')[0];jar[cookie.split('=')[0]]=cookie}
+   const value=await res.json();assert.equal(res.status,200,JSON.stringify(value));return value;
+ }
+ const chatId=(await post({action:'newChat'})).chat.id;
+ const ask=(message,extra={})=>post({action:'chat',chatId,requestId:crypto.randomUUID(),message,...extra});
+ const d=await ask('Оплати'),p=d.payeeDirectory.payees[0];assert.equal(directoryFinals,2);assert.equal(d.message,'Выберите получателя из списка.');
+ await ask('Выбираю получателя: '+p.name+' ('+p.id+')',{selection:{listId:d.payeeDirectory.listId,id:p.id}});
+ const before=await post({action:'getOverview'}), draft=await ask('12 BYN с основного');
+ assert.equal(draft.draft.payeeId,p.id);assert.equal(proposed.amountMinor,1200);
+ const notice=await ask('подтверди');assert.equal(notice.source,'model');assert.deepEqual(notice.actionLog,['status_read']);
+ assert.deepEqual((await ask('да')).actionLog,['status_read']);
+ assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
+ const previous=(await post({action:'listPromises'})).records;
+ const promise=await ask('Клиент Колос обещал заплатить 250 BYN завтра');
+ assert.equal(promiseFinals,2);assert.ok(promise.promiseReview);
+ assert.match(promise.message,/нажмите «Записать обещание»/u);
+ assert.deepEqual((await post({action:'listPromises'})).records,previous);
+});

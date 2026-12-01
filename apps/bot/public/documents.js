@@ -22,9 +22,11 @@ export async function renderDocuments(panel) {
   title.tabIndex=-1;title.focus();
   const status=element(root,'p','Загружаем документы…');status.setAttribute('role','status');
   const list=element(root,'ul');
-  async function load() {
+  async function load(restoreId) {
     try {
       const {documents}=await request({action:'listDocuments'});
+      const focused=document.activeElement;
+      const restore=root.isConnected && (focused===document.body || focused?.dataset.documentId===restoreId);
       list.replaceChildren();status.textContent=documents.length?'':'В этой сессии пока нет документов.';
       for(const doc of documents) {
         const row=element(list,'li');
@@ -36,12 +38,13 @@ export async function renderDocuments(panel) {
           } catch(error){status.textContent=error.message}
           finally{open.disabled=false}
         });
-        open.className='activity-text';
+        open.className='activity-text';open.dataset.documentId=doc.id;
+        if(restore && doc.id===restoreId)open.focus();
         element(row,'small',[doc.number,date(doc.date),doc.status==='signed'?'Подписан':'Ожидает подписи'].join(' · '));
       }
     } catch(error){
       status.textContent=error.message;
-      button(status,'Обновить список',load);
+      button(status,'Обновить список',()=>load());
     }
   }
   await load();
@@ -81,19 +84,19 @@ function showDocument({document:doc,ticket},trigger,refresh) {
         const response=await request({action:'signDocument',ticket,confirmed:true});
         doc=response.document;dirty=true;
         if(dialog.open)signed();
-        else await refresh();
+        else await refresh(doc.id);
       } catch(error){
         // A lost response may follow a committed signature. Re-read before any retry.
         dirty=true;
         if(dialog.open){
           state.replaceChildren();element(state,'p',error.message).setAttribute('role','alert');
           button(actions(),'Закрыть и обновить список',close);
-        } else await refresh();
+        } else await refresh(doc.id);
       }
     });
     const cancel=button(row,'Отмена',close);
   }
   if(doc.status==='signed')signed();else review();
-  dialog.addEventListener('close',()=>{dialog.remove();if(dirty)refresh();else trigger.focus()},{once:true});
+  dialog.addEventListener('close',()=>{dialog.remove();if(dirty)refresh(doc.id);else trigger.focus()},{once:true});
   dialog.showModal();
 }
