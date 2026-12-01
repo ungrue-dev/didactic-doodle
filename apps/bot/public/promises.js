@@ -14,12 +14,20 @@ export async function renderPromises(panel,preview){
   root.replaceChildren();
   el(root,'h2','Обещано · не поступило');
   for(const period of data.periods){
-    el(root,'h3',(period.kind==='week'?'Календарная неделя':'Календарный месяц')+' · '+period.start+' — '+period.endInclusive+' · '+data.zone);
-    for(const c of period.currencies){
-      el(root,'p','Поступило '+money(c.actualMinor,c.currency)+' · Обещано '+money(c.promisedMinor,c.currency)+' · Итого '+money(c.totalMinor,c.currency));
-      if(Number.isSafeInteger(c.taxDueMinor) && Number.isSafeInteger(c.netMinor)){
-        el(root,'p','Налог ИП к сроку '+money(c.taxDueMinor,c.currency)+' · После налога '+money(c.netMinor,c.currency));
-      }else el(root,'p','Налог к сроку неизвестен. Итог после налога пока недоступен.');
+    const section=el(root,'section');section.className='promise-period';
+    el(section,'h3',(period.kind==='week'?'Календарная неделя':'Календарный месяц')+' · '+period.start+' — '+period.endInclusive+' · '+data.zone);
+    const accounts=Array.isArray(period.accounts)?period.accounts:null;
+    if(!accounts)el(section,'p','Сводка по отдельным счетам временно недоступна.');
+    for(const row of accounts||[]){
+      const line=el(section,'div');line.dataset.accountId=row.accountId;
+      el(line,'strong',row.accountName+' · '+row.currency);
+      el(line,'p','Поступило '+money(row.actualMinor,row.currency)+' · Обещано '+money(row.promisedMinor,row.currency)+' · Итого '+money(row.totalMinor,row.currency));
+      if(Number.isSafeInteger(row.taxDueMinor) && Number.isSafeInteger(row.netMinor)){
+        el(line,'p','Налог к сроку '+money(row.taxDueMinor,row.currency)+' · После налога '+money(row.netMinor,row.currency));
+      }else el(line,'p','Налог к сроку неизвестен. Итог после налога пока недоступен.');
+    }
+    for(const group of period.unassigned||[]){
+      if(group.promisedMinor>0)el(section,'p','Без назначенного счёта · '+money(group.promisedMinor,group.currency));
     }
   }
   el(root,'p','Просроченные и отменённые обещания исключены из прогноза.');

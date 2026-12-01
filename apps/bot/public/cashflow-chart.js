@@ -33,10 +33,10 @@ function balanceScale(values) {
 }
 
 export function renderCashflow(parent,model,today,selectedDate) {
-  const {days,currency,taxKnown}=model;
+  const {days,currency,taxKnown,accountName}=model;
   const current=days.findIndex(day=>day.date===today);
   const figure=element(parent,'figure','monthly-cashflow');
-  figure.setAttribute('aria-label','Остаток и движение денег за месяц, '+currency);
+  figure.setAttribute('aria-label','Остаток и движение денег за месяц · '+accountName+' · '+currency);
   const legend=element(figure,'figcaption','cashflow-legend');
   for(const [cls,text] of [['fact','Факт'],['forecast','Прогноз'],['credit','Приходы'],['debit','Оплаты и налог']]){
     element(legend,'span','key-'+cls,text);
@@ -48,7 +48,7 @@ export function renderCashflow(parent,model,today,selectedDate) {
   const stage=element(plot,'div','cashflow-stage');
   stage.tabIndex=0;
   stage.setAttribute('role','slider');
-  stage.setAttribute('aria-label','День месяца');
+  stage.setAttribute('aria-label','День месяца · '+accountName);
   stage.setAttribute('aria-valuemin','1');
   stage.setAttribute('aria-valuemax',String(days.length));
   const svg=shape(stage,'svg',{viewBox:'0 0 1000 192',preserveAspectRatio:'none','aria-hidden':'true',class:'cashflow-plot'});
@@ -129,7 +129,9 @@ export function renderCashflow(parent,model,today,selectedDate) {
 
   const info=element(figure,'div','cashflow-day');
   const header=element(info,'div','cashflow-day-head');
-  const time=element(header,'time');
+  const title=element(header,'div','cashflow-day-title');
+  element(title,'small',null,'Выбранный день');
+  const time=element(title,'time');
   element(header,'span',null,currency);
   const detail=element(info,'dl');
   let selected=-1;
@@ -178,5 +180,4 @@ export function renderCashflow(parent,model,today,selectedDate) {
   });
   const initial=selectedDate?days.findIndex(day=>day.date===selectedDate):current;
   show(initial<0?0:initial);
-  if(selectedDate)stage.focus();
 }
