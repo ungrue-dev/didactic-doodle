@@ -320,3 +320,6 @@ header nav svg{display:none}
 .promise-actions {display:flex;gap:7px;flex-wrap:wrap}
 .promise-actions button {font-size:13px;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 .promise-actions [data-promise-decision=acceptPromise] {background:var(--green);color:white}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}

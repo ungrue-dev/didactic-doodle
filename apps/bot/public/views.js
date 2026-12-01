@@ -40,6 +40,7 @@ export function markdown(parent,text){
   }
 }
 function emphasizeText(button){
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches)return;
   for(const animation of button.getAnimations())if(animation.id==='text-activation')animation.cancel();
   button.animate([{color:'#187653',offset:0},{color:'#187653',offset:.35},{color:getComputedStyle(button).color}],{id:'text-activation',duration:260,easing:'ease-out'});
 }
@@ -72,7 +73,7 @@ export function installViews(openReceipt,historyUI,refreshDashboard){
     document.querySelector('footer').hidden=!chat;document.querySelector('#incoming').hidden=!chat;
     entrance?.cancel();
     const surface=chat?(intro.hidden?log:intro):panel;
-    entrance=surface.animate([{opacity:.65},{opacity:1}],{duration:180,easing:'ease-out'});
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)entrance=surface.animate([{opacity:.65},{opacity:1}],{duration:180,easing:'ease-out'});
     if(chat){
       if(newVisit){refreshDashboard();await historyUI.newDashboard();}
       if(focus && current===version)document.querySelector('#msg').focus();

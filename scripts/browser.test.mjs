@@ -354,14 +354,14 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('responses.length'),beforeOpen)
   const confirmed=await perform(click('Подтвердить'))
   await waitFor('Boolean(document.querySelector("dialog[open]"))')
-  assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog")).animationName'),'appear')
+  assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog")).animationName'),motion==='reduce'?'none':'appear')
   for (const preference of ['reduce', 'no-preference']) {
     await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:preference}]})
     const styles=await evaluate(`['dialog[open]','#log .answer','#log aside'].map(selector=>{
       const style=getComputedStyle(document.querySelector(selector))
       return [style.animationName,style.animationDuration]
     })`)
-    assert.deepEqual(styles,[['appear','0.22s'],['message-arrival','0.15s'],['message-arrival','0.15s']])
+    assert.deepEqual(styles,preference==='reduce'?Array(3).fill(['none','0s']):[['appear','0.22s'],['message-arrival','0.15s'],['message-arrival','0.15s']])
     if(preference==='no-preference'){
       assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog")).getPropertyValue("--receipt-y").trim()'),kind==='mobile'?'18px':'0px')
     }
@@ -388,7 +388,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelectorAll("#activity li").length>=3')
   assert.equal(await evaluate('document.querySelectorAll("#activity li").length===document.querySelectorAll("#activity li button.activity-text").length'),true)
   assert.equal(await evaluate('getComputedStyle(document.querySelector("[data-view=transactions]")).backgroundColor'),'rgba(0, 0, 0, 0)')
-  assert.equal(await evaluate('document.querySelector("[data-view=transactions]").getAnimations().some(a=>a.id==="text-activation")'),true)
+  assert.equal(await evaluate('document.querySelector("[data-view=transactions]").getAnimations().some(a=>a.id==="text-activation")'),motion!=='reduce')
   assert.ok(await evaluate('document.querySelector("#activity").textContent.includes("75,00")'))
   const isolated=await evaluate('fetch("/api/activity?view=receipts",{credentials:"omit"}).then(r=>r.json())')
   assert.deepEqual(isolated,{receipts:[]})
@@ -413,7 +413,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
       return {below:yes.top>=heading.bottom,apart:no.left>=yes.right||no.top>=yes.bottom,
         fits:Math.max(yes.right,no.right)<=innerWidth,focus:document.activeElement.textContent,enter:getComputedStyle(card).animationName};
     })()`)
-    assert.deepEqual(layout,{below:true,apart:true,fits:true,focus:'Отклонить',enter:'message-arrival'})
+    assert.deepEqual(layout,{below:true,apart:true,fits:true,focus:'Отклонить',enter:motion==='reduce'?'none':'message-arrival'})
     await evaluate('document.activeElement.click()')
     await waitFor('document.activeElement.id==="incoming" && !document.querySelector(".income-actions")')
   }
@@ -428,7 +428,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const money=await evaluate('new Intl.NumberFormat("ru-RU",{style:"currency",currency:'+JSON.stringify(tx.currency)+'}).format('+amount+'/100)')
   assert.equal(await evaluate('document.querySelector("#income-amount").textContent'),'+'+money)
   assert.equal(await evaluate('document.querySelector("#income-announcement[role=status]").textContent'),'Учебное поступление зачислено, '+money)
-  // The receipt plays once at both desktop and mobile motion settings.
+  // The receipt is immediately legible when the user requests reduced motion.
   for(const preference of ['no-preference','reduce']){
   await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:preference}]})
   const frames=await evaluate(`(()=>{
@@ -442,9 +442,13 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
         amount:Number(style('strong').opacity),actions:Number(style('div').opacity)}
     })
   })()`)
-  assert.ok(frames[0].y>frames[1].y && frames[1].y>frames[2].y)
-  assert.ok(frames[1].ring>0 && frames[1].ring<1 && frames[1].check===1)
-  assert.ok(frames[1].amount>frames[1].actions)
+  if(preference==='reduce'){
+    assert.deepEqual(frames[0],frames[2]);assert.deepEqual(frames[1],frames[2]);
+  }else{
+    assert.ok(frames[0].y>frames[1].y && frames[1].y>frames[2].y)
+    assert.ok(frames[1].ring>0 && frames[1].ring<1 && frames[1].check===1)
+    assert.ok(frames[1].amount>frames[1].actions)
+  }
   assert.deepEqual(frames[2],{y:0,ring:0,check:0,amount:1,actions:1})
   }
   await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:motion}]})
