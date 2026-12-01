@@ -15,10 +15,19 @@ import {checkDocumentReview} from './browser-documents.mjs'
 import {assistantActionModel,checkAssistantActions} from './browser-assistant-actions.mjs'
 for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['tablet',768,1024,'reduce'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:60000}, async t => {
   const timeoutMessage='Проверка журнала при тайм-ауте';
+  const archiveProbe='Проверка видимости первого обращения';
+  let releaseFirstReply,firstReplyRequested=false;
+  const firstReply=new Promise(resolve=>{releaseFirstReply=resolve});
+
   function model(url,options){
     const {messages}=JSON.parse(options.body);
     const actionResponse=assistantActionModel(url,messages);if(actionResponse)return actionResponse;
     const requested=messages?.findLast(m=>m.role==='user')?.content;
+    if(requested===archiveProbe){
+      firstReplyRequested=true;
+      return firstReply.then(()=>Response.json({choices:[{message:{content:'Ответ на первое обращение.'}}]}));
+    }
+
     if(requested?.startsWith('Подготовь перевод 25 BYN с основного счёта получателю ')){
       const {tool_choice}=JSON.parse(options.body);
       let message;
@@ -147,21 +156,49 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const openThreads=async()=>{await view('chats');await waitFor('document.querySelector(".archive-new:enabled")')}
   const ready='document.querySelector("footer form")?.onsubmit && !document.querySelector("footer form button").disabled'
   const api=body=>evaluate('fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:'+JSON.stringify(JSON.stringify(body))+'}).then(async r=>{if(!r.ok)throw Error(await r.text());return r.json()})');
-  await waitFor('localStorage.getItem("vadarod.activeChat") && !document.querySelector("footer form button").disabled');
-  const firstDashboard=await evaluate('localStorage.getItem("vadarod.activeChat")');
-  assert.equal((await api({action:'listChats'})).chats.length,1);
+  await waitFor(ready);
+  const activeChat=()=>evaluate('localStorage.getItem("vadarod.activeChat")');
+  const listChats=async()=>(await api({action:'listChats'})).chats;
+  assert.equal(await activeChat(),null);
+  for(const section of ['chats','overview','documents','overview','chats']){
+    await view(section);
+    assert.deepEqual(await listChats(),[]);
+  }
+  await clickControl('.archive-new');
+  await waitFor(ready+' && location.hash==="#chat"');
+  assert.equal(await activeChat(),null);
+  assert.deepEqual(await listChats(),[]);
   await view('overview');
-  assert.equal((await api({action:'listChats'})).chats.length,1);
-  await openThreads();
-  await waitFor('document.querySelector(".archive-entry time")');
-  await clickControl('.archive-entry');
-  await waitFor('document.querySelector("[data-view=chat][aria-current]")');
-  assert.equal((await api({action:'listChats'})).chats.length,1);
-  await view('overview');
-  await waitFor('localStorage.getItem("vadarod.activeChat") && localStorage.getItem("vadarod.activeChat")!== '+JSON.stringify(firstDashboard));
   await reload();
-  await waitFor(ready+' && localStorage.getItem("vadarod.activeChat")');
-  assert.equal((await api({action:'listChats'})).chats.length,3);
+  await waitFor(ready);
+  assert.equal(await activeChat(),null);
+  assert.deepEqual(await listChats(),[]);
+  await evaluate(`document.querySelector('#msg').value=${JSON.stringify(archiveProbe)};document.querySelector('form').requestSubmit()`);
+  let firstChatId;
+  try {
+    await waitFor('localStorage.getItem("vadarod.activeChat") && document.querySelector("#log .waiting")');
+    firstChatId=await activeChat();
+    await openThreads();
+    await waitFor('document.querySelector(".archive-entry strong")?.textContent==='+JSON.stringify(archiveProbe));
+    assert.deepEqual((await listChats()).map(chat=>chat.id),[firstChatId]);
+    const pending=await api({action:'getChat',chatId:firstChatId});
+    assert.deepEqual(pending.messages,[{role:'user',text:archiveProbe}]);
+    for(let n=0;n<100 && !firstReplyRequested;n++)await delay(30);
+    assert(firstReplyRequested);
+  } finally {releaseFirstReply()}
+  for(let n=0;n<100;n++){
+    if((await api({action:'getChat',chatId:firstChatId})).messages.length===2)break;
+    await delay(30);
+  }
+  await clickControl('.archive-entry');
+  await waitFor('document.querySelector("#log article:last-child")?.textContent.includes("Ответ на первое обращение.")');
+  await evaluate("document.querySelector('#msg').value='баланс';document.querySelector('form').requestSubmit()");
+  await waitFor('document.querySelectorAll("#log article").length===4 && !document.querySelector("form button").disabled');
+  assert.equal(await activeChat(),firstChatId);
+  await view('overview');
+  await waitFor(ready);
+  assert.equal(await activeChat(),null);
+  assert.deepEqual((await listChats()).map(chat=>chat.id),[firstChatId]);
   // Start the existing archive and transfer scenarios in a separate session.
   await evaluate('history.replaceState(null,"","#chat");localStorage.clear()');
   await command('Network.clearBrowserCookies',{});
@@ -211,7 +248,10 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await clickControl('.archive-panel li:last-child .archive-entry');
   await waitFor('document.querySelectorAll("#log article").length===52 && location.hash==="#chat"');
   assert.deepEqual(await items('#log article:nth-child(2)'),draftSteps);
-  for(let n=0;n<18;n++)await api({action:'newChat'});
+  for(let n=0;n<18;n++){
+    const {chat}=await api({action:'newChat'});
+    await api({action:'chat',chatId:chat.id,message:'История '+(n+1),requestId:crypto.randomUUID()});
+  }
   const firstPage=await api({action:'listChats'});assert.equal(firstPage.nextCursor,20);
   assert(!(firstPage.chats.some(chat=>chat.id===old.id)));
   const latest=await api({action:'getChat',chatId:old.id});assert.equal(latest.nextCursor,25);
@@ -237,17 +277,13 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelectorAll(".archive-entry").length===21')
   assert.equal((await titles()).at(-1),firstMessage)
   await capture('persistent-chat-history')
-  const archiveCalls=()=>evaluate('performance.getEntriesByType("resource").filter(e=>e.name.endsWith("/api/chat")).length');
-  const callsBeforeBlank=await archiveCalls();
   await clickControl('.archive-new');
-  await waitFor(ready+' && location.hash==="#chat" && localStorage.getItem("vadarod.activeChat")');
-  const emptyChat=await evaluate('localStorage.getItem("vadarod.activeChat")');
-  assert.ok(emptyChat);
-  assert.equal(await archiveCalls(),callsBeforeBlank+1);
-  assert.equal((await api({action:'openArchive'})).chats.length,22);
+  await waitFor(ready+' && location.hash==="#chat"');
+  assert.equal(await activeChat(),null);
+  assert.equal((await api({action:'openArchive'})).chats.length,21);
   await reload();
-  await waitFor(ready+' && location.hash==="#chat" && localStorage.getItem("vadarod.activeChat")');
-  assert.equal(await evaluate('localStorage.getItem("vadarod.activeChat")'),emptyChat);
+  await waitFor(ready+' && location.hash==="#chat"');
+  assert.equal(await activeChat(),null);
   await evaluate(`window.blankActions=[];
     const defaultFetch=window.fetch.bind(window);
     window.fetch=async(url,init)=>{
@@ -259,7 +295,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     document.querySelector('#msg').value='баланс';document.querySelector('form').requestSubmit();
     document.querySelector('form').requestSubmit();true`);
   await waitFor('blankActions.includes("chat") && !document.querySelector("form button").disabled');
-  assert.deepEqual(await evaluate('blankActions.filter(action=>action!=="getFloors")'),['chat']);
+  assert.deepEqual(await evaluate('blankActions.filter(action=>action!=="getFloors")'),['newChat','chat']);
   assert.equal(await evaluate('document.querySelector("#msg").value'),'баланс');
   await evaluate(`window.slowRequests=0;window.sentSignal=null;
     window.fetch=(url,init)=>{
@@ -725,7 +761,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('document.querySelector("#log article:last-child strong")?.textContent'),'Сообщение сервиса');
   assert.deepEqual(await items('#log article:last-child'),['Проверил счета и остатки']);
   await openThreads();
-  // Allow the user to type or select a prompt while the archive creates the chat.
+  // The example prompt creates the first chat on submission, even if its reservation is slow.
   await evaluate(`const createChatFetch=window.fetch;
     window.fetch=async (...args)=>{
       if(args[0]==='/api/chat' && JSON.parse(args[1].body).action==='newChat'){
@@ -736,11 +772,13 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     };
     true`);
   await clickControl('.archive-new');
-  await waitFor('window.releaseChatCreation && !document.querySelector("#intro").hidden && location.hash==="#chat"');
+  await waitFor('!document.querySelector("#intro").hidden && location.hash==="#chat"');
+  assert.equal(await evaluate('Boolean(window.releaseChatCreation)'),false);
   assert.ok(await evaluate('document.querySelector("#intro nav [data-batch-example]")'));
   await evaluate('document.querySelector("#intro nav button").focus()');
   await key('Enter','Enter');
   await waitFor('document.querySelector("footer form button").disabled');
+  await waitFor('typeof window.releaseChatCreation==="function"');
   await evaluate("window.releaseChatCreation()");
   await waitFor('document.querySelector("#log .mine")?.textContent==="Показать баланс" && document.querySelector("#intro").hidden && document.querySelector("#log .answer")');
   await evaluate("document.querySelector('#balance-floor').open=true");
