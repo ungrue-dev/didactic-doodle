@@ -18,15 +18,15 @@ export function clarificationQuestion(collection){
 }
 
 // No chat tool saves a promise. Only the separate human decision can do that.
-const past='(?:записал[аи]?|сохранил[аи]?|внес(?:ла|ли)?|добавил[аи]?|зарегистрировал[аи]?|создал[аи]?|зафиксировал[аи]?)';
-const done='(?:записан[ао]?|сохранен[ао]?|добавлен[ао]?|создан[ао]?|внесен[ао]?|зафиксирован[ао]?|зарегистрирован[ао]?)';
-const noun='(?:обещание|обещанную оплату|запись|поступление)';
-const asserted=new RegExp('(?:'+noun+'\\s+(?:(?:уже|успешно|было|была)\\s+)*'+done+'|'+past+'\\s+(?:(?:ваше|это|новое)\\s+)?'+noun+'|(?:^|[.!?;…\\n])\\s*(?:я\\s+)?(?:'+past+'|'+done+')\\s*(?=$|[.!?;…]))(?!\\p{L})','u');
-const denied=new RegExp('(?<!\\p{L})не\\s+(?:'+past+'|'+done+')(?!\\p{L})','gu');
+const savedVerb='(?:записал[аи]?|сохранил[аи]?|внес(?:ла|ли)?|добавил[аи]?|зарегистрировал[аи]?|создал[аи]?|зафиксировал[аи]?)';
+const savedStatus='(?:записан[ао]?|сохранен[ао]?|добавлен[ао]?|создан[ао]?|внесен[ао]?|зафиксирован[ао]?|зарегистрирован[ао]?)';
+const promiseNoun='(?:обещание|обещанную оплату|запись|поступление)';
+const savedClaim=new RegExp('(?:'+promiseNoun+'\\s+(?:(?:уже|успешно|было|была)\\s+)*'+savedStatus+'|'+savedVerb+'\\s+(?:(?:ваше|это|новое)\\s+)?'+promiseNoun+'|(?:^|[.!?;…\\n])\\s*(?:я\\s+)?(?:'+savedVerb+'|'+savedStatus+')\\s*(?=$|[.!?;…]))(?!\\p{L})','u');
+const negatedSave=new RegExp('(?<!\\p{L})не\\s+(?:'+savedVerb+'|'+savedStatus+')(?!\\p{L})','gu');
 export function claimsPromiseSaved(text){
  if(typeof text!=='string')return false;
  const clear=text.toLowerCase().replace(/ё/gu,'е').replace(/[*_`]/gu,'');
- return asserted.test(clear.replace(denied,''));
+ return savedClaim.test(clear.replace(negatedSave,''));
 }
 
 export function claimsPromiseCard(text){

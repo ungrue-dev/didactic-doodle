@@ -872,7 +872,6 @@ export function makeHandler(env=process.env, request=fetch){
      return send(200,{code:'promise_review_status',error,...(promiseReview?{promiseReview}:{})});
    }
    retriedPromise=true;
-   if(collection?.complete && !promiseReview)expectedTool='registerPromise';
    messages.push({role:'system',content:'Запись в банке ещё не выполнена. Сообщи только фактическое состояние карточки и доступное действие пользователя.'});
    continue;
  }
