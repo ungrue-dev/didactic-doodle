@@ -49,7 +49,8 @@ test('banking questions use scoped read-only bank tools, including missing and u
     }
     assert(last.role==='user' && plan && body.tools);
     const available=body.tools.map(tool=>tool.function.name);
-    for(const name of names)assert(available.includes(name),'absent read tool '+name);
+    if(body.tool_choice?.function?.name==='reviewDestination')assert.deepEqual(available,['reviewDestination']);
+    else for(const name of names)assert(available.includes(name),'absent read tool '+name);
     for(const write of ['signDocument','confirm','setFloor','setTaxes','acceptPromise','matchPromise'])
       assert(!available.includes(write),'provider received a human-only action');
     return Response.json({choices:[{message:{role:'assistant',tool_calls:[{type:'function',id:'read-call',
