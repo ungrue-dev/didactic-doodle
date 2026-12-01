@@ -13,38 +13,36 @@ export function promiseRequest(body){
   if(action==='editPromise'&&keys(body,'action','id','version','terms'))return ['promises/'+id+'/edit',{...terms,version}];
   return null;
 }
-const prompt='Для обещанного поступления';
-const intent=/обеща(?:л[аи]?|ет|ют|нное поступление|нный плат[её]ж)/iu;
-function slots(text){
-  const result={};
-  const payer=/(?:«([^»]{1,80})»|"([^"]{1,80})")/u.exec(text)||/(?:^|[,;\n])\s*(?:клиент|плательщик|кто)\s*[:—-]?\s+([\p{L}\d][\p{L}\d -]{0,64}?)(?=\s+обещ|\s*[,;\n]|\s+\d|$)/iu.exec(text);
-  if(payer){const name=(payer[1]||payer[2]).trim();if(!/^(?:обещ|оплат|заплат|через|сегодня|завтра)/iu.test(name))result.payer=name;}
-  const money=[...text.matchAll(/(?<![\d.,-])(\d{1,3}(?:[ \u00a0]\d{3})+|\d{1,8})(?:[.,](\d{1,2}))?\s*(BYN|USD|доллар(?:ов|а)?|белорусских рублей)(?![\p{L}\d])/giu)];
-  if(money.length===1){const m=money[0];result.amountMinor=Number(m[1].replace(/\s/g,''))*100+Number((m[2]||'').padEnd(2,'0'));result.currency=/USD|доллар/iu.test(m[3])?'USD':'BYN'}
-  const dates=[...text.matchAll(/\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4}|послезавтра|завтра|сегодня|через\s+(?:две недели|неделю|\d{1,3}\s+(?:дней|дня|день|недели|недель|неделю))/giu)];
-  if(dates.length===1)result.date=dates[0][0].toLowerCase().replace(/\s+/g,' ');
-  return result;
+// A model may request registration only for terms grounded in recent user
+// messages. Reads, forecasts and clarification replies never write by themselves.
+const declaration=/обеща(?:л[аи]?|ет|ют|нное поступление|нный плат[её]ж)|(?:добавь|запиши|зарегистрируй|внеси).{0,35}обещани/iu;
+const readOnly=/(?:^|\s)(?:не|отмени|отмена|если|какие|сколько|покажи|какой|перечисли|прогноз)(?:\s|$)|\?/iu;
+const amountPattern=/(?<![\d.,−-])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d{1,8})(?:[.,](\d{1,2}))?\s*(BYN|USD|доллар(?:ов|а)?|белорусских рублей)(?![\p{L}\d])/giu;
+export function verifiedPromise(args,messages){
+  const latest=messages.at(-1)||'';
+  if(readOnly.test(latest))return null;
+  let start=messages.findLastIndex(text=>declaration.test(text)&&!readOnly.test(text));
+  if(start<0)return null;
+  const inputs=messages.slice(start);
+  if(inputs.some(text=>readOnly.test(text)))return null;
+  const combined=inputs.join(' ').toLocaleLowerCase('ru').replace(/ё/g,'е');
+  const present=str=>combined.includes(str.trim().toLocaleLowerCase('ru').replace(/ё/g,'е'));
+  const lastMoney=inputs.map(text=>[...text.matchAll(amountPattern)]).findLast(matches=>matches.length);
+  if(lastMoney?.length!==1 || !present(args.payer) || !present(args.date))return null;
+  const [,integer,fraction='',code]=lastMoney[0];
+  const minor=Number(integer.replace(/\s/g,''))*100+Number(fraction.padEnd(2,'0'));
+  if(minor!==args.amountMinor || (/USD|доллар/iu.test(code)?'USD':'BYN')!==args.currency)return null;
+  return {payer:args.payer,amountMinor:minor,currency:args.currency,date:args.date};
 }
-export function promiseIntent(message,history=[]){
-  const continuing=history.at(-1)?.role==='assistant'&&history.at(-1).content?.startsWith(prompt);
-  if(!intent.test(message)&&!continuing)return null;
-  if(/(?:^|\s)(?:не|отмени|отмена|откажись|если)(?:\s|$)|\?/iu.test(message))return {message:'Обещание не добавлено. Записи можно проверить в разделе «Обещания».'};
-  const messages=[message];
-  if(continuing && !intent.test(message)){
-    for(let i=history.length-1;i>=1&&history[i].role==='assistant'&&history[i].content.startsWith(prompt);i-=2){
-      if(history[i-1].role!=='user')break;
-      messages.unshift(history[i-1].content);
-    }
+export function promiseRead(snapshot,kind){
+  const money=(minor,currency)=>(minor/100).toFixed(2)+' '+currency;
+  if(kind==='incomeForecast'){
+    return {today:snapshot.today,timezone:snapshot.zone,periods:snapshot.periods.map(p=>({...p,
+      currencies:p.currencies.map(c=>({currency:c.currency,received:money(c.actualMinor,c.currency),
+        promised:money(c.promisedMinor,c.currency),expectedTotal:money(c.totalMinor,c.currency)}))})),
+      assumption:'Обещания поступят вовремя. Просроченные, сверенные и отменённые исключены; обещания не входят в доступный остаток.'};
   }
-  const terms=Object.assign({},...messages.map(slots));
-  const missing=[!terms.payer&&'название плательщика в кавычках',!terms.amountMinor&&'сумму и валюту (BYN или USD)',!terms.date&&'дату оплаты'].filter(Boolean);
-  return missing.length?{message:prompt+' укажите '+missing.join(', ')+'.'}:{terms};
-}
-// The provider sees presence flags only. The server resolves the opaque tool argument to user-supplied terms.
-export async function promiseModel(complete){
-  const tool={type:'function',function:{name:'register_promised_incoming',description:'Записать проверенное обещание поступления без зачисления денег.',parameters:{type:'object',properties:{terms:{type:'string',enum:['validated_user_fields']}},required:['terms'],additionalProperties:false}}};
-  const result=await complete({messages:[{role:'user',content:'Register one promised incoming payment. Payer, amount, currency and due date were explicitly provided. Use the validated fields reference.'}],tools:[tool],tool_choice:{type:'function',function:{name:tool.function.name}}});
-  const calls=result?.choices?.[0]?.message?.tool_calls;
-  if(calls?.length!==1||calls[0].function?.name!==tool.function.name)return false;
-  try{const args=JSON.parse(calls[0].function.arguments);return keys(args,'terms')&&args.terms==='validated_user_fields'}catch{return false}
+  return {today:snapshot.today,timezone:snapshot.zone,records:snapshot.records.map(r=>({
+    payer:r.payer,amount:money(r.amountMinor,r.currency),dueDate:r.dueDate,status:r.status
+  }))};
 }

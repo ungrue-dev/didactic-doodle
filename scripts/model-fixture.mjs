@@ -17,6 +17,7 @@ export function fixtureModel(url, options) {
   const say=content=>Response.json({choices:[{message:{content}}]});
   const call=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:name,type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
   const result=last.role==='tool'?JSON.parse(last.content):null;
+  if(current==='Клиент обещал оплатить')return say('Для обещанного поступления укажите плательщика, сумму и дату.');
   if(result?.status==='pending_human_review')return say('Черновик ожидает подтверждения.');
   if(messages.some(m=>m.role==='system' && m.content.startsWith('Пользователь повторяет проведённый'))){
     if(!result)return call('transactions');

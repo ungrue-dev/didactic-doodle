@@ -1,5 +1,10 @@
 // Each wire value names one observed outcome. Free-form payloads never enter the log.
 const labels = Object.freeze({
+  promises_unknown: 'Запросил обещанные поступления — результат не получен',
+  promise_unknown: 'Регистрация обещания — результат не подтверждён банком',
+  promise_saved: 'Зарегистрировал обещанное поступление',
+  promises_read: 'Проверил список обещанных поступлений',
+  forecast_read: 'Проверил прогноз поступлений за неделю и месяц',
   accounts_read: 'Проверил счета и остатки',
   accounts_empty: 'Проверил счета — счетов нет',
   accounts_unknown: 'Проверка счетов и остатков — результат не получен',

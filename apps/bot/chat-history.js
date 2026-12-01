@@ -6,7 +6,6 @@ import {redisTransport} from './chat-memory.js';
 const newThread=`
 local index=cjson.decode(redis.call('HGET',KEYS[1],'index') or '[]')
 local meta=cjson.decode(ARGV[1])
-if #index>=100 then return 0 end
 table.insert(index,1,meta)
 redis.call('HSET',KEYS[1],'index',cjson.encode(index),meta.id,'[]')
 return 1`;
@@ -30,13 +29,30 @@ for i,meta in ipairs(index) do
 end
 redis.call('HSET',KEYS[1],'index',cjson.encode(index),ARGV[1],cjson.encode(turns))
 return 1`;
-const readThread="return {redis.call('HGET',KEYS[1],'index') or '[]',redis.call('HGET',KEYS[1],ARGV[1]) or ''}";
+// Slice the existing Redis index inside Redis so opening one old chat never
+// transfers the whole sidebar. Existing v2 archives require no migration.
+const readPage=`
+local index=cjson.decode(redis.call('HGET',KEYS[1],'index') or '[]')
+local first=tonumber(ARGV[2])+1
+local last=math.min(#index,first+tonumber(ARGV[3])-1)
+local page={}
+for i=first,last do table.insert(page,index[i]) end
+local meta=''
+if ARGV[1]~='' then
+ for _,row in ipairs(index) do if row.id==ARGV[1] then meta=cjson.encode(row) break end end
+end
+return {cjson.encode(page),last<#index and last or -1,meta,redis.call('HGET',KEYS[1],ARGV[1]) or ''}`;
 export const threadId=id=>typeof id==='string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id);
 export function chatHistory(env,request,sid){
  const {command}=redisTransport(env,request);
  const key='vadarod:history:v2:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+sid;
+ async function page(id,cursor,size){
+   const [encoded,next,meta,turns]=await command(['EVAL',readPage,1,key,id,cursor,size],4*1024*1024);
+   const rows=JSON.parse(encoded);
+   return {page:{chats:Array.isArray(rows)?rows:[],...(next>=0?{nextCursor:next}:{})},meta,turns};
+ }
  return {
-   async list(cursor,size=20){const rows=JSON.parse(await command(['HGET',key,'index'],65536)||'[]');return {chats:rows.slice(cursor,cursor+size),...(rows.length>cursor+size?{nextCursor:cursor+size}:{})}},
+   async list(cursor,size=20){return (await page('',cursor,size)).page},
    async create(){
      const chat={id:randomUUID(),title:'Новый чат',updatedAt:new Date().toISOString()};
      if(!await command(['EVAL',newThread,1,key,JSON.stringify(chat)]))return null;
@@ -48,19 +64,20 @@ export function chatHistory(env,request,sid){
      const turns=JSON.parse(raw);
      const messages=conversationMessages(turns,requestId,query);
      const last=turns.findLast(turn=>Object.hasOwn(turn,'transferContext'));
-     return {remaining:100-turns.length,messages,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
+     const previous=turns.findLastIndex(t=>t.actionLog?.includes('promise_saved') && t.id!==requestId);
+     const promiseInputs=turns.slice(previous+1).filter(t=>t.id!==requestId).slice(-7).map(t=>t.user);
+     return {remaining:100-turns.length,messages,promiseInputs,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async read(id,cursor,includeIndex=false){
-     const [index,raw]=await command(['EVAL',readThread,1,key,id],4*1024*1024);
-     if(!raw)return null;
-     const chats=JSON.parse(index),chat=chats.find(c=>c.id===id);
-     if(!chat)return null;
+     const {page:index,meta,turns:raw}=await page(id,0,includeIndex?100:0);
+     if(!meta || !raw)return null;
+     const chat=JSON.parse(meta);
      const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=includeIndex?0:Math.max(0,end-25);
-     return {chat,...(includeIndex?{chats}:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:'assistant',text:t.assistant,...actionLogFields(t.actionLog)}])};
+     return {chat,...(includeIndex?index:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:'assistant',text:t.assistant,...actionLogFields(t.actionLog)}])};
    },
-   async append(id,requestId,message,response,financialRead,archiveQuestion,transferContext,reference){
+   async append(id,requestId,message,response,transferContext,reference){
      const user=archiveText(message,'user');
-     const assistant=response.error?archiveText(response.error,'assistant'):response.draft||response.drafts?'Подготовлен учебный черновик.':response.receipt?'Квитанция учебной операции.':response.accounts?'Показаны сведения учебного банка.':financialRead?(archiveQuestion||'Показаны сведения учебного банка.'):archiveText(response.message,'assistant');
+     const assistant=archiveText(response.error || response.message,'assistant');
      const turn={id:requestId||randomUUID(),user,assistant,...actionLogFields(response.actionLog),...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
      return await command(['EVAL',appendPair,1,key,id,JSON.stringify(turn),user.slice(0,60)||'Новый чат',new Date().toISOString()])===1;
    }

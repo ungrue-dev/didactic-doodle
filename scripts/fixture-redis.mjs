@@ -24,7 +24,6 @@ export function fixtureRedis(){
      if(args[0]==='HEXISTS')return Response.json({result:Number(hash.has(args[2]))});
      const index=JSON.parse(hash.get('index')||'[]'),id=args[4];
      if(args[1].includes('local meta=cjson.decode(ARGV[1])')){
-       if(index.length>=100)return Response.json({result:0});
        const chat=JSON.parse(id);index.unshift(chat);hash.set(chat.id,'[]');
      }else if(args[1].includes('table.insert(turns')){
        if(!hash.has(id))return Response.json({result:0});
@@ -35,7 +34,11 @@ export function fixtureRedis(){
          const chat=index.splice(index.findIndex(x=>x.id===id),1)[0];
          if(turns.length===1)chat.title=args[6];chat.updatedAt=args[7];index.unshift(chat);
        }
-     }else return Response.json({result:[JSON.stringify(index),hash.get(id)||'']});
+      }else {
+       const offset=Number(args[5]), size=Number(args[6]), page=index.slice(offset,offset+size);
+       const meta=index.find(row=>row.id===id);
+       return Response.json({result:[JSON.stringify(page),offset+size<index.length?offset+size:-1,meta?JSON.stringify(meta):'',hash.get(id)||'']});
+     }
      hash.set('index',JSON.stringify(index));cache.set(key,hash);
      return Response.json({result:1});
    }

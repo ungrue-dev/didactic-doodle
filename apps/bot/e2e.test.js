@@ -46,22 +46,32 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.equal(new URL(url).origin,'https://openrouter.ai');
    assert.notEqual(new URL(url).pathname,'/api/v1/key');
    const body=JSON.parse(o.body);
-   if(body.tools?.[0]?.function.name==='register_promised_incoming'){
-     assert(!JSON.stringify(body).includes('Сапфир'));assert(!JSON.stringify(body).includes('1234'));
-     return Response.json({choices:[{message:{tool_calls:[{type:'function',function:{name:'register_promised_incoming',arguments:'{"terms":"validated_user_fields"}'}}]}}]});
-   }
    if(url.endsWith('/decisions')){if(slowJev){slowJev=false;return new Promise((_,reject)=>o.signal.addEventListener('abort',()=>reject(o.signal.reason),{once:true}))}assert(!body.state.includes('7500'));return Response.json({answers:{intent:{type:'choice',choice:'transfer'}}})}
    assert.equal(body.service_tier,'default');
    assert.equal(body.model,'deepseek/deepseek-v4-flash-0731');
    assert.deepEqual(body.provider,{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
-   assert.deepEqual(body.tools.map(x=>x.function.name),['transactionReference','collect','accounts','transactions','payees','status','propose']);
+   assert.deepEqual(body.tools.map(x=>x.function.name),['transactionReference','collect','accounts','transactions','payees','status','propose','promises','incomeForecast','registerPromise']);
    const user=body.messages.findLast(m=>m.role==='user').content;
    assert.deepEqual(body.reasoning,{effort:'low'});
    if(user.includes('перевод') || user.includes('как обычно') || user.includes('сёв щас'))assert.deepEqual(body.reasoning,{effort:'low'});
    completionCount++;
    const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
    const last=body.messages.at(-1);
+   if(user==='Клиент обещал оплатить через две недели')return Response.json({choices:[{message:{content:'Назовите название плательщика и сумму с валютой.'}}]});
+   if(user.includes('Сапфир') || user==='1234 BYN через две недели'){
+     if(user==='1234 BYN через две недели')assert(body.messages.some(m=>m.role==='user' && m.content.includes('Сапфир')));
+     if(user==='Клиент «Сапфир» обещал оплатить')return Response.json({choices:[{message:{content:'Когда и сколько ожидаете?'}}]});
+     if(last.role==='user')return tool('registerPromise',{payer:'Сапфир',amountMinor:123400,currency:'BYN',date:'через две недели'});
+     assert.equal(JSON.parse(last.content).registered,true);
+     assert.equal(JSON.parse(last.content).amount,'1234.00 BYN');
+     return Response.json({choices:[{message:{content:'Обещание записано, деньги пока не поступили.'}}]});
+   }
+   if(user==='Какие поступления мне обещали?'||user==='Прогноз на неделю и месяц'){
+     if(last.role==='user')return tool(user.startsWith('Прогноз')?'incomeForecast':'promises');
+     const found=JSON.parse(last.content);
+     return Response.json({choices:[{message:{content:JSON.stringify(found)}}]});
+   }
    if(user==='кому ты можешь перевести деньги?' || user==='Список получателей')return last.role==='user'?tool('payees'):Response.json({choices:[{message:{content:JSON.parse(last.content).payees.map((p,i)=>(i+1)+'. '+p.name).join('\n')}}]});
    if(/^(?:да,|ему$|\d{3}$|мастер |мастеркской|переведи получателю .*поправка|42|41\.|мастерск|переведи, пожалуйста,|подготовь чек|новый перевод|отправь бабки|.*хочу перевести|7к|нет, лучше 6к|отмена|продолжи перевод|100 BYN с основного|Мастерская «Демо-)/iu.test(user) || /\s(?:переведи|отправь)\s+\d+\s+бак/iu.test(user) || user==='да' || ['переведи деньги','мастерской, 100 бун с основного','с основного','80','поправка: 100 BYN'].includes(user) || user.startsWith('«Мастерская')){
      if(last.role==='user')return tool('collect',{mode:user==='отмена'?'clear':user==='продолжи перевод'?'resume':/^(?:подготовь чек|новый перевод|отправь бабки)/iu.test(user) || user==='переведи деньги' || /\s(?:переведи|отправь)\s/iu.test(user)?'start':'update'});
@@ -223,6 +233,15 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const snapshot=await promiseApi(listPromises);assert.equal(snapshot.records.length,openingPromises.records.length+1);
  const promise=snapshot.records.find(row=>row.payer==='Сапфир');assert.equal(promise.amountMinor,123400);
  assert.ok(!(await promiseApi(listPromises,b.cookie)).records.some(row=>row.id===promise.id));
+ const readRows=await promiseApi({action:'chat',message:'Какие поступления мне обещали?'});
+ assert.equal(JSON.parse(readRows.message).records.find(row=>row.payer==='Сапфир').amount,'1234.00 BYN');
+ const forecastRows=await promiseApi({action:'chat',message:'Прогноз на неделю и месяц'});
+ assert.deepEqual(JSON.parse(forecastRows.message).periods.map(p=>p.kind),['week','month']);
+ assert.equal((await promiseApi(listPromises)).records.length,snapshot.records.length);
+ const promiseFollow=await promiseApi({action:'chat',message:'Клиент «Сапфир» обещал оплатить'},b.cookie);
+ assert.equal(promiseFollow.message,'Когда и сколько ожидаете?');
+ await promiseApi({action:'chat',message:'1234 BYN через две недели'},b.cookie);
+ assert.ok((await promiseApi(listPromises,b.cookie)).records.some(row=>row.payer==='Сапфир' && row.amountMinor===123400));
  const editPromise={action:'editPromise',id:promise.id,version:1,terms:{payer:'Сапфир',date:snapshot.today,currency:'USD',amountMinor:3500}};
  assert.equal((await post(editPromise,b.cookie)).status,409);
  await promiseApi(editPromise);assert.equal((await post(editPromise,a.cookie)).status,409);
@@ -357,7 +376,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  }
  await scoped(isolated.id,'Помоги с оплатой');
  const redacted=await historyPost({action:'getChat',chatId:isolated.id});
- assert.equal(redacted.messages.at(-1).text,'Показаны сведения учебного банка.');
+ assert.equal(redacted.messages.at(-1).text,'Сведения о счёте скрыты.');
  assert(!JSON.stringify(redacted).includes('987654'));
  await scoped(iterative.id,'Наш талисман — сапфировая выдра.');
  await historyPost({action:'openArchive',chatId:iterative.id});
@@ -421,7 +440,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const saved=(await historyPost({action:'getChat',chatId:firstThread.id})).messages;
  const created=['terms_collected','terms_ready','draft_created','awaiting_confirmation'];
  assert.deepEqual(completed.actionLog,created);
- assert.deepEqual(saved.at(-1),{role:'assistant',text:'Подготовлен учебный черновик.',actionLog:created});
+ assert.deepEqual(saved.at(-1),{role:'assistant',text:completed.message,actionLog:created});
  assert.deepEqual(balanceHistory.messages.at(-1).actionLog,['accounts_read']);
  assert(saved.filter(m=>m.role==='user').every(m=>!Object.hasOwn(m,'actionLog')));
  assert(!JSON.stringify(saved).includes(completed.ticket));assert.equal(await balance(threadClient.cookie),threadClient.initial);
@@ -989,4 +1008,19 @@ test('pending transfers use the bank session and only link chats in the signed a
  await chat(a,{action:'confirm',ticket:first.ticket});
  assert.deepEqual(await list(a),[]);
  assert.deepEqual((await list(b)).map(r=>r.id),[other.draft.id]);
+});
+
+test('the 101st dashboard chat and later pages keep the first archived conversation',async t=>{
+ const redis=fixtureRedis();t.after(redis.expire);
+ const {chatHistory}=await import('./chat-history.js');
+ const store=chatHistory(redis.env,(_,o)=>redis.request(o),randomUUID());
+ const oldest=await store.create();
+ await store.append(oldest.id,randomUUID(),'Первый вопрос',{message:'Первый реальный ответ.'});
+ for(let i=0;i<104;i++)await store.create();
+ const first=await store.list(0,100),last=await store.list(first.nextCursor);
+ assert.equal(first.chats.length,100);assert.equal(last.chats.length,5);
+ assert.equal(last.chats.at(-1).id,oldest.id);
+ const archive=await store.read(oldest.id,0,true);
+ assert.equal(archive.nextCursor,100);assert.equal(archive.chat.id,oldest.id);
+ assert.equal(archive.messages[1].text,'Первый реальный ответ.');
 });
