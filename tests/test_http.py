@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import tempfile
@@ -32,7 +33,7 @@ class Client:
 
 class TestDemoHTTP(unittest.TestCase):
     def setUp(self):
-        env = patch.dict(os.environ, {"OPENROUTER_API_KEY": ""})
+        env = patch.dict(os.environ, {"OPENROUTER_API_KEY": "", "OPEN_ROUTER_API_KEY": ""})
         env.start()
         self.addCleanup(env.stop)
         directory = tempfile.TemporaryDirectory()
@@ -64,16 +65,64 @@ class TestDemoHTTP(unittest.TestCase):
     def chat(self, text, **fields):
         return self.state(self.alice, "chat", {"message": text, **fields})
 
+    def model_chat(self, text, tool_calls, final_text, *, previous_answer=None):
+        """Script only OpenRouter's wire responses. Use the real HTTP app and bank."""
+        responses = []
+        for index, (name, arguments) in enumerate(tool_calls):
+            responses.append({"role": "assistant", "content": None, "tool_calls": [{
+                "id": f"call_{index}", "type": "function",
+                "function": {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)},
+            }]})
+        responses.append({"role": "assistant", "content": final_text})
+        wire = []
+        for message in responses:
+            reason = "tool_calls" if "tool_calls" in message else "stop"
+            envelope = {"choices": [{"message": message, "finish_reason": reason}]}
+            wire.append(io.BytesIO(json.dumps(envelope).encode()))
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}), patch(
+            "openrouter_client._client.open", side_effect=wire
+        ) as transport:
+            result = self.chat(text)
+        self.assertEqual(transport.call_count, len(responses))
+        requests = [json.loads(call.args[0].data) for call in transport.call_args_list]
+        self.assertEqual(requests[0]["messages"][-1], {"role": "user", "content": text})
+        if previous_answer:
+            self.assertIn({"role": "assistant", "content": previous_answer}, requests[0]["messages"])
+        available = {schema["function"]["name"] for schema in requests[0]["tools"]}
+        tool_results = []
+        for index, (name, _) in enumerate(tool_calls):
+            self.assertIn(name, available)
+            message = requests[index + 1]["messages"][-1]
+            self.assertEqual((message["role"], message["tool_call_id"]), ("tool", f"call_{index}"))
+            tool_results.append(json.loads(message["content"]))
+        self.assertEqual(result["messages"][-1]["text"], final_text)
+        self.assertEqual(result["messages"][-1]["engine"], "openrouter")
+        return result, tool_results
+
     def test_forecast_find_repeat_then_confirm_displayed_draft(self):
-        forecast = self.chat("Хватит ли денег до конца месяца?")
+        forecast, (before,) = self.model_chat(
+            "Как выглядит перспектива ликвидности?", [("get_forecast", {})],
+            "С учётом известных списаний останется 800 BYN.",
+        )
+        self.assertEqual((before["balance"], before["scheduled"], before["remaining"]),
+                         (300000, 220000, 80000))
         self.assertTrue(any(event["event"] == "forecast.calculated" and event["details"]["remaining"] == 80000
                             for event in forecast["audit"]))
-        self.chat("Найди последний платёж поставщику")
-        found = self.chat("Линия")
-        self.assertIn("480 BYN", json.dumps(found["messages"][-1], ensure_ascii=False))
-        self.assertIn("API поиска операций", json.dumps(found["messages"][-1], ensure_ascii=False))
+        self.model_chat("Найди последний платёж поставщику", [], "Какому поставщику?")
+        found, (search,) = self.model_chat(
+            "Линия", [("search_payments", {"counterparty": "Линия"})],
+            "Последний платёж поставщику Линия — 480 BYN.", previous_answer="Какому поставщику?",
+        )
+        tx = search["transaction"]
+        self.assertEqual((tx["amount"], tx["counterparty"]), (48000, "Линия"))
+        self.assertEqual(found["messages"][-1]["transaction"], tx)
+        self.assertIn("API поиска операций", found["messages"][-1]["source"])
 
-        quoted = self.chat("Повтори его")
+        quoted, (repeat,) = self.model_chat(
+            "Повтори его", [("prepare_repeat", {"source_id": tx["id"]})],
+            "Проверьте реквизиты черновика для повторного платежа на 480 BYN.",
+        )
+        self.assertEqual(repeat["source_id"], tx["id"])
         draft = quoted["draft"]
         self.assertEqual((draft["amount"], draft["counterparty"], draft["status"]), (48000, "Линия", "pending"))
         self.assertIn(draft["source_id"], [tx["id"] for tx in self.initial["transactions"]])
@@ -92,8 +141,20 @@ class TestDemoHTTP(unittest.TestCase):
         self.assertEqual(self.state(self.bob)["balance"], 300000)
         self.assertNotEqual(self.state(self.bob)["messages"], replay["messages"])
 
+        _, (after,) = self.model_chat(
+            "А теперь сколько останется?", [("get_forecast", {})], "После известных списаний останется 320 BYN.",
+        )
+        self.assertEqual((after["balance"], after["scheduled"], after["remaining"]), (252000, 220000, 32000))
+
     def test_cancellation_and_no_reply(self):
-        draft = self.chat("Повтори последний платёж Линии")["draft"]
+        tx = next(row for row in self.initial["transactions"] if row["counterparty"] == "Линия")
+        quoted, (search, repeat) = self.model_chat(
+            "Повтори последний платёж Линии",
+            [("search_payments", {"counterparty": "Линия"}), ("prepare_repeat", {"source_id": tx["id"]})],
+            "Проверьте черновик повторного платежа.",
+        )
+        self.assertEqual(search["transaction"]["id"], repeat["source_id"])
+        draft = quoted["draft"]
         untouched = self.state(self.alice)
         self.assertEqual(untouched["balance"], 300000)
         self.assertEqual(untouched["draft"]["id"], draft["id"])
@@ -101,7 +162,14 @@ class TestDemoHTTP(unittest.TestCase):
         self.assertEqual(cancelled["balance"], 300000)
         self.assertIsNone(cancelled["draft"])
         self.rejected(self.alice, "decision", {"draft_id": draft["id"], "confirm": True})
-        new_draft = self.chat("Переведи 5 BYN Маяку")["draft"]
+        state, (preview,) = self.model_chat(
+            "Переведи 5 BYN Маяку",
+            [("prepare_payment", {"counterparty": "Маяк", "amount": 500, "currency": "BYN",
+                                   "purpose": "Перевод контрагенту"})],
+            "Черновик готов. Проверьте сумму 5 BYN и получателя.",
+        )
+        self.assertEqual(preview["amount"], 500)
+        new_draft = state["draft"]
         result = self.state(self.alice, "decision", {"draft_id": new_draft["id"], "confirm": True})
         self.assertEqual(result["balance"], 299500)
         self.assertEqual(result["transactions"][0]["amount"], 500)
@@ -122,13 +190,21 @@ class TestDemoHTTP(unittest.TestCase):
         replay = self.state(self.alice, "sign", {**request, "confirm": True})
         self.assertEqual(replay["documents"][0]["receipt"], signed["receipt"])
         self.assertEqual(self.state(self.bob)["documents"][0]["status"], "pending")
+        _, (listed,) = self.model_chat(
+            "Подписан ли акт?", [("list_documents", {})], "Акт уже подписан в учебной среде.",
+        )
+        record = next(row for row in listed["documents"] if row["id"] == doc["id"])
+        self.assertEqual((record["status"], record["signed_at"]), (signed["status"], signed["signed_at"]))
 
-    def test_openrouter_classifies_an_unfamiliar_phrase_via_http(self):
-        response = json.dumps({"intent": "forecast", "counterparty": None, "start": None, "end": None})
-        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}), patch("dialogue.complete", return_value=response) as llm:
-            state = self.chat("Как выглядит перспектива ликвидности?")
-        llm.assert_called_once()
-        intent = next(event for event in state["audit"] if event["event"] == "intent")
-        self.assertEqual(intent["details"]["engine"], "openrouter")
-        self.assertIn("800 BYN", json.dumps(state["messages"][-1], ensure_ascii=False))
-        self.assertEqual(state["balance"], 300000)
+    def test_chat_without_key_reports_unavailable_and_cannot_create_a_payment(self):
+        self.assertFalse(self.initial["llm"])
+        with patch("openrouter_client._client.open") as transport:
+            for text in ("Найди последний платёж", "Переведи 5 BYN Маяку"):
+                state = self.chat(text)
+                reply = state["messages"][-1]
+                self.assertEqual(reply["engine"], "unavailable")
+                self.assertIn("OPENROUTER_API_KEY", reply["text"])
+                self.assertIsNone(state["draft"])
+                self.assertEqual(state["balance"], self.initial["balance"])
+                self.assertEqual(state["transactions"], self.initial["transactions"])
+        transport.assert_not_called()

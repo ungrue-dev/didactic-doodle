@@ -9,32 +9,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 
 
-_SAMPLES = (
-    (
-        "act-design", "Акт оказанных услуг", "АКТ-017", "2026-03-16",
-        "Исполнитель — ИП «Бюро Север». Заказчик — ООО «Тихая линия».\n\n"
-        "По договору Д-04 от 2 марта 2026 года исполнитель разработал макеты "
-        "шести страниц каталога мебели. Стоимость услуг — 48 000 рублей.\n\n"
-        "Заказчик получил макеты в формате PDF. Объём и состав переданных "
-        "материалов соответствуют техническому заданию.",
-    ),
-    (
-        "estimate-print", "Смета на печать каталога", "СМ-008", "2026-03-18",
-        "Заказчик — ИП «Бюро Север». Исполнитель — ООО «Лист и цвет».\n\n"
-        "Подготовка печатных форм — 5 000 рублей. Печать 200 экземпляров "
-        "каталога по 160 рублей — 32 000 рублей. Доставка — 2 000 рублей.\n\n"
-        "Итого — 39 000 рублей. Срок изготовления — семь рабочих дней "
-        "после согласования цветопробы.",
-    ),
-    (
-        "delivery", "Накладная на материалы", "НК-012", "2026-03-20",
-        "Поставщик — ООО «Бумажный склад». Получатель — ИП «Бюро Север».\n\n"
-        "Бумага А3 плотностью 200 г/м² — 10 пачек по 1 800 рублей. "
-        "Папки для образцов — 20 штук по 150 рублей.\n\n"
-        "Всего передано материалов на 21 000 рублей. Место приёмки — "
-        "мастерская заказчика.",
-    ),
-)
+from catalog import read_catalog
 
 
 class DocumentError(Exception):
@@ -62,8 +37,9 @@ def _document(row):
 
 
 class Documents:
-    def __init__(self, path):
+    def __init__(self, path, seed_documents=None):
         self.path = path
+        self.seed_documents = seed_documents
         with closing(self._connect()) as db, db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS demo_documents (
@@ -72,6 +48,10 @@ class Documents:
                     nonce TEXT NOT NULL, signed_at TEXT, signed_hash TEXT, signed_revision TEXT,
                     PRIMARY KEY (sid, id)
                 );
+                CREATE TABLE IF NOT EXISTS document_sessions (
+                    sid TEXT PRIMARY KEY
+                );
+                INSERT OR IGNORE INTO document_sessions(sid) SELECT DISTINCT sid FROM demo_documents;
                 CREATE TABLE IF NOT EXISTS demo_sign_events (
                     sid TEXT NOT NULL, doc_id TEXT NOT NULL, time TEXT NOT NULL,
                     details TEXT NOT NULL, PRIMARY KEY (sid, doc_id),
@@ -87,11 +67,14 @@ class Documents:
 
     def list(self, sid):
         with closing(self._connect()) as db, db:
-            db.executemany(
-                """INSERT INTO demo_documents (sid, id, title, number, date, body, nonce)
-                   VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (sid, id) DO NOTHING""",
-                [(sid, *doc, secrets.token_hex(32)) for doc in _SAMPLES],
-            )
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("INSERT OR IGNORE INTO document_sessions(sid) VALUES(?)", (sid,)).rowcount:
+                samples = self.seed_documents(sid) if self.seed_documents else read_catalog()["documents"]
+                db.executemany(
+                    """INSERT INTO demo_documents (sid, id, title, number, date, body, nonce)
+                       VALUES (:sid, :id, :title, :number, :date, :body, :nonce)""",
+                    [{**doc, "sid": sid, "nonce": secrets.token_hex(32)} for doc in samples],
+                )
             rows = db.execute("SELECT * FROM demo_documents WHERE sid = ? ORDER BY date, id", (sid,))
             return [_document(row) for row in rows]
 

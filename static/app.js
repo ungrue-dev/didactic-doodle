@@ -43,14 +43,21 @@ const quickActions = [
 ];
 const formatter = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
 const money = v => formatter.format(Number(v) / 100);
-const dateText = value => {
-  const d = new Date(String(value).length === 10 ? `${value}T12:00:00` : value);
-  return Number.isNaN(+d) ? String(value ?? '') : d.toLocaleDateString('ru-RU',{day:'numeric',month:'short'});
-};
+function dateText(value) {
+  const calendarDate = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const d = new Date(calendarDate ? value + 'T12:00:00' : value);
+  return Number.isNaN(+d) ? String(value ?? '') : d.toLocaleDateString('ru-RU',{
+    day:'numeric', month:'short', timeZone:calendarDate ? undefined : state.timezone
+  });
+}
+function eventTime(value, compact = false) {
+  const options = compact ? {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'} : {};
+  return new Date(value).toLocaleString('ru-RU',{...options,timeZone:state.timezone});
+}
 const dayISO = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
 let state = null, busy = false, pendingText = '', filterDirection = 'all', searchText = '', activeDialog = null;
 function bankDate() {
-  return state?.as_of ? new Date(state.as_of + 'T12:00:00') : new Date();
+  return new Date(state.as_of + 'T12:00:00');
 }
 if (/^\/embed\/?$/.test(location.pathname)) document.body.classList.add('embedded');
 function route() {
@@ -83,7 +90,7 @@ function chart(rows) {
     dots.push(`<circle cx="${x(day)}" cy="${y(balance)}" r="2.3" fill="#d3fa87"/>`);
   }
   path += ' H293';
-  return `<div class="chart-wrap"><svg viewBox="0 0 300 78" preserveAspectRatio="none" role="img" aria-label="Прогноз изменения остатка от ${money(state.balance)} до ${money(balance)} ${escapeHtml(state.currency)}"><g stroke="#4d6e5e" stroke-width=".7" stroke-dasharray="2 4">${grid}</g><path d="${path} V76 H8 Z" fill="#d3fa87" opacity=".07"/><path d="${path}" class="chart-line" pathLength="1" fill="none" stroke="#d3fa87" stroke-width="2.6" stroke-linejoin="round"/>${dots.join('')}<circle cx="293" cy="${y(balance)}" r="4" stroke="#123a36" stroke-width="2" fill="#d3fa87"/></svg><div class="chart-axis"><span>Сегодня</span><span>${escapeHtml(dateText(end))}</span></div></div>`;
+  return `<div class="chart-wrap"><svg viewBox="0 0 300 78" preserveAspectRatio="none" role="img" aria-label="Прогноз изменения остатка от ${money(state.balance)} до ${money(balance)} ${escapeHtml(state.currency)}"><g stroke="#4d6e5e" stroke-width=".7" stroke-dasharray="2 4">${grid}</g><path d="${path} V76 H8 Z" fill="#d3fa87" opacity=".07"/><path d="${path}" class="chart-line" pathLength="1" fill="none" stroke="#d3fa87" stroke-width="2.6" stroke-linejoin="round"/>${dots.join('')}<circle cx="293" cy="${y(balance)}" r="4" stroke="#123a36" stroke-width="2" fill="#d3fa87"/></svg><div class="chart-axis"><span>${escapeHtml(dateText(today))}</span><span>${escapeHtml(dateText(end))}</span></div></div>`;
 }
 function scheduledThroughMonth() {
   const date = bankDate(), start = dayISO(date);
@@ -101,12 +108,12 @@ function metric(i,label,val,color) {
   const end = i==='calendar' ? '</button>' : '</div>';
   return `${start}<div class="metric-top"><span class="tile-icon ${color}">${icon(i)}</span>${label}${i==='calendar'?icon('chev'):''}</div><div class="metric-value">${money(val)} <small>${escapeHtml(state.currency)}</small></div>${end}`;
 }
-function rows(transactions) {
+function rows(transactions, filtered = false) {
   return transactions.map(t => {
     const incoming = t.direction==='in';
     const color = [...String(t.counterparty)].reduce((a,c)=>a+c.charCodeAt(0),0)%4;
     return `<button type="button" class="operation" data-operation="${escapeHtml(t.id)}"><span class="avatar ${incoming?'in':'c'+color}">${icon(incoming?'in':'box')}</span><span class="row-body"><span class="row-title">${escapeHtml(t.counterparty)}</span><span class="row-meta">${escapeHtml(t.purpose)}</span></span><span class="row-end"><span class="row-amount ${incoming?'in':''}">${incoming?'+':'−'}${money(t.amount)} ${escapeHtml(state.currency)}</span><span class="row-meta">${escapeHtml(dateText(t.date))}</span></span></button>`;
-  }).join('') || '<p class="empty">Операции не найдены. Измените условия поиска.</p>';
+  }).join('') || `<p class="empty">${filtered ? 'По таким условиям операций нет. Попробуйте другой запрос.' : 'На счёте пока нет операций.'}</p>`;
 }
 function link(label,action) {
   return `<button class="section-link" data-action="${action}">${label}${icon('chev')}</button>`;
@@ -119,12 +126,10 @@ function documentRows(documents) {
 }
 function auditName(event) {
   const labels = {
-    'transactions.search':'Поиск операций', 'intent':'Определён запрос', 'payment.executed':'Платёж исполнен в симуляторе',
+    'transactions.search':'Поиск операций', 'intent':'Определён запрос', 'assistant.tool':'Вызван инструмент помощника', 'payment.executed':'Платёж исполнен в симуляторе',
     'forecast.calculated':'Рассчитан прогноз', 'draft.superseded':'Заменён черновик',
-    'chat.request':'Запрос в чате', 'chat.reply':'Ответ помощника','document.signed':'Подписан документ',
     'draft.created':'Подготовлен черновик','draft.confirmed':'Подтверждён платёж','draft.cancelled':'Отменён платёж',
-    'payment_confirmed':'Подтверждён платёж','payment_cancelled':'Отменён платёж','payment_sent':'Исполнен демоплатёж',
-    'draft_created':'Подготовлен черновик','document_signed':'Подписан документ','search':'Поиск операций'
+    'document_signed':'Подписан документ'
   };
   return labels[event] || event;
 }
@@ -137,11 +142,11 @@ function renderView() {
     const documents = state.documents.filter(d=>d.status==='pending');
     if (documents.length) html += `<article class="panel"><div class="section-head"><h2>Ожидают подписи</h2>${link('Документы','documents')}</div><div class="doc-list">${documentRows(documents.slice(0,2))}</div></article>`;
   } else if (page==='operations') {
-    html = `<article class="panel"><div class="section-head"><h2>История по счёту</h2></div><div class="list-tools"><label class="filter">${icon('search')}<input id="op-search" value="${escapeHtml(searchText)}" placeholder="Контрагент или назначение" aria-label="Найти операции"></label></div><div class="list-tools">${[['all','Все'],['in','Поступления'],['out','Списания']].map(([value,label])=>`<button class="chip" data-filter="${value}" aria-pressed="${value===filterDirection}">${label}</button>`).join('')}</div><div class="operation-list" id="filtered-list">${rows(listTransactions())}</div></article>`;
+    html = `<article class="panel"><div class="section-head"><h2>История по счёту</h2></div><div class="list-tools"><label class="filter">${icon('search')}<input id="op-search" value="${escapeHtml(searchText)}" placeholder="Контрагент или назначение" aria-label="Найти операции"></label></div><div class="list-tools">${[['all','Все'],['in','Поступления'],['out','Списания']].map(([value,label])=>`<button class="chip" data-filter="${value}" aria-pressed="${value===filterDirection}">${label}</button>`).join('')}</div><div class="operation-list" id="filtered-list">${rows(listTransactions(), Boolean(searchText.trim()) || filterDirection!=='all')}</div></article>`;
   } else if (page==='documents') {
     html = `<article class="panel"><div class="section-head"><h2>Документы компании</h2></div><div class="doc-list">${documentRows(state.documents)}</div></article>`;
   } else {
-    html = `<article class="panel"><div class="section-head"><h2>События сессии</h2></div><div class="audit-list">${state.audit.map(a=>`<details class="audit-entry"><summary>${icon('journal')}<span>${escapeHtml(auditName(a.event))}</span><time>${escapeHtml(new Date(a.time).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))}</time></summary><pre>${escapeHtml(JSON.stringify(a.details,null,2))}</pre></details>`).join('') || '<p class="empty">Здесь появятся обращения помощника, подтверждения платежей и подписи документов.</p>'}</div></article>`;
+    html = `<article class="panel"><div class="section-head"><h2>События сессии</h2></div><div class="audit-list">${state.audit.map(a=>`<details class="audit-entry"><summary>${icon('journal')}<span>${escapeHtml(auditName(a.event))}</span><time>${escapeHtml(eventTime(a.time,true))}</time></summary><pre>${escapeHtml(JSON.stringify(a.details,null,2))}</pre></details>`).join('') || '<p class="empty">Здесь появятся обращения помощника, подтверждения платежей и подписи документов.</p>'}</div></article>`;
   }
   $('#workspace-view').innerHTML = html;
   $('#workspace-view').setAttribute('aria-busy','false');
@@ -157,13 +162,41 @@ function assistantGraphic() {
 function detailRows(pairs) {
   return `<dl class="detail-data">${pairs.map(([label,value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl>`;
 }
+function evidenceCard(title, pairs, source) {
+  const values = pairs.filter(([, value]) => value !== undefined && value !== null && value !== '');
+  if (!values.length) return '';
+  if (source) values.push(['Источник',source]);
+  return `<details class="evidence-card"><summary>${escapeHtml(title)}</summary>${detailRows(values)}</details>`;
+}
+function replyEvidence(message) {
+  const cards = [];
+  const amount = (value,currency) => Number.isSafeInteger(value) ? `${money(value)} ${currency || state.currency}` : null;
+  const tx = message.transaction;
+  if (tx) {
+    cards.push(evidenceCard('Данные операции', [
+      ['Контрагент',tx.counterparty], ['Дата',tx.date && dateText(tx.date)],
+      ['Сумма',amount(tx.amount,tx.currency)], ['Назначение',tx.purpose], ['Номер операции',tx.id]
+    ],tx.source || message.source));
+  }
+  const f = message.forecast;
+  if (f) {
+    cards.push(evidenceCard('Расчёт прогноза', [
+      ['По дату',f.through && dateText(f.through)], ['Баланс',amount(f.balance,f.currency)],
+      ['Обязательства',amount(f.scheduled,f.currency)], ['Остаток',amount(f.remaining,f.currency)],
+      ['Допущение',f.assumption], ['Пробелы в данных',f.missing]
+    ],f.source || message.source));
+  }
+  return cards.join('');
+}
 function draftView(d) {
   const pending = state.draft?.id===d.id && state.draft?.status==='pending';
   return `<div class="draft"><strong>${pending?'Черновик платежа':'Реквизиты черновика'}</strong><div class="money">${money(d.amount)} ${escapeHtml(state.currency)}</div>${detailRows([['Получатель',d.counterparty],['Счёт',d.account],['Назначение',d.purpose]])}${pending ? `<div class="actions"><button class="primary" data-decision="yes" data-id="${escapeHtml(d.id)}">Подтвердить</button><button class="plain" data-decision="no" data-id="${escapeHtml(d.id)}">Отменить</button></div>` : ''}</div>`;
 }
 function renderChat(scroll = false) {
   if (!state) return;
-  $('#model-status').innerHTML = `<span class="state-dot"></span>${state.llm?'OpenRouter':'Локальный деморежим'}`;
+  $('#model-status').innerHTML = `<span class="state-dot ${state.llm ? '' : 'offline'}"></span>${state.llm ? 'OpenRouter' : 'Чат недоступен'}`;
+  $('#chat-unavailable').hidden = state.llm;
+  $('#keyboard-hint').hidden = !state.llm;
   const convo = $('#conversation');
   const previous = convo.scrollTop;
   const draft = state.draft;
@@ -171,10 +204,10 @@ function renderChat(scroll = false) {
   const lastDraftIndex = messages.reduce((last,m,i) => m.draft?.id === draft?.id && m.draft ? i : last,-1);
   let contents = messages.map((m,i)=>{
     const hasExplanation = m.steps?.length || m.source;
-    return `<div class="message ${m.role==='user'?'user':'agent'}">${m.role!=='user' && /(?:демоплатёж исполнен|платёж подтверждён|платёж выполнен|платёж отправлен)/i.test(m.text)?`<span class="payment-result">${icon('check')}</span>`:''}<p>${escapeHtml(m.text)}</p>${m.draft && (m.draft.id!==draft?.id || i===lastDraftIndex) ? draftView(m.draft):''}${hasExplanation?`<details><summary>Источники и шаги</summary>${m.steps?.length?`<ol>${m.steps.map(s=>`<li>${escapeHtml(s)}</li>`).join('')}</ol>`:''}${m.source?`<p>${escapeHtml(m.source)}</p>`:''}</details>`:''}</div>`;
+    return `<div class="message ${m.role==='user'?'user':'agent'}">${m.role==='assistant' && m.draft?.status==='confirmed'?`<span class="payment-result">${icon('check')}</span>`:''}<p>${escapeHtml(m.text)}</p>${m.role==='assistant' ? replyEvidence(m) : ''}${m.draft && (m.draft.id!==draft?.id || i===lastDraftIndex) ? draftView(m.draft.id===draft?.id ? draft : m.draft):''}${hasExplanation?`<details><summary>Источники и шаги</summary>${m.steps?.length?`<ol>${m.steps.map(s=>`<li>${escapeHtml(s)}</li>`).join('')}</ol>`:''}${m.source?`<p>${escapeHtml(m.source)}</p>`:''}</details>`:''}</div>`;
   }).join('');
   if (draft?.status==='pending' && lastDraftIndex<0) contents += draftView(draft);
-  if (!contents) contents = `<div class="welcome">${assistantGraphic()}<h3>Чем помочь?</h3><p>Найду операцию, подготовлю платёж или рассчитаю остаток на счёте.</p></div><div class="quick">${quickActions.map(([i,label,prompt])=>`<button data-prompt="${escapeHtml(prompt)}">${icon(i)}<span>${label}</span><span class="trailing">${icon('chev')}</span></button>`).join('')}</div>`;
+  if (!contents) contents = `<div class="welcome">${assistantGraphic()}<h3>${state.llm ? 'Чем помочь?' : 'Чат с помощником'}</h3><p>${state.llm ? 'Задайте вопрос о счёте или выберите действие.' : 'Операции, документы и прогноз доступны в рабочем пространстве.'}</p></div><div class="quick">${quickActions.map(([i,label,prompt])=>`<button data-prompt="${escapeHtml(prompt)}">${icon(i)}<span>${label}</span><span class="trailing">${icon('chev')}</span></button>`).join('')}</div>`;
   if (pendingText) contents += `<div class="message user"><p>${escapeHtml(pendingText)}</p></div><p class="typing">Помощник обрабатывает запрос…</p>`;
   convo.innerHTML = contents;
   convo.scrollTop = scroll ? convo.scrollHeight : previous;
@@ -186,12 +219,17 @@ function render(scroll = false) {
   const dateNow = bankDate().toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'});
   $('#today').innerHTML = `${icon('calendar')}<span>${escapeHtml(dateNow)}</span>`;
   $('#business').textContent = state.business;
+  $('#account-caption').textContent = `Счёт в ${state.currency}`;
   renderView();
   renderChat(scroll);
 }
 function setDisabled() {
-  $('#send').disabled = busy || !state;
-  document.querySelectorAll('[data-decision],[data-prompt],[data-sign]').forEach(button=>button.disabled=busy);
+  const chatEnabled = state?.llm === true;
+  $('#chat-input').disabled = !chatEnabled;
+  $('#chat-input').placeholder = chatEnabled ? 'Напишите сообщение…' : 'Ввод недоступен';
+  $('#send').disabled = !chatEnabled || busy;
+  document.querySelectorAll('[data-prompt]').forEach(button => button.disabled = !chatEnabled || busy);
+  document.querySelectorAll('[data-decision],[data-sign]').forEach(button => button.disabled = busy);
 }
 function notice(message,retry = false) {
   const n = $('#notice');
@@ -243,12 +281,12 @@ async function mutate(path,payload,{display='',done} = {}) {
 }
 function send(text) {
   const message = text.trim();
-  if (!message || !state || busy) return;
+  if (!message || !state?.llm || busy) return;
   return mutate('/api/chat',{message,displayed_draft_id:state.draft?.status==='pending' ? state.draft.id : null},{display:message});
 }
 function focusAssistant() {
   $('#assistant').scrollIntoView({block:'nearest'});
-  $('#chat-input').focus({preventScroll:true});
+  $(state?.llm ? '#chat-input' : '#assistant').focus({preventScroll:true});
 }
 function showDialog(html) {
   const dialog = $('#detail');
@@ -267,14 +305,14 @@ function openDocument(id,stage='review') {
   const review = stage==='review';
   const title = signed ? 'Подписанный документ' : review ? 'Просмотр документа' : 'Подтверждение подписи';
   const actions = signed ? '<button class="plain" data-action="close">Закрыть</button>' : review ? '<button class="primary" data-action="review-sign">Перейти к подписи</button><button class="plain" data-action="close">Закрыть</button>' : '<button class="primary" data-sign="confirm">Подписать в демо-среде</button><button class="plain" data-action="close">Отмена</button>';
-  const receipt = doc.receipt ? `<details class="receipt"><summary>Квитанция о подписи</summary>${detailRows([['Время (Минск)',new Date(doc.receipt.signed_at).toLocaleString('ru-RU',{timeZone:'Europe/Minsk'})],['Документ',doc.number],['SHA-256',doc.receipt.sha256]])}</details>` : '';
+  const receipt = doc.receipt ? `<details class="receipt"><summary>Квитанция о подписи</summary>${detailRows([['Время (' + (state.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone) + ')',eventTime(doc.receipt.signed_at)],['Документ',doc.number],['SHA-256',doc.receipt.sha256]])}</details>` : '';
   showDialog(`${modalHead(title)}<h3>${escapeHtml(doc.title)}</h3><p class="row-meta">${escapeHtml(doc.number)} · ${escapeHtml(dateText(doc.date))}</p><div class="paper-body">${escapeHtml(doc.body)}</div>${signed ? `<span class="stamp">${icon('tick')}Подписан</span><p class="row-meta">${escapeHtml(dateText(doc.signed_at))} · Демо-подпись</p>${receipt}` : !review ? '<p class="sign-note">Подтвердите подпись этой версии документа. Сервис запишет ваше решение в журнал. Это учебная подпись без юридической силы.</p>' : ''}<p class="inline-error" id="dialog-error" role="alert" hidden></p><div class="actions">${actions}</div>`);
 }
 function openOperation(id) {
   const t = state.transactions.find(t=>t.id===id);
   if (!t) return;
   activeDialog = null;
-  showDialog(`${modalHead('Детали операции')}<div class="money metric-value">${t.direction==='in'?'+':'−'}${money(t.amount)} <small>${escapeHtml(state.currency)}</small></div>${detailRows([['Контрагент',t.counterparty],['Дата',dateText(t.date)],['Направление',t.direction==='in'?'Поступление':'Списание'],['Назначение',t.purpose],['Счёт',t.account],['Источник','API операций демо-банка']])}<button class="plain" data-action="close">Закрыть</button>`);
+  showDialog(`${modalHead('Детали операции')}<div class="money metric-value">${t.direction==='in'?'+':'−'}${money(t.amount)} <small>${escapeHtml(state.currency)}</small></div>${detailRows([['Контрагент',t.counterparty],['Дата',dateText(t.date)],['Направление',t.direction==='in'?'Поступление':'Списание'],['Назначение',t.purpose],['Счёт',t.account],['Номер операции',t.id]])}<button class="plain" data-action="close">Закрыть</button>`);
 }
 $('#detail').setAttribute('aria-labelledby','modal-title');
 $('#detail').addEventListener('close',()=>{activeDialog=null;});
@@ -284,7 +322,7 @@ $('#chat-input').addEventListener('keydown',e=>{if (e.key==='Enter' && !e.shiftK
 document.addEventListener('input',e=>{
   if (e.target.id==='op-search') {
     searchText = e.target.value;
-    $('#filtered-list').innerHTML = rows(listTransactions());
+    $('#filtered-list').innerHTML = rows(listTransactions(), Boolean(searchText.trim()) || filterDirection!=='all');
   }
 });
 document.addEventListener('click',e=>{

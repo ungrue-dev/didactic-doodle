@@ -73,7 +73,15 @@ class TestHosted(unittest.TestCase):
         factory.start()
         self.addCleanup(factory.stop)
 
-    def test_signed_document_and_conversation_survive_cold_start(self):
+    @patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"})
+    @patch("dialogue.run_turn", side_effect=[
+        {"role": "assistant", "content": None, "tool_calls": [{
+            "id": "balance", "type": "function", "function": {"name": "get_account", "arguments": "{}"},
+        }]},
+        {"role": "assistant", "content": "На счёте 3 000 BYN."},
+        {"role": "assistant", "content": "Чем помочь?"},
+    ])
+    def test_signed_document_and_conversation_survive_cold_start(self, model):
         with worker() as initial:
             status, headers, state = request(initial, "/api/index?route=/api/state")
             self.assertEqual(status, 200)
@@ -87,7 +95,11 @@ class TestHosted(unittest.TestCase):
             self.assertEqual(state["documents"][0]["status"], "signed")
             status, _, chat = request(initial, "/api/chat", {"message": "Какой баланс?"}, session)
             self.assertEqual(status, 200)
-            self.assertTrue(chat["messages"])
+            self.assertEqual(chat["messages"][-1]["text"], "На счёте 3 000 BYN.")
+            self.assertEqual(chat["messages"][-1]["engine"], "openrouter")
+            tool_result = model.call_args.args[0][-1]
+            self.assertEqual(tool_result["tool_call_id"], "balance")
+            self.assertEqual(json.loads(tool_result["content"])["balance"], chat["balance"])
         with worker() as restarted:
             status, headers, recovered = request(restarted, "/api/state", cookie=session)
             self.assertEqual(status, 200)
@@ -97,6 +109,7 @@ class TestHosted(unittest.TestCase):
             status, _, error = request(restarted, "/api/chat", {"message": "Привет"}, session)
             self.assertEqual(status, 409)
             self.assertIn("Обновите", error["error"])
+            self.assertEqual(model.call_count, 3)
             self.assertEqual(request(restarted, "/api/state", cookie=session)[2], recovered)
 
     def test_html_embedding_policy_and_expired_cookie(self):

@@ -1,4 +1,4 @@
-"""SQLite-backed simulator. Monetary values are integer kopecks in BYN."""
+"""SQLite-backed simulator. Monetary values use integer minor currency units."""
 
 import calendar
 import json
@@ -9,22 +9,21 @@ from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from catalog import DEFAULT_CATALOG, MAX_AMOUNT, read_catalog
+
 
 class BankError(ValueError):
     """Bank rejection suitable for display in the demo."""
 
 
-_PARTNERS = {
-    "Линия": "DEMO-BY-LINE-01",
-    "Маяк": "DEMO-BY-MAYAK-02",
-    "Форма": "DEMO-BY-FORMA-03",
-    "Клевер": "DEMO-BY-KLEVER-04",
-}
-
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS businesses (
     session TEXT PRIMARY KEY,
     balance INTEGER NOT NULL CHECK (balance >= 0)
+);
+CREATE TABLE IF NOT EXISTS business_profiles (
+    session TEXT PRIMARY KEY REFERENCES businesses(session),
+    profile TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS payments (
     seq INTEGER PRIMARY KEY,
@@ -65,8 +64,8 @@ _PAYMENT_FIELDS = "id,date,counterparty,account,amount,purpose,direction"
 _DRAFT_FIELDS = "id,counterparty,account,amount,purpose,status,source_id"
 
 
-def _today():
-    return datetime.now(ZoneInfo("Europe/Minsk")).date()
+def _today(timezone_name):
+    return datetime.now(ZoneInfo(timezone_name)).date()
 
 
 def _timestamp():
@@ -84,36 +83,40 @@ def _record(db, sid, event, details):
     )
 
 
-def _seed(db, sid):
-    db.execute("INSERT INTO businesses VALUES(?,300000)", (sid,))
-    today = _today()
-    rows = [
-        # Days ago, partner, amount in kopecks, purpose, direction.
-        (14, "Линия", 45000, "Оплата предыдущей поставки", "out"),
-        (10, "Маяк", 92000, "Аренда мастерской", "out"),
-        (7, "Клевер", 184000, "Оплата заказа", "in"),
-        (4, "Форма", 16500, "Упаковка для заказов", "out"),
-        (2, "Линия", 48000, "Оплата поставки", "out"),
-        (1, "Клевер", 72000, "Оплата заказа", "in"),
-    ]
+def _store_profile(db, sid, catalog):
+    profile = {key: catalog[key] for key in ("business", "currency", "timezone", "counterparties", "scheduled", "documents")}
+    db.execute("INSERT INTO business_profiles(session,profile) VALUES(?,?)",
+               (sid, json.dumps(profile, ensure_ascii=False)))
+    return profile
+
+
+def _seed(db, sid, catalog):
+    db.execute("INSERT INTO businesses(session,balance) VALUES(?,?)", (sid, catalog["balance"]))
+    today = _today(catalog["timezone"])
+    accounts = {p["name"]: p["account"] for p in catalog["counterparties"]}
+    payments = []
+    for row in catalog["transactions"]:
+        day = row["date"] if "date" in row else (today - timedelta(days=row["days_ago"])).isoformat()
+        payments.append((sid, row["id"], day, row["counterparty"], accounts[row["counterparty"]],
+                         row["amount"], row["purpose"], row["direction"]))
     db.executemany(
         "INSERT INTO payments(session,id,date,counterparty,account,amount,purpose,direction)"
-        " VALUES(?,?,?,?,?,?,?,?)",
-        [(sid, f"DEMO-OP-{i:03d}", (today - timedelta(days=days)).isoformat(),
-          name, _PARTNERS[name], amount, purpose, direction)
-         for i, (days, name, amount, purpose, direction) in enumerate(rows, start=1)],
+        " VALUES(?,?,?,?,?,?,?,?)", payments,
     )
 
 
-def _scheduled(today):
+def _scheduled(rules, today):
     last_day = calendar.monthrange(today.year, today.month)[1]
-    return [
-        {"date": today.replace(day=last_day).isoformat(), "counterparty": name,
-         "amount": amount, "purpose": purpose}
-        for name, amount, purpose in (
-            ("Маяк", 120000, "Аренда мастерской"), ("Линия", 100000, "Поставка материалов"),
-        )
-    ]
+    result = []
+    for rule in rules:
+        if "date" in rule:
+            due = rule["date"]
+        else:
+            day = rule["day_of_month"]
+            due = today.replace(day=last_day if day == "last" else min(day, last_day)).isoformat()
+        result.append({"date": due, "counterparty": rule["counterparty"], "amount": rule["amount"],
+                       "purpose": rule["purpose"]})
+    return result
 
 
 def _parse_date(value):
@@ -146,16 +149,27 @@ class Bank:
             db = self._db
             db.execute("BEGIN IMMEDIATE")
             try:
-                if db.execute("SELECT 1 FROM businesses WHERE session=?", (sid,)).fetchone() is None:
-                    _seed(db, sid)
-                yield db
+                saved = db.execute("SELECT profile FROM business_profiles WHERE session=?", (sid,)).fetchone()
+                if saved is not None:
+                    profile = json.loads(saved["profile"])
+                else:
+                    legacy = db.execute("SELECT 1 FROM businesses WHERE session=?", (sid,)).fetchone()
+                    catalog = read_catalog(DEFAULT_CATALOG if legacy else None)
+                    if not legacy:
+                        _seed(db, sid, catalog)
+                    profile = _store_profile(db, sid, catalog)
+                yield db, profile
                 db.commit()
             except BaseException:
                 db.rollback()
                 raise
 
+    def document_seed(self, sid):
+        with self._transaction(sid) as (_, profile):
+            return profile["documents"]
+
     def snapshot(self, sid):
-        with self._transaction(sid) as db:
+        with self._transaction(sid) as (db, profile):
             balance = db.execute("SELECT balance FROM businesses WHERE session=?", (sid,)).fetchone()[0]
             transactions = db.execute(
                 f"SELECT {_PAYMENT_FIELDS} FROM payments WHERE session=? ORDER BY date DESC, seq DESC",
@@ -164,10 +178,12 @@ class Bank:
             pending = db.execute(
                 f"SELECT {_DRAFT_FIELDS} FROM drafts WHERE session=? AND status='pending'", (sid,),
             ).fetchone()
+            today = _today(profile["timezone"])
             return {
-                "business": "Бюро Север", "currency": "BYN", "balance": balance,
-                "scheduled": _scheduled(_today()), "transactions": [dict(row) for row in transactions],
-                "counterparties": [{"name": n, "account": a} for n, a in _PARTNERS.items()],
+                "business": profile["business"], "currency": profile["currency"], "balance": balance,
+                "timezone": profile["timezone"], "as_of": today.isoformat(),
+                "scheduled": _scheduled(profile["scheduled"], today), "transactions": [dict(row) for row in transactions],
+                "counterparties": profile["counterparties"],
                 "draft": dict(pending) if pending else None,
             }
 
@@ -183,7 +199,7 @@ class Bank:
         if end:
             criteria.append("date<=?")
             params.append(end)
-        with self._transaction(sid) as db:
+        with self._transaction(sid) as (db, profile):
             rows = db.execute(
                 f"SELECT {_PAYMENT_FIELDS} FROM payments WHERE " + " AND ".join(criteria)
                 + " ORDER BY date DESC, seq DESC", params,
@@ -197,15 +213,16 @@ class Bank:
 
     def create_draft(self, sid, counterparty, amount, purpose, source_id=None, request_id=None):
         needle = counterparty.strip().casefold() if isinstance(counterparty, str) else ""
-        name = next((p for p in _PARTNERS if p.casefold() == needle), None)
-        if not name:
-            raise BankError("Выберите получателя из демо-справочника: " + ", ".join(_PARTNERS) + ".")
-        if type(amount) is not int or not 0 < amount <= 999999999999:
-            raise BankError("Введите положительную сумму в BYN с точностью до двух знаков после запятой.")
+        if type(amount) is not int or not 0 < amount <= MAX_AMOUNT:
+            raise BankError("Введите положительную сумму с точностью до двух знаков после запятой.")
         if not isinstance(purpose, str) or not 1 <= len(purpose.strip()) <= 500:
             raise BankError("Укажите назначение платежа длиной до 500 символов.")
         purpose = purpose.strip()
-        with self._transaction(sid) as db:
+        with self._transaction(sid) as (db, profile):
+            partner = next((p for p in profile["counterparties"] if p["name"].casefold() == needle), None)
+            if partner is None:
+                raise BankError("Выберите получателя из справочника контрагентов.")
+            name = partner["name"]
             if source_id is not None:
                 source = db.execute(
                     "SELECT counterparty,amount,purpose FROM payments WHERE session=? AND id=? AND direction='out'",
@@ -234,7 +251,7 @@ class Bank:
                 db.execute("UPDATE drafts SET status='cancelled' WHERE id=?", (pending["id"],))
                 _record(db, sid, "draft.superseded", {"draft_id": pending["id"]})
             draft = {
-                "id": _new_id("draft"), "counterparty": name, "account": _PARTNERS[name],
+                "id": _new_id("draft"), "counterparty": name, "account": partner["account"],
                 "amount": amount, "purpose": purpose, "status": "pending", "source_id": source_id,
             }
             db.execute(
@@ -249,7 +266,7 @@ class Bank:
         if type(confirm) is not bool:
             raise BankError("Подтвердите или отмените конкретный черновик.")
         target = "confirmed" if confirm else "cancelled"
-        with self._transaction(sid) as db:
+        with self._transaction(sid) as (db, profile):
             row = db.execute(
                 f"SELECT {_DRAFT_FIELDS} FROM drafts WHERE session=? AND id=?", (sid, draft_id),
             ).fetchone()
@@ -272,11 +289,11 @@ class Bank:
                 db.execute(
                     "INSERT INTO payments(session,id,date,counterparty,account,amount,purpose,direction)"
                     " VALUES(:sid,:payment_id,:date,:counterparty,:account,:amount,:purpose,'out')",
-                    {**draft, "sid": sid, "payment_id": payment_id, "date": _today().isoformat()},
+                    {**draft, "sid": sid, "payment_id": payment_id, "date": _today(profile["timezone"]).isoformat()},
                 )
                 _record(db, sid, "payment.executed", {
                     "draft_id": draft_id, "payment_id": payment_id, "amount": draft["amount"],
-                    "currency": "BYN", "counterparty": draft["counterparty"],
+                    "currency": profile["currency"], "counterparty": draft["counterparty"],
                 })
             else:
                 _record(db, sid, "draft.cancelled", {"draft_id": draft_id, "cancelled_by": "user"})
@@ -285,10 +302,10 @@ class Bank:
             return draft
 
     def record(self, sid, event, details):
-        with self._transaction(sid) as db:
+        with self._transaction(sid) as (db, profile):
             _record(db, sid, event, details)
 
     def audit(self, sid):
-        with self._transaction(sid) as db:
+        with self._transaction(sid) as (db, profile):
             rows = db.execute("SELECT id,time,event,details FROM events WHERE session=? ORDER BY id DESC", (sid,))
             return [{**dict(row), "details": json.loads(row["details"])} for row in rows]

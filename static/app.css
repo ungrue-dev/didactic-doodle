@@ -193,3 +193,11 @@ dialog::backdrop { background:#162b2290 }
 .scheduled-item small { color:var(--muted); font-size:12px; grid-column:1/-1 }
 .scheduled-item span { font-variant-numeric:tabular-nums }
 @media(max-width:460px){.host-name::after{content:"· Прототип";font-size:10px;font-weight:450;color:var(--muted)}}
+.state-dot.offline { background:#7b8780 }
+.chat-unavailable { color:var(--muted); font-size:12px; line-height:1.5; padding:0 2px 8px }
+#keyboard-hint[hidden]+.send { margin-left:auto }
+#chat-input:disabled,.quick button:disabled,.send:disabled { cursor:default }
+.quick button:disabled:hover { background:#fafcf9; border-color:var(--line) }
+.message .evidence-card { padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#f7f9f6; color:var(--ink) }
+.evidence-card .detail-data { margin:9px 0 0; gap:5px }
+.evidence-card .detail-data div { grid-template-columns:minmax(0,.8fr) minmax(0,1.3fr); gap:8px; font-size:12px }

@@ -9,18 +9,18 @@ import secrets
 import sqlite3
 import threading
 from contextlib import closing
-from datetime import datetime
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
 
 from bank import Bank, BankError
 from bank_service import open_bank_service
+from catalog import CatalogError
 from dialogue import respond
 from documents import DocumentError, Documents
+from openrouter_client import is_configured
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
@@ -90,7 +90,7 @@ class SessionBackend:
         data_dir.mkdir(parents=True, exist_ok=True)
         self.store = Conversations(data_dir / "conversations.sqlite3")
         self.bank = Bank(data_dir / "bank.sqlite3")
-        self.documents = Documents(data_dir / "documents.sqlite3")
+        self.documents = Documents(data_dir / "documents.sqlite3", self.bank.document_seed)
         self.service = open_bank_service(self.bank)
         self.turn_locks = [threading.RLock() for _ in range(128)]
 
@@ -109,10 +109,10 @@ class SessionBackend:
     def state(self, sid):
         events = [*self.bank.audit(sid), *self.documents.audit(sid)]
         events.sort(key=lambda item: item["time"], reverse=True)
-        return {**self.bank.snapshot(sid), "as_of": datetime.now(ZoneInfo("Europe/Minsk")).date().isoformat(),
+        return {**self.bank.snapshot(sid),
                 "documents": self.documents.list(sid),
                 "audit": events, "messages": self.store.history(sid),
-                "llm": bool(os.getenv("OPENROUTER_API_KEY", "").strip())}
+                "llm": is_configured()}
 
     def handle_action(self, sid, path, body):
         if path == "/api/chat":
@@ -121,7 +121,8 @@ class SessionBackend:
             if shown is not None and (not isinstance(shown, str) or len(shown) > 160):
                 raise InputError("Проверьте выбранный черновик.")
             reply, context = respond(self.service.client, sid, message, self.store.context(sid),
-                                     displayed_draft_id=shown)
+                                     displayed_draft_id=shown, list_documents=self.documents.list,
+                                     history=self.store.history(sid))
             self.store.append(sid, message, reply, context)
         elif path == "/api/decision":
             draft_id = required_string(body, "draft_id", 160)
@@ -259,6 +260,8 @@ class Handler(BaseHTTPRequestHandler):
             self.serve()
         except (InputError, DocumentError) as err:
             self.send_json(err.status_code, {"error": str(err)})
+        except CatalogError as err:
+            self.send_json(503, {"error": str(err)})
         except BankError as err:
             self.send_json(getattr(err, "status_code", HTTPStatus.CONFLICT), {"error": str(err)})
         except (ConnectionResetError, BrokenPipeError):

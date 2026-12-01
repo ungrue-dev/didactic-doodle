@@ -1,140 +1,129 @@
+import json
 import os
-import sqlite3
 import unittest
 from unittest.mock import patch
 
-from bank import Bank
+from bank import Bank, BankError
 from dialogue import respond
 from openrouter_client import OpenRouterError
+
+
+def say(text):
+    return {"role": "assistant", "content": text}
+
+
+def invoke(name, **args):
+    return {"role": "assistant", "content": None, "tool_calls": [
+        {"id": "call-" + name, "type": "function",
+         "function": {"name": name, "arguments": json.dumps(args)}}]}
 
 
 class AgentTest(unittest.TestCase):
     def setUp(self):
         self.bank = Bank(":memory:")
         self.addCleanup(self.bank.close)
-        env = patch.dict(os.environ, {"OPENROUTER_API_KEY": ""})
-        env.start()
-        self.addCleanup(env.stop)
         self.state = {}
+        self.sid = "demo"
 
-    def send(self, message, draft=None):
-        answer, self.state = respond(self.bank, "demo", message, self.state, displayed_draft_id=draft)
-        return answer
+    def turn(self, raw, *replies, **options):
+        with patch("dialogue.run_turn", side_effect=replies) as llm:
+            answer, self.state = respond(self.bank, self.sid, raw, self.state, **options)
+        self.assertEqual(llm.call_count, len(replies))
+        return answer, llm
 
-    def test_find_repeat_confirm_once(self):
-        self.assertIn("Уточните контрагента", self.send("Найди последний платёж поставщику")["text"])
-        result = self.send("Линии")
-        self.assertEqual(result["transaction"]["amount"], 48000)
-        self.assertIn("API", result["source"])
-        draft = self.send("Повтори его")["draft"]
-        self.assertEqual(draft["source_id"], result["transaction"]["id"])
-        self.assertTrue(all(str(draft[k]) in self.state["last"]["text"] for k in ("account", "purpose", "counterparty")))
-        for text, displayed in [("", draft["id"]), ("конечно", draft["id"]), ("да", None), ("да", "other")]:
-            self.send(text, displayed)
-            self.assertEqual(self.bank.snapshot("demo")["balance"], 300000)
-        self.assertEqual(self.send("Да",draft["id"])["draft"]["status"], "confirmed")
-        self.send("Да", draft["id"])
-        self.assertEqual(self.bank.snapshot("demo")["balance"], 252000)
-        self.assertEqual(sum(log["event"] == "payment.executed" for log in self.bank.audit("demo")), 1)
+    def test_freeform_search_and_repeat(self):
+        snap = self.bank.snapshot(self.sid)
+        tx = next(row for row in snap["transactions"] if row["direction"] == "out")
+        self.turn("Сверим вчерашнюю отгрузку?", say("Как называется поставщик?"))
+        answer, llm = self.turn(tx["counterparty"],
+                                invoke("search_payments", counterparty=tx["counterparty"]), say("Вот найденная оплата."))
+        self.assertIn("Как называется поставщик?", str(llm.call_args_list[0]))
+        self.assertEqual(answer["transaction"]["id"], tx["id"])
+        self.assertEqual(json.loads(llm.call_args.args[0][-1]["content"])["transaction"], tx)
+        self.assertIn("API поиска операций", answer["source"])
+        self.assertIn({"tool": "search_payments", "success": True},
+                      [e["details"] for e in self.bank.audit(self.sid) if e["event"] == "assistant.tool"])
+        self.turn("Ещё один такой же", invoke("prepare_repeat", source_id=tx["id"]), say("Проверьте повтор."))
+        draft = self.state["last"]["draft"]
+        self.assertEqual(draft["source_id"], tx["id"])
+        for shown in [None, "stale"]:
+            self.turn("Да", displayed_draft_id=shown)
+            self.assertEqual(self.bank.snapshot(self.sid)["balance"], snap["balance"])
+        done, _ = self.turn("Да", displayed_draft_id=draft["id"])
+        self.assertEqual(done["draft"]["status"], "confirmed")
+        self.assertEqual(self.bank.snapshot(self.sid)["balance"], snap["balance"] - draft["amount"])
+        self.turn("Да", displayed_draft_id=draft["id"])
+        self.assertEqual(self.bank.snapshot(self.sid)["balance"], snap["balance"] - draft["amount"])
 
-    def test_decline_and_forecast_explain(self):
-        draft = self.send("Повтори последний платёж Маяку")["draft"]
-        self.assertEqual(self.send("нет", draft["id"])["draft"]["status"], "cancelled")
-        answer = self.send("Хватит ли денег до конца месяца?")
-        self.assertEqual(answer["forecast"]["remaining"], 80000)
-        for word in ("800 BYN", "2 200 BYN", "3 000 BYN", "Предполагаю"):
-            self.assertIn(word, answer["text"])
-        self.assertIn("Вычел", self.send("Почему ты так решил?")["text"])
+    def test_clarification_yes_goes_to_model(self):
+        answer, _ = self.turn("да", say("Проверю указанную дату."))
+        self.assertEqual(answer["engine"], "openrouter")
 
-    def test_new_payment_validation(self):
-        self.assertIn("контрагента", self.send("Переведи денег")["text"])
-        self.assertIn("сумму", self.send("Клевер")["text"])
-        self.assertIn("больше нуля", self.send("-8")["text"])
-        draft = self.send("1 212,50 BYN")["draft"]
-        self.assertEqual((draft["amount"], draft["counterparty"]), (121250, "Клевер"))
+    def test_forecast(self):
+        answer, llm = self.turn("Тонкий лёд под ногами или дотянем?", invoke("get_forecast"), say("Хватит на плановые расходы."))
+        result = json.loads(llm.call_args.args[0][-1]["content"])
+        self.assertEqual(result["balance"] - sum(r["amount"] for r in result["items"]), answer["forecast"]["remaining"])
+        self.assertEqual(answer["forecast"]["through"], result["through"])
+        explanation, prompt = self.turn("Откуда такая уверенность?", say("В расчёте только известные списания."))
+        self.assertIn("forecast", str(prompt.call_args))
+        self.assertIn("известные", explanation["text"])
 
-    def test_period_change_after_empty_search(self):
-        first = self.send("Найди платёж Линии за 2001-01-01")
-        self.assertIn("не найдены", first["text"])
-        date = self.bank.search("demo", "Линия")[0]["date"]
-        self.assertEqual(self.send(date)["transaction"]["amount"], 48000)
+    def test_arbitrary_counterparty_currency_and_clarification(self):
+        snapshot = self.bank.snapshot(self.sid)
+        snapshot.update(currency="EUR", counterparties=[{"name":"Kite Studio","account":"SYN-77"}])
+        args = dict(counterparty="Kite Studio", amount=6700, currency="EUR", purpose="Бумага")
+        with patch.object(self.bank, "snapshot", return_value=snapshot), patch.object(self.bank, "create_draft") as save:
+            save.return_value = {"id":"d", **args, "account":"SYN-77", "status":"pending"}
+            for raw in ("Подготовь 67", "Kite Studio — 67 или 68"):
+                result, llm = self.turn(raw, invoke("prepare_payment", **args), say("Уточните реквизиты."))
+                self.assertIn("error", json.loads(llm.call_args.args[0][-1]["content"]))
+                save.assert_not_called()
+            result, _ = self.turn("Именно 67", invoke("prepare_payment", **args), say("Проверьте черновик."))
+            save.assert_called_once_with(self.sid, counterparty="Kite Studio", amount=6700, purpose="Бумага")
+            self.assertEqual(result["draft"]["account"], "SYN-77")
 
-    def test_absent_partner(self):
-        answer = self.send("Найди платеж «Океан»")
-        self.assertIn("не найдены", answer["text"])
-        self.assertEqual(self.send("Линия")["transaction"]["counterparty"], "Линия")
+    def test_missing_model_and_failure_after_preview_never_commit(self):
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "", "OPEN_ROUTER_API_KEY": ""}):
+            reply, state = respond(self.bank, self.sid, "Что с отгрузкой?", self.state)
+            self.assertEqual(reply["engine"], "unavailable")
+            self.assertIn("OPENROUTER_API_KEY", reply["text"])
+            self.assertEqual(state, {})
+        partner = self.bank.snapshot(self.sid)["counterparties"][0]
+        self.turn(f"Для {partner['name']} 27 за бумагу", invoke("prepare_payment", counterparty=partner["name"],
+                  amount=2700, currency=self.bank.snapshot(self.sid)["currency"], purpose="за бумагу"),
+                  OpenRouterError("Сервис временно недоступен."))
+        self.assertIsNone(self.bank.snapshot(self.sid)["draft"])
 
-    @patch.dict(os.environ, {"OPENROUTER_API_KEY": "demo-test"})
-    @patch("dialogue.complete")
-    def test_model_roles(self, model):
-        model.return_value = '{"intent":"forecast"}'
-        self.assertEqual(self.send("какова ликвидность")["engine"], "openrouter")
-        self.assertEqual(model.call_args.args[0][0]["role"], "system")
-        model.return_value = '{"intent":"pay","counterparty":"Маяк"}'
-        self.assertNotIn("draft", self.send("отправь 3"))
-        model.side_effect = OpenRouterError("Проверьте ключ.")
-        self.assertIn("локально", self.send("Прогноз")["notice"])
-        model.reset_mock()
-        self.send("Да", "wrong")
-        model.assert_not_called()
+    def test_refusal_unknown_tool_and_invented_source(self):
+        result, _ = self.turn("Подпиши за меня", invoke("sign_document", id="123"))
+        self.assertIn("некорректный", result["text"])
+        result, llm = self.turn("Повторить", invoke("prepare_repeat", source_id="made-up"), say("Нужен исходный платёж."))
+        self.assertIn("error", json.loads(llm.call_args.args[0][-1]["content"]))
+        self.assertIsNone(self.bank.snapshot(self.sid)["draft"])
 
-    @patch.dict(os.environ, {"OPENROUTER_API_KEY": "demo-test"})
-    @patch("dialogue.complete", return_value='{"intent":"confirm"}')
-    def test_malformed_model_decision(self, model):
-        draft = self.send("Повтори платеж Линии")["draft"]
-        self.assertEqual(draft["status"], "pending")
-        model.reset_mock()
-        self.send("давайте", draft["id"])
-        self.send("почему", draft["id"])
-        model.assert_not_called()
-        self.assertEqual(self.bank.snapshot("demo")["balance"], 300000)
+    def test_documents_and_history(self):
+        docs = lambda sid: [{"id":"x","title":"Договор","status":"pending","revision":"private-token"}]
+        history = [{"role":"user","text":"Предыдущая реплика"}, {"role":"assistant","text":"Уточните документ."}]
+        reply, llm = self.turn("Как поживает он?", invoke("list_documents"), say("Договор ожидает подписи."),
+                               list_documents=docs, history=history)
+        prompt = llm.call_args.args[0]
+        self.assertIn("Предыдущая реплика", str(prompt))
+        self.assertNotIn("private-token", str(prompt))
+        self.assertEqual("pending", json.loads(prompt[-1]["content"])["documents"][0]["status"])
+        self.assertEqual(reply["source"], "API документов")
 
-    def test_bank_unavailable(self):
-        with patch.object(self.bank, "search", side_effect=sqlite3.OperationalError("locked")):
-            answer = self.send("Найди платёж Линии")
-        self.assertIn("повторите запрос", answer["text"])
+    def test_statement_totals_cover_all_matching_rows(self):
+        incoming = [t for t in self.bank.snapshot(self.sid)["transactions"] if t["direction"] == "in"]
+        self.assertGreater(len(incoming), 1)
+        reply, llm = self.turn("Откуда приходила выручка?", invoke("get_statement", direction="in", limit=1),
+                               say("Рассчитал оборот."))
+        result = json.loads(llm.call_args.args[0][-1]["content"])
+        self.assertEqual(result["totals"]["in"], sum(t["amount"] for t in incoming))
+        self.assertEqual(result["count"], len(incoming))
+        self.assertEqual(len(result["transactions"]), 1)
+        self.assertEqual(reply["source"], "API выписки")
 
-    def test_multiple_candidates_choose_before_drafting(self):
-        reply = self.send("Переведи 5 BYN Линии или Маяку за бумагу")
-        self.assertIn("Какого выбрать?", reply["text"])
-        draft = self.send("Маяк")["draft"]
-        self.assertEqual((draft["amount"], draft["purpose"], draft["counterparty"]), (500, "за бумагу", "Маяк"))
-
-    def test_multiple_amounts_need_clarification(self):
-        self.assertIn("несколько чисел", self.send("Оплати Линии 100 или 150")["text"])
-        self.assertEqual(self.send("150")["draft"]["amount"], 15000)
-
-    def test_exact_repeat_same_day(self):
-        def pay(amount):
-            draft = self.bank.create_draft("demo", "Линия", amount, "За бумагу")
-            self.bank.decide("demo", draft["id"], True)
-        pay(100)
-        shown = self.send("Найди платёж Линии")["transaction"]
-        pay(500)
-        repeat = self.send("Повтори его")["draft"]
-        self.assertEqual((repeat["source_id"], repeat["amount"]), (shown["id"], 100))
-
-    def test_manual_payment_and_preserve_purpose(self):
-        draft = self.send("Переведи 480 Линии за бумагу")["draft"]
-        self.assertEqual((draft["amount"], draft["purpose"]), (48000, "за бумагу"))
-        self.send("Нет", draft["id"])
-        self.assertIn("сумму", self.send("Переведи Линии за бумагу")["text"])
-        self.assertEqual(self.send("480")["draft"]["purpose"], "за бумагу")
-
-    @patch.dict(os.environ, {"OPENROUTER_API_KEY": "demo-test"})
-    @patch("dialogue.complete")
-    def test_documents_are_reviewed_separately(self, model):
-        for phrase in ("Подпиши документ", "Какие документы надо подписать?", "Открой документы"):
-            self.assertIn("раздел «Документы»", self.send(phrase)["text"])
-        model.assert_not_called()
-        self.assertEqual(self.bank.snapshot("demo")["balance"], 300000)
-
-    def test_scaled_amount_needs_full_number(self):
-        for amount in ("5 тысяч", "5 тыс.", "5тыс", "1,5 млн"):
-            with self.subTest(amount=amount):
-                reply = self.send(f"Переведи {amount} Линии за бумагу")
-                self.assertIn("полную сумму", reply["text"])
-                self.assertIsNone(self.bank.snapshot("demo")["draft"])
-        draft = self.send("5 000")["draft"]
-        self.assertEqual((draft["amount"], draft["purpose"], draft["counterparty"]),
-                         (500000, "за бумагу", "Линия"))
+    def test_banking_failure_via_agent(self):
+        with patch.object(self.bank, "search", side_effect=BankError("Сервис поиска временно недоступен.")):
+            reply, _ = self.turn("Поищи", invoke("search_payments", counterparty="Контрагент"))
+        self.assertIn("временно недоступен", reply["text"])

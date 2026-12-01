@@ -5,8 +5,8 @@
   "outputDirectory": "public",
   "functions": {
     "api/index.py": {
-      "includeFiles": "static/index.html",
-      "maxDuration": 60
+      "includeFiles": "{static/index.html,demo/catalog.json,config/*}",
+      "maxDuration": 120
     }
   },
   "rewrites": [
