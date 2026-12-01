@@ -448,6 +448,154 @@
         }
       }
     },
+    "/v1/monthly-cashflow": {
+      "get": {
+        "summary": "Read current Minsk calendar month cash flows in minor units per currency",
+        "description": "One snapshot of open accounts. Actual values end today. Projected closing balances start at the current balance and include open promises, estimated recurring historical expenses and tax by its due date, starting today. Unknown tax is null and omitted from that projection.",
+        "responses": {
+          "200": {
+            "description": "Every local calendar day, including today in both the actual and projected series.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "month",
+                    "start",
+                    "endInclusive",
+                    "today",
+                    "zone",
+                    "method",
+                    "currencies"
+                  ],
+                  "properties": {
+                    "month": {
+                      "type": "string",
+                      "pattern": "^[0-9]{4}-[0-9]{2}$"
+                    },
+                    "start": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "endInclusive": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "today": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "zone": {
+                      "const": "Europe/Minsk"
+                    },
+                    "method": {
+                      "type": "string"
+                    },
+                    "currencies": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "currency",
+                          "currentBalanceMinor",
+                          "taxKnown",
+                          "days"
+                        ],
+                        "properties": {
+                          "currency": {
+                            "type": "string"
+                          },
+                          "currentBalanceMinor": {
+                            "type": "integer"
+                          },
+                          "taxKnown": {
+                            "type": "boolean"
+                          },
+                          "days": {
+                            "type": "array",
+                            "minItems": 28,
+                            "maxItems": 31,
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "date",
+                                "actualIncomingMinor",
+                                "actualOutgoingMinor",
+                                "actualCloseMinor",
+                                "expectedIncomingMinor",
+                                "estimatedOutgoingMinor",
+                                "taxDueMinor",
+                                "projectedCloseMinor"
+                              ],
+                              "properties": {
+                                "date": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "actualIncomingMinor": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "minimum": 0
+                                },
+                                "actualOutgoingMinor": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "minimum": 0
+                                },
+                                "actualCloseMinor": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "expectedIncomingMinor": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "minimum": 0
+                                },
+                                "estimatedOutgoingMinor": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "minimum": 0
+                                },
+                                "taxDueMinor": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "minimum": 0
+                                },
+                                "projectedCloseMinor": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session credential required"
+          }
+        }
+      }
+    },
     "/v1/promise-reviews": {
       "get": {
         "summary": "Resolve a proposed due date to a fixed Minsk calendar date without saving a record",

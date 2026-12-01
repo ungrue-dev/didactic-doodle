@@ -24,6 +24,14 @@ for(const [method,path,summary,input] of [
  if(input)op.requestBody={required:true,content:{'application/json':{schema:input}}}
  paths['/v1/'+path]={[method]:op}
 }
+const date={type:'string',format:'date'}
+const closeMinor={type:['integer','null']}, flowMinor={...closeMinor,minimum:0}
+const cashflowDay=object({date,actualIncomingMinor:flowMinor,actualOutgoingMinor:flowMinor,actualCloseMinor:closeMinor,
+ expectedIncomingMinor:flowMinor,estimatedOutgoingMinor:flowMinor,taxDueMinor:flowMinor,projectedCloseMinor:closeMinor})
+const cashflowCurrency=object({currency:str,currentBalanceMinor:{type:'integer'},taxKnown:{type:'boolean'},days:{type:'array',minItems:28,maxItems:31,items:cashflowDay}})
+paths['/v1/monthly-cashflow']={get:{summary:'Read current Minsk calendar month cash flows in minor units per currency',
+ description:'One snapshot of open accounts. Actual values end today. Projected closing balances start at the current balance and include open promises, estimated recurring historical expenses and tax by its due date, starting today. Unknown tax is null and omitted from that projection.',
+ responses:{200:{description:'Every local calendar day, including today in both the actual and projected series.',content:{'application/json':{schema:object({month:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}$'},start:date,endInclusive:date,today:date,zone:{const:'Europe/Minsk'},method:str,currencies:{type:'array',items:cashflowCurrency}})}}},401:{description:'Session credential required'}}}}
 const promiseTerms=object({payer:str,amountMinor:amount,currency:{enum:['BYN','USD']},date:{type:'string',format:'date'}})
 paths['/v1/promise-reviews']={get:{summary:'Resolve a proposed due date to a fixed Minsk calendar date without saving a record',parameters:[{name:'date',in:'query',required:true,schema:str}],responses:{200:{description:'ISO date or null when invalid'}}}}
 for(const decision of ['accept','decline']){
