@@ -545,5 +545,15 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.deepEqual(await transactions(),beforeTransactions);
   assert.equal((await mainBalance()).balanceMinor,account.balanceMinor);
   }
+  await view('promises');
+  await waitFor('document.querySelector(".promised-incoming h2")');
+  await evaluate(click('Добавить обещание'));
+  await evaluate(`(()=>{const f=document.querySelector('.promised-incoming form');f.querySelector('input[type=text]').value='Демо-Фирма';f.querySelectorAll('input[type=text]')[1].value='17,25';f.querySelector('input[type=date]').value='2026-12-15';f.requestSubmit();return true})()`);
+  await waitFor('document.querySelector(".promised-incoming article")?.textContent.includes("Демо-Фирма")');
+  await evaluate(click('Изменить'));
+  await evaluate("document.querySelector('.promised-incoming form select').value='USD';document.querySelector('.promised-incoming form').requestSubmit()");
+  await waitFor('document.querySelector(".promised-incoming article")?.textContent.match(/USD|\\$/)');
+  await evaluate(click('Отменить обещание'));
+  await waitFor('document.querySelector(".promised-incoming article")?.textContent.includes("Отменено")');
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
 })

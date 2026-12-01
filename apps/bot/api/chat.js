@@ -1,3 +1,4 @@
+import {promiseAction,promiseRequest,promiseIntent,promiseModel} from '../promised-incoming.js';
 import {chatHistory,threadId} from '../chat-history.js';
 import {chatMemory,MemoryChanged,MemoryUnavailable} from '../chat-memory.js';
 import {boundedJson,codec,exactFields} from '../guards.js';
@@ -207,6 +208,7 @@ export function makeHandler(env=process.env, request=fetch){
    check(exactFields(body,['action','ticket','terms']));
    validate('propose',body.terms);
  }
+ else if(promiseAction(body.action))check(promiseRequest(body));
  else if(prepare)check(exactFields(body,['action']));
  else check(['confirm','cancel','incoming'].includes(body.action)&&exactFields(body,['action','ticket']));
  const cookies=(req.headers.cookie||'').split(';').map(c=>c.trim());
@@ -249,7 +251,7 @@ export function makeHandler(env=process.env, request=fetch){
  let identity;
  if(cookie)try{identity=tokens.open(cookie,'session')}catch(error){if(!(isChat && body.chatId))throw error}
  let sid=identity?.sid,until=identity?.until??Date.now()+86400000;
- const card=isChat||prepare||historyAction?undefined:tokens.open(body.ticket,body.action==='incoming'?'incoming':'draft');
+ const card=isChat||prepare||historyAction||promiseAction(body.action)?undefined:tokens.open(body.ticket,body.action==='incoming'?'incoming':'draft');
  if(card)check(card.sid===sid);
  const started=performance.now();
  const signal=AbortSignal.timeout(isChat?30000:18000);
@@ -279,11 +281,11 @@ export function makeHandler(env=process.env, request=fetch){
      if(detail.error==='insufficient_funds')throw new InsufficientFunds();
      throw Error();
    }
-   return boundedJson(response,64000);
+   return boundedJson(response,path==='promises'?256000:64000);
  };
  if(!session){
    until=Date.now()+86400000;
-   check(['chat','prepareIncoming','newChat'].includes(body.action));check(env.BANK_SERVICE_KEY?.length>=32);
+   check(['chat','prepareIncoming','newChat','listPromises','addPromise'].includes(body.action));check(env.BANK_SERVICE_KEY?.length>=32);
    sid=randomUUID();await db.reserve?.(sid);
    session=await bankRequest('sessions',env.BANK_SERVICE_KEY,{});
    check(session.sessionId && session.sessionToken && session.proposalToken);
@@ -291,6 +293,17 @@ export function makeHandler(env=process.env, request=fetch){
    issue('vsession',tokens.seal({sid,kind:'session',until}),86400);
  }
  const bank=(path,payload,extra)=>bankRequest(path,payload===undefined?session.sessionToken:session.proposalToken,payload,extra);
+ if(promiseAction(body.action)){
+   try{return send(200,await bank(...promiseRequest(body)))}catch{return send(409,{error:'Не удалось сохранить или загрузить обещания. Проверьте поля и обновите список.'})}
+ }
+ const promise=isChat && promiseIntent(body.message,conversation);
+ if(promise){
+   if(promise.message)return send(200,{message:promise.message});
+   if(!await promiseModel(async fields=>boundedJson(await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,service_tier:'default',provider:{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}},...fields}),64000)))
+     return send(503,{error:'Модель не подтвердила регистрацию. Добавьте обещание вручную.'});
+   try{await bank('promises',{...promise.terms,requestId:body.requestId||randomUUID()})}catch{return send(409,{error:'Не удалось записать обещание. Проверьте дату и поля.'})}
+   return send(200,{message:'Обещанное поступление записано. Доступный остаток не изменился.'});
+ }
  const memoryScope=body.chatId?sid+':'+body.chatId:sid;
  const saveMemory=isChat?await chatMemory(env,request,memoryScope,session):null;
  async function remember(data){

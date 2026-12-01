@@ -44,6 +44,10 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.equal(new URL(url).origin,'https://openrouter.ai');
    assert.notEqual(new URL(url).pathname,'/api/v1/key');
    const body=JSON.parse(o.body);
+   if(body.tools?.[0]?.function.name==='register_promised_incoming'){
+     assert(!JSON.stringify(body).includes('Сапфир'));assert(!JSON.stringify(body).includes('1234'));
+     return Response.json({choices:[{message:{tool_calls:[{type:'function',function:{name:'register_promised_incoming',arguments:'{"terms":"validated_user_fields"}'}}]}}]});
+   }
    if(url.endsWith('/decisions')){if(slowJev){slowJev=false;return new Promise((_,reject)=>o.signal.addEventListener('abort',()=>reject(o.signal.reason),{once:true}))}assert(!body.state.includes('7500'));return Response.json({answers:{intent:{type:'choice',choice:'transfer'}}})}
    assert.equal(body.service_tier,'default');
    assert.equal(body.model,'deepseek/deepseek-v4-flash-0731');
@@ -205,6 +209,25 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const start=async()=>{const r=await post({action:'chat',message:'баланс'});assert.equal(r.status,200);return {cookie:r.headers.get('set-cookie').split(';')[0],initial:JSON.parse((await r.json()).message).accounts[0].balanceMinor}};
  assert.match(await (await fetch(env.APP_ORIGIN)).text(),/Чем помочь/);
  const a=await start(),b=await start();
+ {
+ const promiseApi=async(body,cookie=a.cookie)=>{const r=await post(body,cookie);assert.equal(r.status,200);return r.json()};
+ const incomplete=await promiseApi({action:'chat',message:'Клиент обещал оплатить через две недели'});
+ assert.match(incomplete.message,/название плательщика/);assert.match(incomplete.message,/сумму/);
+ const promiseMessage={action:'chat',message:'Клиент «Сапфир» обещал оплатить 1234 BYN через две недели',requestId:randomUUID()};
+ for(let i=0;i<2;i++)assert.match((await promiseApi(promiseMessage)).message,/записано/);
+ const listPromises={action:'listPromises'};
+ const snapshot=await promiseApi(listPromises);assert.equal(snapshot.records.length,1);
+ const promise=snapshot.records[0];assert.equal(promise.amountMinor,123400);
+ assert.equal((await promiseApi(listPromises,b.cookie)).records.length,0);
+ const editPromise={action:'editPromise',id:promise.id,version:1,terms:{payer:'Сапфир',date:snapshot.today,currency:'USD',amountMinor:3500}};
+ assert.equal((await post(editPromise,b.cookie)).status,409);
+ await promiseApi(editPromise);assert.equal((await post(editPromise,a.cookie)).status,409);
+ const changed=await promiseApi(listPromises);assert.equal(changed.periods[0].currencies[1].promisedMinor,3500);
+ await promiseApi({action:'cancelPromise',id:promise.id,version:2});
+ assert.equal((await promiseApi(listPromises)).periods[0].currencies[1].promisedMinor,0);
+ assert.equal(await balance(a.cookie),a.initial);
+ }
+
  const draft=async()=>{const r=await post({action:'chat',message:'Перевод 75 BYN с основного получателю p0'},a.cookie);assert.equal(r.status,200);return r.json()};
  const review=await draft();assert.equal(review.draft.status,'pending');assert.equal(review.draft.currency,'BYN');assert(review.draft.payeeName);
  assert.equal(await balance(a.cookie),a.initial);
@@ -843,4 +866,22 @@ test('a slow second completion can finish past 18s; the 30s deadline keeps the v
    assert.equal((await post('проверка')).data.message,'Проверено');
  }
  await Promise.all([scenario('нет, лучше 6к',200),scenario('нет, пусть будет 6к',503)]);
+});
+
+import {dueDate,promiseRoute,promiseSnapshot} from '../fresh-synthetic-bank/promises.mjs';
+test('Minsk calendar boundary, overdue promises, reconciliation and exact currency totals',()=>{
+ const now=Date.parse('2026-11-29T21:01:00Z');
+ assert.equal(dueDate('через две недели',now),'2026-12-14');
+ assert.equal(dueDate('31.02.2026',now),null);
+ const state={tx:[{id:'posted',direction:'incoming',currency:'BYN',amountMinor:150,at:'2026-11-29T21:00:00Z'}]};
+ const add=(date,currency,amountMinor)=>promiseRoute(state,'POST',null,null,{requestId:randomUUID(),payer:'Демо',date,currency,amountMinor},now).result.id;
+ const link=add('сегодня','BYN',150);add('завтра','USD',250);add('29.11.2026','BYN',400);
+ const snap=()=>promiseSnapshot(state,now);
+ assert.equal(snap().today,'2026-11-30');assert.equal(snap().periods[0].start,'2026-11-30');
+ assert.deepEqual(snap().periods[0].currencies.map(c=>c.totalMinor),[300,250]);
+ assert.deepEqual(snap().periods[1].currencies.map(c=>c.totalMinor),[300,0]);
+ promiseRoute(state,'POST',link,'match',{version:1,transactionId:'posted'},now);
+ assert.deepEqual(snap().periods[0].currencies.map(c=>c.totalMinor),[150,250]);
+ assert.throws(()=>promiseRoute(state,'POST',add('сегодня','BYN',150),'match',{version:1,transactionId:'posted'},now));
+ assert.equal(state.tx.length,1);
 });

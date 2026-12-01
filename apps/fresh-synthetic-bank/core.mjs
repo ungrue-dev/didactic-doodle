@@ -1,3 +1,4 @@
+import {promiseRoute} from './promises.mjs'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 function check(ok, status, code) {
   if (!ok) throw Object.assign(new Error(code), { status })
@@ -92,6 +93,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           check(!Object.hasOwn(s.keys,'k:'+key) || s.keys['k:'+key]===target,409,'key_conflict')
           s.keys['k:'+key]=target
         }
+        if(resource==='promises')return promiseRoute(s,method,id,action,b,clock())
         if(method==='GET' && !id && resource==='accounts') result={customer:s.customer,accounts}
         else if(method==='GET' && !id && resource==='payees') result={payees:s.payees}
         else if(method==='GET' && !id && resource==='transactions'){

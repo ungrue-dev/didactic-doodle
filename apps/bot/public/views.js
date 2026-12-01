@@ -1,3 +1,4 @@
+import {renderPromises} from './promises.js';
 function element(parent,tag,text){
   const node=document.createElement(tag);
   if(text!==undefined) node.textContent=text;
@@ -58,6 +59,7 @@ export function installViews(openReceipt){
     entrance=surface.animate([{opacity:.65},{opacity:1}],{duration:180,easing:'ease-out'});
     if(chat){document.querySelector('#msg').focus();return}
     panel.replaceChildren();
+    if(view==='promises'){await renderPromises(panel);return}
     const title=element(panel,'h1',tabs.find(b=>b.dataset.view===view).textContent);
     title.tabIndex=-1;title.focus();
     const status=element(panel,'p','Загружаю…');status.setAttribute('role','status');
