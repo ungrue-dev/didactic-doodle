@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node scripts/loopback.mjs",
-    "test": "node --test apps/fresh-synthetic-bank/bank.test.mjs apps/bot/e2e.test.js",
+    "test": "node --test apps/fresh-synthetic-bank/bank.test.mjs apps/bot/e2e.test.js apps/bot/repeat-payment.test.js",
     "test:browser": "node --test scripts/browser.test.mjs",
     "verify": "npm test && npm run test:browser"
   }

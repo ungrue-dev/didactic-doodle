@@ -10,6 +10,13 @@ export function fixtureModel(url, options) {
   const call=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:name,type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
   const result=last.role==='tool'?JSON.parse(last.content):null;
   if(result?.status==='pending_human_review')return say('Черновик ожидает подтверждения.');
+  if(messages.some(m=>m.role==='system' && m.content.startsWith('Пользователь повторяет проведённый'))){
+    if(!result)return call('transactions');
+    if(result.status==='selected')return call('transactionReference',{mode:'repeat',accountId:result.transaction.accountId,transactionId:result.transaction.id});
+    if(result.sufficient)return call('propose',result.verifiedTerms);
+    if(result.status==='clarify_once')return say('Какой платёж повторить? '+result.options.map(t=>t.id).join(', '));
+    return say(result.status || result.validation || 'Недостаточно средств.');
+  }
   if(result?.validation)return say(result.validation);
   if(current==='кому ты можешь перевести деньги?')return result?say(result.payees.map((p,i)=>(i+1)+'. '+p.name).join('\n')):call('payees');
   if(current==='мастерской переведи 100 долларов' || /^мастерская \d{3}$/iu.test(current)){

@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {boundedJson} from './guards.js';
 
-const fields=['pending','amountChoice','collection','recipients','listedUntil'];
+const fields=['pending','repeatChoice','amountChoice','collection','recipients','listedUntil'];
 const cas="if (redis.call('GET',KEYS[1]) or '') ~= ARGV[1] then return 0 end redis.call('SET',KEYS[1],ARGV[2],'EX',120) return 1";
 export class MemoryUnavailable extends Error {}
 export class MemoryChanged extends Error {}
