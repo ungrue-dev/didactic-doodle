@@ -17,7 +17,7 @@
   src: url('/fonts/onest-latin.woff2') format('woff2');
   unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
 }
-*{box-sizing:border-box}body{margin:0;color:#241e2b;background:#faf8f5;font:16px/1.55 Onest,system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}small{color:#756770}main{flex:1;overflow:auto;padding:32px max(18px,calc((100vw - 720px)/2))}#intro{margin-top:8vh}h1{font:normal clamp(42px,7vw,76px)/1.05 Onest,system-ui,sans-serif;margin:.25em 0}nav{display:flex;gap:8px;flex-wrap:wrap}button{cursor:pointer;background:white;color:inherit;border:1px solid #c9bdc2;border-radius:14px;padding:10px 16px;font:inherit}button:disabled{opacity:.5}article{white-space:pre-wrap;overflow-wrap:anywhere;margin:16px 0}.mine{background:#f1e6eb;border-radius:16px;padding:12px 16px;margin-left:auto;width:fit-content}aside{background:white;border:1px solid #c9bdc2;border-radius:16px;padding:16px}aside button:is([data-action=confirm],[data-action=generate]),form button{background:#176346;color:white}footer{background:#faf8f5;width:min(100%,756px);margin:auto;padding:12px 18px;text-align:center}form{border:1px solid #b9aeb4;background:white;border-radius:18px;padding:9px}form label{position:absolute;clip-path:inset(50%)}form div{display:flex}input{border:0;flex:1;min-width:0;font:inherit;padding:8px}footer small{font-size:12px}
+*{box-sizing:border-box}body{margin:0;color:#241e2b;background:#faf8f5;font:16px/1.55 Onest,system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}small{color:#756770}main{flex:1;overflow:auto;padding:32px max(18px,calc((100vw - 720px)/2))}#intro{margin-top:8vh}h1{font:normal clamp(42px,7vw,76px)/1.05 Onest,system-ui,sans-serif;margin:.25em 0}nav{display:flex;gap:8px;flex-wrap:wrap}button{cursor:pointer;background:white;color:inherit;border:1px solid #c9bdc2;border-radius:14px;padding:10px 16px;font:inherit}button:disabled{opacity:.5}article{white-space:pre-wrap;overflow-wrap:anywhere;margin:16px 0}.mine{background:#f1e6eb;border-radius:16px;padding:12px 16px;margin-left:auto;width:fit-content}aside{background:white;border:1px solid #c9bdc2;border-radius:16px;padding:16px}aside button:is([data-action=confirm],[data-action=generate]),form button{background:#176346;color:white}footer{background:#faf8f5;width:min(100%,756px);margin:auto;padding:12px 18px;text-align:center}form{border:1px solid #b9aeb4;background:white;border-radius:18px;padding:9px}footer label[for="msg"]{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}form div{display:flex}input{border:0;flex:1;min-width:0;font:inherit;padding:8px}footer small{font-size:12px}
 
 body{color:#12131d;background:#f0f1f3}footer{background:#f0f1f3}.mine{background:#ffd8e6}aside button:is([data-action=confirm],[data-action=generate]),form button{background:#187653}button:focus-visible,input:focus-visible{outline:3px solid #3c886a}aside button{margin:12px 8px 0 0}dialog{position:fixed;inset:0 0 0 auto;margin:0;width:min(420px,100vw);height:100dvh;max-height:none;max-width:none;border:0;padding:32px;color:#12131d}dialog::backdrop{background:#12131d55}@media(max-width:480px){dialog{width:100vw}}
 
@@ -193,6 +193,16 @@ main:has(#activity:not([hidden])){display:block}main:has(#activity:not([hidden])
 .balance-floor-warning{padding:.5rem .75rem;border-left:3px solid #976100;background:#fff5da;color:#553800}
 
 .promised-incoming{background:#f3f4f5;color:#202326;padding:1.25rem;border-radius:1rem}.promised-incoming article{margin-block:1rem;padding-block:.75rem;border-top:1px solid #c7cbd0}.promised-incoming form,.promised-incoming label{display:grid;gap:.4rem}.promised-incoming form{max-width:28rem}.promised-incoming button,.promised-incoming select{margin:.25rem;max-width:100%}
+/* Keep manual promise fields in normal flow, including on narrow embedded screens. */
+.promised-incoming form {gap:.8rem;padding:1rem}
+.promised-incoming form label {min-width:0}
+.promised-incoming form :is(input,select) {
+  display:block;width:100%;min-width:0;min-height:44px;margin:0;
+  padding:.55rem .7rem;border:1px solid var(--line);border-radius:8px;
+  background:white;color:inherit;font:inherit
+}
+.promised-incoming form button {margin:0}
+.promised-incoming form button[type=button] {background:white;color:var(--green)}
 @media(max-width:640px){header nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(min-width:801px) and (max-width:1170px){header{flex-wrap:wrap}}
 #activity .pending-source{color:var(--green)}
