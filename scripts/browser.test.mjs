@@ -275,7 +275,13 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('!document.querySelector(".payee-directory") && responses.at(-1)?.body.selection');
   assert.equal(await evaluate('responses.at(-1).body.selection.id'),rows[1].id);
   assert.equal(await evaluate('responses.at(-1).data.draft'),undefined);
+  await evaluate("document.querySelector('#balance-floor').open=true");
+  await waitFor("!document.querySelector('#balance-floor button').disabled");
+  await evaluate("document.querySelector('#balance-floor input').value='999999';document.querySelector('#balance-floor button').click()");
+  await waitFor("document.querySelector('#balance-floor [role=status]').textContent==='Порог сохранён.'");
+  await evaluate("document.querySelector('#balance-floor').open=false");
   const propose=await chat('Перевод 75 BYN с основного получателю p0')
+  await waitFor("document.querySelector('#log aside .balance-floor-warning')?.textContent.includes('ниже вашего порога')");
   assert.equal(await evaluate('responses['+propose+'].data.draft.amountMinor'),7500)
   assert.equal(await balance(),first)
   const click = text => '[...document.querySelectorAll("button")].reverse().find(b=>!b.disabled && b.textContent==='+JSON.stringify(text)+').click()'
@@ -567,5 +573,17 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await evaluate('document.querySelector("#intro nav button").focus()');
   await key('Enter','Enter');
   await waitFor('document.querySelector("#log .mine")?.textContent==="Показать баланс" && document.querySelector("#intro").hidden && document.querySelector("#log .answer")');
+  await evaluate("document.querySelector('#balance-floor').open=true");
+  await waitFor("document.querySelector('#balance-floor input').value==='999999.00'");
+  await view('promises');
+  await waitFor('document.querySelector(".promised-incoming h2")');
+  await evaluate(click('Добавить обещание'));
+  await evaluate(`(()=>{const f=document.querySelector('.promised-incoming form');f.querySelector('input[type=text]').value='Демо-Фирма';f.querySelectorAll('input[type=text]')[1].value='17,25';f.querySelector('input[type=date]').value='2026-12-15';f.requestSubmit();return true})()`);
+  await waitFor('document.querySelector(".promised-incoming article")?.textContent.includes("Демо-Фирма")');
+  await evaluate(click('Изменить'));
+  await evaluate("document.querySelector('.promised-incoming form select').value='USD';document.querySelector('.promised-incoming form').requestSubmit()");
+  await waitFor('document.querySelector(".promised-incoming article")?.textContent.match(/USD|\\$/)');
+  await evaluate(click('Отменить обещание'));
+  await waitFor('document.querySelector(".promised-incoming article")?.textContent.includes("Отменено")');
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
 })

@@ -193,3 +193,13 @@ main:has(#activity:not([hidden])){display:block}main:has(#activity:not([hidden])
 #intro nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:4px 8px}
 #intro button{text-align:start;line-height:1.3;padding:6px 8px;background:#fafcfb;color:#145a42;min-height:44px}
 #intro button:hover{background:#e4efe6}
+
+#balance-floor{margin:6px 0;font-size:.875rem}
+#balance-floor summary{cursor:pointer}
+#balance-floor section{display:grid;gap:.4rem;padding:.5rem;max-width:28rem}
+#balance-floor label{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+#balance-floor :is(select,input){min-width:0;max-width:55%;font:inherit}
+#balance-floor button{justify-self:start}
+.balance-floor-warning{padding:.5rem .75rem;border-left:3px solid #976100;background:#fff5da;color:#553800}
+
+.promised-incoming{background:#f3f4f5;color:#202326;padding:1.25rem;border-radius:1rem}.promised-incoming article{margin-block:1rem;padding-block:.75rem;border-top:1px solid #c7cbd0}.promised-incoming form,.promised-incoming label{display:grid;gap:.4rem}.promised-incoming form{max-width:28rem}.promised-incoming button,.promised-incoming select{margin:.25rem;max-width:100%}

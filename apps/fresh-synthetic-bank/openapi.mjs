@@ -23,4 +23,12 @@ for(const [method,path,summary,input] of [
  if(input)op.requestBody={required:true,content:{'application/json':{schema:input}}}
  paths['/v1/'+path]={[method]:op}
 }
+const floorMinor={type:['integer','null'],minimum:0,maximum:Number.MAX_SAFE_INTEGER,description:'Minor units in the account currency. Null disables the warning.'}
+const floorList=object({accounts:{type:'array',items:object({id:str,name:str,currency:str,floorMinor})}})
+const floorResponse={description:'Current session account thresholds',content:{'application/json':{schema:floorList}}}
+paths['/v1/balance-floors']={
+ get:{summary:'Read thresholds for open accounts',responses:{200:floorResponse}},
+ post:{summary:'Set or clear a threshold with the proposal bearer',requestBody:{required:true,content:{'application/json':{schema:{...object({accountId:str,currency:str,floorMinor}),additionalProperties:false}}}},responses:{200:floorResponse,default:{description:'JSON error code'}}}
+}
+paths['/v1/drafts'].post.description='A pending draft may include balanceWarning with currency, feeMinor, projectedMinor and floorMinor when strictly below the threshold. Replacement and draft reads use the same calculation.'
 writeFileSync('openapi.json',JSON.stringify({openapi:'3.1.0',info:{title:'Synthetic ИП bank',version:'1.0.0'},components:{securitySchemes:{bearer:{type:'http',scheme:'bearer'}}},security:[{bearer:[]}],paths},null,2)+'\n')
