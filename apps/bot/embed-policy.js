@@ -1,12 +1,16 @@
-export function trustedParents(env = process.env) {
-  const values = (env.EMBED_PARENT_ORIGINS || '').split(/[\s,]+/).filter(Boolean);
+export function exactHttpsOrigins(list) {
+  const values = (list || '').split(/[\s,]+/).filter(Boolean);
   return [...new Set(values.map(value => {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.origin !== value || value.includes('*')) {
-      throw new Error('EMBED_PARENT_ORIGINS requires exact HTTPS origins.');
+      throw new Error('Expected an exact HTTPS origin.');
     }
     return url.origin;
   }))];
+}
+
+export function trustedParents(env = process.env) {
+  return exactHttpsOrigins(env.EMBED_PARENT_ORIGINS);
 }
 
 export function securityPolicy(parents = []) {
