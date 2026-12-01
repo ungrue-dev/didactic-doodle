@@ -545,5 +545,12 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.deepEqual(await transactions(),beforeTransactions);
   assert.equal((await mainBalance()).balanceMinor,account.balanceMinor);
   }
+  await openThreads();
+  await evaluate('document.querySelector("#new-chat").click()');
+  await waitFor('!document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer")');
+  assert.equal(await evaluate('document.querySelectorAll("#intro nav button").length'),7);
+  await evaluate('document.querySelector("#intro nav button").focus()');
+  await key('Enter','Enter');
+  await waitFor('document.querySelector("#log .mine")?.textContent==="Показать баланс" && document.querySelector("#intro").hidden && document.querySelector("#log .answer")');
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
 })
