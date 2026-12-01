@@ -176,7 +176,7 @@ export function makeHandler(env=process.env, request=fetch){
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
  let record,archiveQuestion,financialRead=false;
- let conversation=[],savedTransfer,transferUpdate;
+ let conversation=[],savedTransfer,transferUpdate,reference,refUpdate;
  const send=async(status,data)=>{
    if(record && status===200){
      try{if(!await record(data,financialRead,archiveQuestion)){data={...data,historySaved:false,historyError:'archive_limit'}}}
@@ -237,9 +237,10 @@ export function makeHandler(env=process.env, request=fetch){
    }
    const window=await history.conversation(body.chatId,body.requestId);
    if(!window)return send(404,{error:'Чат не найден.'});
-   conversation=window.messages;savedTransfer=window.transferContext;
+   conversation=window.messages;savedTransfer=window.transferContext;reference=window.reference;
+   if(reference)refUpdate=null;
    if(!window.remaining)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
-   record=(response,read,question)=>history.append(body.chatId,body.requestId,body.message,response,read,question,(response.draft||response.drafts)?null:transferUpdate);
+   record=(response,read,question)=>history.append(body.chatId,body.requestId,body.message,response,read,question,(response.draft||response.drafts)?null:transferUpdate,refUpdate);
  }
  const cookie=getCookie('vsession');
  let identity;
@@ -379,6 +380,39 @@ export function makeHandler(env=process.env, request=fetch){
  const resume=/^продолж(?:и|им)(?:\s+(?:этот|наш))?\s+перевод[.!]?$/iu.test(body.message.trim());
  const cancel=/^(?:отмена|отмени|отмени перевод|отменить перевод)[.!]?$/iu.test(body.message.trim());
  const binding=createHmac('sha256',env.SESSION_SECRET).update('conversation-payment:'+memoryScope).digest('hex');
+ const query=body.message.toLowerCase().replace(/ё/gu,'е').replace(/\s+/gu,' ').trim();
+ const lookup=/^(?:найди|покажи) последнюю исходящую операцию с (основного|резервного|валютного) счета[.!]?(?: назови получателя, сумму и валюту[.!]?)?$/u.exec(query);
+ const funds=/^хватит ли на (основном|резервном|валютном) счете,? чтобы повторить (?:именно )?(?:эту|ту) операцию\?(?: покажи остаток и разницу[.!]?)?$/u.exec(query);
+ const repeat=/^(?:если хватает,? )?(?:подготовь|подготовьте) такой же перевод(?: тому же получателю)?(?: с того же счета)?(?:,? но на (\d{1,7}(?:[.,]\d{1,2})?) (byn|usd))?[.!]?(?: только черновик[.!]?)?$/u.exec(query);
+ const ids={основного:'main',основном:'main',резервного:'reserve',резервном:'reserve',валютного:'usd',валютном:'usd'};
+ const money=(minor,currency)=>(minor/100).toFixed(2)+' '+currency;
+ async function readSelected(accountId,transactionId){
+   const [{transactions},{accounts},{payees}]=await Promise.all([bank('transactions?accountId='+encodeURIComponent(accountId)),bank('accounts'),bank('payees')]);
+   const rows=transactions.filter(t=>t.accountId===accountId && t.direction==='outgoing').sort((a,b)=>b.at.localeCompare(a.at));
+   const tx=transactionId?rows.find(t=>t.id===transactionId):rows[0];
+   if(!tx || (!transactionId && rows[1]?.at===tx.at) || !Number.isSafeInteger(tx.amountMinor) || tx.amountMinor<=0)return;
+   const account=accounts.find(a=>a.id===tx.accountId && a.status==='open' && a.currency===tx.currency);
+   const payee=payees.find(p=>p.id===tx.payeeId);
+   if(account && payee)return {tx,account,payee};
+ }
+ if(lookup || funds || repeat){
+   financialRead=true;
+   const selected=reference?.binding===binding?reference:null;
+   if(!lookup && (!selected || (funds && ids[funds[1]]!==selected.accountId)))return send(200,{message:'Какую исходящую операцию и счёт использовать?'});
+   const accountId=lookup?ids[lookup[1]]:selected.accountId;
+   const entry=await readSelected(accountId,lookup?undefined:selected.id);
+   if(!entry)return send(200,{message:'Не удалось однозначно выбрать операцию. Уточните получателя и дату.'});
+   const {account,payee,tx}=entry;
+   refUpdate={binding,id:tx.id,accountId};
+   if(lookup)return send(200,{message:payee.name+' · '+money(tx.amountMinor,tx.currency)});
+   const amountMinor=repeat?.[1]?Math.round(Number(repeat[1].replace(',','.'))*100):tx.amountMinor;
+   if(repeat?.[2] && repeat[2].toUpperCase()!==tx.currency)return send(200,{message:'Для другой валюты укажите счёт и новые условия.'});
+   if(amountMinor<=0 || amountMinor>proposal.amountMinor.maximum)return send(200,{message:'Какую сумму перевода подготовить?'});
+   const difference=account.balanceMinor-amountMinor;
+   if(funds || difference<0)return send(200,{message:(difference>=0?'Средств хватает. ':'Недостаточно средств. ')+account.name+': '+money(account.balanceMinor,tx.currency)+'. Разница: '+money(difference,tx.currency)+'.'});
+   typed={collected:true,transaction:true,acceptedPayee:true,account,payee,key:body.requestId||randomUUID(),args:{accountId,payeeId:payee.id,currency:tx.currency,amountMinor}};
+   transferUpdate=null;
+ }
  const saved=savedTransfer?.binding===binding?savedTransfer:undefined;
  if(startPayment||cancel)transferUpdate=null;
  if(resume && !collection && !saved)return send(200,{message:'Какой перевод подготовить? Укажите получателя, сумму, валюту и счёт.'});
@@ -387,7 +421,7 @@ export function makeHandler(env=process.env, request=fetch){
  const collecting=live || Boolean(saved && !startPayment && !affirmative);
  if(affirmative && !collecting && !(pending?.until>Date.now()))return send(200,{message:'Что именно вы хотите сделать? Для отправки подготовленного черновика используйте кнопку подтверждения.'});
  if((collecting||saved) && cancel)return send(200,{message:'Подготовка перевода отменена.'});
- if(startPayment || (collecting && !readInterruption)){
+ if(!typed && (startPayment || (collecting && !readInterruption))){
    const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
    const fragment=startPayment?startPayment[1]:resume?null:body.message;
    const previous=live?collection:(saved && {...saved.terms,key:saved.operation});
@@ -616,6 +650,11 @@ export function makeHandler(env=process.env, request=fetch){
    if(args.amountMinor!==typed.args.amountMinor){
      if(requestCorrection(calls,round))continue;
      return send(200,{message:amountQuestion});
+   }
+   if(typed.transaction){
+     const latest=await readSelected(args.accountId,refUpdate.id);
+     if(!latest || latest.payee.id!==args.payeeId || latest.tx.currency!==args.currency || latest.account.balanceMinor<args.amountMinor)
+       return send(200,{message:'Операция недоступна или на счёте недостаточно средств. Черновик не подготовлен.'});
    }
    return send(200,{message:'Проверьте условия перевода.',...await review(args,typed.account,typed.payee,typed.key,0)});
  }

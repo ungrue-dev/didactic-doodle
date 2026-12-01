@@ -493,6 +493,31 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await chainTurn('На основном счёте хватит средств на такую же сумму?',account.name+': '+(account.balanceMinor/100).toFixed(2)+' '+account.currency+'. На '+amount+(account.balanceMinor>=match.amountMinor?' хватает.':' не хватает.'));
   await chainTurn('Подготовь такой же перевод, но на другую сумму.','Какую новую сумму в '+match.currency+' подготовить для '+payeeName+'?');
   assert.equal(await evaluate('document.querySelectorAll("#log button[data-action=confirm]").length'),0);
+  const latest=beforeTransactions.filter(t=>t.direction==='outgoing' && t.accountId==='main').sort((a,b)=>b.at.localeCompare(a.at))[0];
+  const lookup='Найди последнюю исходящую операцию с основного счёта. Назови получателя, сумму и валюту.';
+  const repeat='Если хватает, подготовь такой же перевод тому же получателю с того же счёта. Только черновик.';
+  const cash=n=>(n/100).toFixed(2)+' '+latest.currency;
+  await chainTurn(lookup,latest.payeeName+' · '+cash(latest.amountMinor));
+  await chainTurn('Хватит ли на основном счёте, чтобы повторить именно эту операцию? Покажи остаток и разницу.',
+    'Средств хватает. '+account.name+': '+cash(account.balanceMinor)+'. Разница: '+cash(account.balanceMinor-latest.amountMinor)+'.');
+  const other=(await api({action:'newChat'})).chat;
+  const askIn=(id,message)=>api({action:'chat',chatId:id,message,requestId:crypto.randomUUID()});
+  assert(!(await askIn(other.id,repeat)).draft);
+  await evaluate(`window.repeatResult=null;
+    const beforeRepeat=window.fetch.bind(window);
+    window.fetch=async(...args)=>{
+      const response=await beforeRepeat(...args);
+      if(args[0]==='/api/chat' && JSON.parse(args[1].body).message===`+JSON.stringify(repeat)+`)window.repeatResult=await response.clone().json();
+      return response;
+    };true`);
+  await evaluate('document.querySelector("#msg").value='+JSON.stringify(repeat)+';document.querySelector("form").requestSubmit()');
+  await waitFor('window.repeatResult && document.querySelector("#log button[data-action=confirm]")');
+  const repeated=await evaluate('window.repeatResult.draft');
+  assert.deepEqual([repeated.status,repeated.payeeId,repeated.accountId,repeated.amountMinor,repeated.currency],['pending',latest.payeeId,latest.accountId,latest.amountMinor,latest.currency]);
+  const corrected=await askIn(chainChat.id,'Подготовь такой же перевод, но на 12 BYN. Только черновик.');
+  assert.equal(corrected.draft.amountMinor,1200);assert.equal(corrected.draft.payeeId,latest.payeeId);
+  const insufficient=await askIn(chainChat.id,'Подготовь такой же перевод, но на 999999 BYN. Только черновик.');
+  assert(!insufficient.draft);assert.match(insufficient.message,/Недостаточно средств/);
   assert.deepEqual(await transactions(),beforeTransactions);
   assert.equal((await mainBalance()).balanceMinor,account.balanceMinor);
   }

@@ -55,7 +55,7 @@ export function chatHistory(env,request,sid){
        {role:'user',content:safeText(turn.user)},{role:'assistant',content:safeText(turn.assistant)}
      ]);
      const last=turns.findLast(turn=>Object.hasOwn(turn,'transferContext'));
-     return {remaining:100-turns.length,messages,transferContext:last?.transferContext};
+     return {remaining:100-turns.length,messages,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async read(id,cursor,includeIndex=false){
      const [index,raw]=await command(['EVAL',readThread,1,key,id],1048576);
@@ -65,10 +65,10 @@ export function chatHistory(env,request,sid){
      const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=includeIndex?0:Math.max(0,end-25);
      return {chat,...(includeIndex?{chats}:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:'assistant',text:t.assistant}])};
    },
-   async append(id,requestId,message,response,financialRead,archiveQuestion,transferContext){
+   async append(id,requestId,message,response,financialRead,archiveQuestion,transferContext,reference){
      const user=safeText(message);
      const assistant=response.draft||response.drafts?'Подготовлен учебный черновик.':response.receipt?'Квитанция учебной операции.':response.accounts?'Показаны сведения учебного банка.':financialRead?(archiveQuestion||'Показаны сведения учебного банка.'):safeText(response.message);
-     const turn={id:requestId||randomUUID(),user,assistant,...(transferContext!==undefined?{transferContext}:{})};
+     const turn={id:requestId||randomUUID(),user,assistant,...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
      return await command(['EVAL',appendPair,1,key,id,JSON.stringify(turn),user.slice(0,60)||'Новый чат',new Date().toISOString()])===1;
    }
  };

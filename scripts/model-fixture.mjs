@@ -6,6 +6,11 @@ export function fixtureModel(url, options) {
   const {messages}=JSON.parse(options.body);
   const last=messages.at(-1);
   const current=messages.findLast(m=>m.role==='user').content;
+  if(/^(?:Если хватает, подготовь|Подготовь) такой же перевод/iu.test(current) && messages[0].content.includes('Выбран получатель')){
+    const match=/Выбран получатель (p\d+) и счёт (\w+)/u.exec(messages[0].content);
+    const terms=/Условия из предыдущего запроса пользователя: ([\d.]+) (BYN|USD)/u.exec(messages[0].content);
+    return Response.json({choices:[{message:{tool_calls:[{id:'verified-repeat',type:'function',function:{name:'propose',arguments:JSON.stringify({payeeId:match[1],accountId:match[2],currency:terms[2],amountMinor:Math.round(Number(terms[1])*100)})}}]}}]});
+  }
   const named=/^Найди самое раннее списание с основного счёта в пользу (.+)\.$/u;
   const chainPayee=messages.filter(m=>m.role==='user').map(m=>named.exec(m.content)?.[1]).filter(Boolean).at(-1);
   const funds='На основном счёте хватит средств на такую же сумму?';
