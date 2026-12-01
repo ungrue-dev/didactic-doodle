@@ -755,6 +755,9 @@ export function makeHandler(env=process.env, request=fetch){
  let paymentReport;
  let paymentIssue=batchOverLimit?localPaymentIssue({validation:'batch_limit'}):null;
  const providerFailure=(code,error)=>{
+   if(code==='model_malformed' && paymentIssue?.missingFields?.length && paymentIssue.draftRequestSent===false && !paymentReport && !cards.length){
+     return send(200,{code:'payment_clarification',error:paymentIssue.next});
+   }
    if(paymentIssue || paymentReport || cards.length){
      const verified=paymentIssue || paymentReport || draftIssue(cards.map(c=>({status:c.draft.status})),cards.length);
      // A provider failure after a write is never permission to replay the payment.

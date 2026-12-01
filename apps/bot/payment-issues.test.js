@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {bank} from '../fresh-synthetic-bank/bank.mjs';
 import {app} from './server.js';
 import {makeHandler} from './api/chat.js';
+import {start} from '../../scripts/loopback.mjs';
 import {fixtureRedis} from '../../scripts/fixture-redis.mjs';
 import {draftIssue,issueSummary,localPaymentIssue,ungroundedPaymentError} from './payment-issues.js';
 
@@ -94,4 +95,39 @@ test('chat reports unreconciled rows, explicit rejection, lost write responses a
   const rejected=await ask('reject');
   assert.equal(rejected.draft.status,'pending');assert.match(rejected.error,/отклонил запрос/);
   assert.doesNotMatch(rejected.error,/undocumented|дубликат|недостаточно средств|платёж проведён/iu);assert.equal((await pending()).length,1);
+});
+
+test('malformed narration clarifies only the verified missing payment fields while a network failure remains visible',async t=>{
+  let failure='malformed',narrations=0;
+  const demo=await start(0,{seed:()=>42,model:(_url,options)=>{
+    const call=JSON.parse(options.body);
+    if(call.tool_choice?.function?.name==='collect')return Response.json({choices:[{message:{tool_calls:[{
+      id:'fields',type:'function',function:{name:'collect',arguments:'{"mode":"update"}'}
+    }]}}]});
+    assert.equal(call.tool_choice,'none');
+    const checked=JSON.parse(call.messages.findLast(m=>m.role==='tool').content);
+    if(checked.missingFields.length>1)return Response.json({choices:[{message:{content:'Укажите счёт, сумму и валюту.'}}]});
+    assert.deepEqual(checked.missingFields,['сумма']);
+    assert.deepEqual(checked.verifiedTerms,{accountId:'main',payeeId:'p3',currency:'BYN'});
+    narrations++;
+    if(failure==='network')throw new TypeError('connection reset');
+    return Response.json({choices:[{message:{content:''}}]});
+  }});
+  t.after(demo.close);
+  const jar=new Map();
+  async function ask(message){
+    const headers={Cookie:[...jar.values()].join('; '),Origin:demo.url,'Content-Type':'application/json'};
+    const reply=await fetch(demo.url+'/api/chat',{headers,method:'POST',body:JSON.stringify({action:'chat',message,requestId:randomUUID()})});
+    for(const entry of reply.headers.getSetCookie()){const cookie=entry.split(';')[0];jar.set(cookie.split('=')[0],cookie)}
+    assert.equal(reply.status,200);return reply.json();
+  }
+  await ask('Оплати, пожалуйста, получателю Бумага «Крапинка»');
+  const terms='С основного в BYN. Сумму пока не указал.';
+  const clarify=await ask(terms);
+  assert.equal(clarify.source,'system');assert.equal(clarify.code,'payment_clarification');
+  assert.equal(clarify.error,'Укажите сумму перевода.');assert.deepEqual(clarify.actionLog,['terms_incomplete']);assert.ok(!clarify.draft);
+  failure='network';
+  const unavailable=await ask(terms);
+  assert.equal(unavailable.code,'model_network');assert.match(unavailable.error,/Не удалось соединиться с OpenRouter/u);
+  assert.equal(narrations,2);
 });
