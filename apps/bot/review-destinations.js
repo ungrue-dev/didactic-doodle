@@ -129,6 +129,7 @@ export function isDestinationChoiceReply(text,priorChoice){
   const reply=choiceText(text);
   if(!reply || /[?;\n]/u.test(text))return false;
   if(ordinal(reply)>=0 || priorChoice.ids.includes(reply))return true;
+  if(priorChoice.kind==='document' && /^[а-яa-z]{2,12}-\d+$/u.test(reply))return true;
   if(priorChoice.kind==='cashflow')return /^(?:основн|резервн|валютн)(?:ый|ой|ий|ого|ому|ом)(?: счет(?:а|у|е)?)?$/u.test(reply);
   return priorChoice.kind==='document' && /^(?:акт(?:а|у|ом|е)?|смет[ауые]|накладн(?:ая|ую|ой)|договор(?:а|у)?|соглашени[ея])(?:\s+[а-я0-9-]+){0,4}$/u.test(reply) &&
     !/(?:отмен|отправ|запла|покаж|подпиш|измени|сдела|обнови|откро|оплати|удали|зачисли|переведи)/u.test(reply);
@@ -149,7 +150,9 @@ async function resolveChoice(args,text,bankGet,prior){
   }
   if(!id && rank<0 && args.kind==='document'){
     const {documents}=await bankGet('documents');
-    const matches=documents.filter(row=>prior.ids.includes(row.id) && described(row,reply));
+    const offered=documents.filter(row=>prior.ids.includes(row.id));
+    const exact=offered.filter(row=>sameDocumentSelector(row,reply));
+    const matches=exact.length?exact:offered.filter(row=>described(row,reply));
     if(matches.length===1)id=matches[0].id;
   }
   if(!id)return generic('clarify','choose_from_previous_records');
@@ -170,18 +173,21 @@ async function recordDestination(kind,args,raw,bankGet){
     if(!result.found)return generic('not_found','receipt_unavailable');
     selected=result.receipt;
   }else{
-    const page=await readRecordsTool(listName,{limit:15},bankGet);
+    const page=kind==='document'?await bankGet('documents'):await readRecordsTool(listName,{limit:15},bankGet);
     const rows=page[listName];
+    const total=kind==='document'?rows.length:page.total;
     let matches=rows.filter(row=>described(row,text));
     if(kind==='document'){
+      const exactTitles=rows.filter(row=>typeof row.title==='string' && tokens(text).includes(tokens(row.title)));
       const numbers=requestedDocumentNumbers(raw);
       if(numbers.length>1)return generic('clarify','specify_one_record');
       if(numbers.length){
         const byNumber=rows.filter(row=>row.number && sameDocumentSelector({number:row.number},numbers[0]));
         if(!byNumber.length)return generic('not_found','document_number_unavailable');
-        if(matches.some(row=>!byNumber.includes(row)))return generic('clarify','selected_record_conflicts_with_request');
+        const conflicts=exactTitles.length?exactTitles:matches.filter(row=>!byNumber.some(target=>normalize(target.title).split(' ')[0]===normalize(row.title).split(' ')[0]));
+        if(conflicts.some(row=>!byNumber.includes(row)))return generic('clarify','selected_record_conflicts_with_request');
         matches=byNumber;
-      }
+      }else if(exactTitles.length)matches=exactTitles;
     }
     // An explicitly quoted bank ID wins, including beyond the first list page.
     if(kind==='draft' && exactId){
@@ -191,11 +197,11 @@ async function recordDestination(kind,args,raw,bankGet){
         const row=pending.find(r=>r.id===id);
         if(row)selected={...row,amount:(row.amountMinor/100).toFixed(2)+' '+row.currency};
       }
-    }else if(matches.length===1 && (page.total===rows.length || exactId))selected=matches[0];
-    else if(!matches.length && genericReference(text) && page.total===1 && (!id || id===rows[0].id))selected=rows[0];
+    }else if(matches.length===1 && (total===rows.length || exactId))selected=matches[0];
+    else if(!matches.length && genericReference(text) && total===1 && (!id || id===rows[0].id))selected=rows[0];
     else if(!matches.length && genericReference(text) && /последн[а-я]*/u.test(text) && kind!=='document')selected=rows[0];
     if(!selected && id && !rows.some(r=>r.id===id) && (exactId||kind==='document'))return generic('not_found','record_unavailable');
-    if(!selected && page.total)return generic('clarify','choose_record_by_name_or_id',(matches.length?matches:rows).slice(0,8).map(choice));
+    if(!selected && total)return generic('clarify','choose_record_by_name_or_id',(matches.length?matches:rows).slice(0,8).map(choice));
     if(!selected)return generic('not_found','record_unavailable');
     if(args.id && !(kind==='document'?sameDocumentSelector(selected,args.id):args.id===selected.id)){
       // An unknown model-supplied alias cannot override an exact public number/title in the user's request.
@@ -249,20 +255,23 @@ export function documentReferenceTool(id){
   return {type:'function',function:{...base,parameters:{...base.parameters,properties}}};
 }
 
-async function currentDocument(args,bankGet,evidence){
+async function currentDocument(args,text,bankGet,evidence){
   const id=evidence?.lastReadId;
   if(evidence?.kind!=='document' || !docId.test(id || '') || !/^[a-f0-9]{64}$/u.test(evidence?.readRevision || '')){
     const {documents}=await readRecordsTool('documents',{limit:8},bankGet);
     return generic('clarify','read_or_choose_the_document',documents.map(choice));
   }
   const offer=await recordDestination('document',{kind:'document',id:args.id||id},'открой '+id,bankGet);
-  return offer.status==='review' && offer.proof.revision!==evidence.readRevision?
-    generic('clarify','read_the_changed_document_again'):offer;
+  if(offer.status!=='review')return offer;
+  if(offer.proof.revision!==evidence.readRevision)return generic('clarify','read_the_changed_document_again');
+  const requestedType=directiveOf(text).match(/(?:^| )(акт|договор|смету|накладную)(?: |$)/u)?.[1];
+  if(requestedType && !described(offer.preview,requestedType))return generic('clarify','selected_record_conflicts_with_request');
+  return offer;
 }
 
 export async function prepareDestinationProposal(name,args,userMessage,bankGet,priorChoice){
   validateDestinationTool(name,args);
-  if(args.kind==='document' && refersToReadDocument(userMessage))return currentDocument(args,bankGet,priorChoice);
+  if(args.kind==='document' && refersToReadDocument(userMessage))return currentDocument(args,userMessage,bankGet,priorChoice);
   if(isDestinationChoiceReply(userMessage,priorChoice))return resolveChoice(args,userMessage,bankGet,priorChoice);
   const text=normalize(userMessage.replace(/[‐‑–—]/gu,'-'));
   const directive=directiveOf(userMessage);

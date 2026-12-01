@@ -74,6 +74,7 @@ test('incoming debt survives the observed typos, and a malformed month cannot co
   assert.deepEqual(evidence([noisy],today),{terms:known,missing:['payer','date'],ambiguous:['date'],complete:false});
   assert.deepEqual(evidence(['Добавь обещние, мне должны выплатить 120 BYN 12 декабря.'],today),
     {terms:{...known,date:'12 декабря'},missing:['payer'],ambiguous:[],complete:false});
+  assert.deepEqual(evidence(['Добвь обещние мне должны выплотить 120 бун 12 декабря'],today).missing,['payer']);
   const clear='Добавь обещание. Ромашка обещала выплатить 120 BYN 12 декабря.';
   assert.deepEqual(evidence([noisy,clear],today).terms,{...known,date:'12 декабря',payer:'Ромашка'});
   assert.deepEqual(evidence(['Добавь обещание: Галерея «Штрих» обещает выплатить 120 BYN 12 декабря.'],today).terms,
@@ -84,7 +85,7 @@ test('incoming debt survives the observed typos, and a malformed month cannot co
 
 test('a negative amount can never authorize a positive incoming promise, including later corrections',()=>{
   const positive={...full,amountMinor:1000};
-  for(const sign of ['минус ','МИНУС ','-','−','–','—','‐','- ','− ','-\u00a0']){
+  for(const sign of ['минус ','МИНУС ','минус: ','минус ровно ','-','−','–','—','‐','- ','− ','-\u00a0']){
     for(const text of ['Запиши обещание: плательщик Ромашка, '+sign+'10 BYN 12 декабря.',
       'Добавь обещание: '+sign+'10 BYN 12 декабря от Ромашка.']){
       const invalid=evidence([text],today);

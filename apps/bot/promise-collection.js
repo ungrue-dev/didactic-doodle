@@ -29,10 +29,14 @@ export function claimsPromiseSaved(text){
  return asserted.test(clear.replace(denied,''));
 }
 
+export function claimsPromiseCard(text){
+ return /(?:карточка\s+(?:(?:уже|успешно)\s+)?(?:готова|подготовлена|сформирована)|(?:нажмите|нажми)\s+(?:кнопку\s+)?[«„“"*_]*записать обещание)/iu.test(text);
+}
+
 // Repeatedly inventing a registration or asking for a known field is not a
 // provider outage. A verified clarification is still available in that case.
 export function inaccurateClarification(text,collection,directory){
- if(claimsPromiseSaved(text))return true;
+ if(claimsPromiseSaved(text) || claimsPromiseCard(text))return true;
  const affirmative=text.replace(/(?:ещ[её]\s+)?не\s+(?:зафиксирован[а-я]*|записан[а-я]*)/giu,'');
  if(/зафиксирова[лн][а-я]*/iu.test(affirmative))return true;
  if(/(?:обещание|карточк[ауи]|поступление)\s+(?:успешно\s+)?(?:зарегистрирован|записан|сохранен|сохранён|создан|готов)|(?:записал|зарегистрировал|сохранил|создал)\w*\s+(?:ваше\s+)?(?:обещание|карточку)|нажмите\s+[«"„“]?(?:записать обещание|подтвердить)/iu.test(text))return true;

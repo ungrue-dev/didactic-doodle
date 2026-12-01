@@ -13,7 +13,7 @@ import {documentAction,validDocumentRequest,humanDocumentAction} from '../busine
 import {invalidFloorAmount} from '../settings-proposals.js';
 import {classifyIntent} from '../jev-intent.js';
 import {requestsPayerDirectory} from '../promise-evidence.js';
-import {collectionPrompt,clarificationQuestion,inaccurateClarification,claimsPromiseSaved} from '../promise-collection.js';
+import {collectionPrompt,clarificationQuestion,inaccurateClarification,claimsPromiseSaved,claimsPromiseCard} from '../promise-collection.js';
 import {promiseAction,promiseRequest,promiseEvidence,verifiedPromise,promiseRead} from '../promised-incoming.js';
 import {agentActions,readTool} from '../agent-actions.js';
 import {archiveText} from '../conversation-text.js';
@@ -863,7 +863,8 @@ export function makeHandler(env=process.env, request=fetch){
    messages.push({role:'system',content:'Ответь только о снятом запросе на повтор. Запрос не менял черновики в банке. Дополнительные поля не нужны.'});
    continue;
  }
- if(!m.tool_calls?.length && (collection?.complete || decision?.kind==='promiseDecision') && claimsPromiseSaved(m.content)){
+ if(!m.tool_calls?.length && (collection?.complete || decision?.kind==='promiseDecision') &&
+    (claimsPromiseSaved(m.content) || collection?.complete && !promiseReview && claimsPromiseCard(m.content))){
    if(retriedPromise || round>=4){
      await rememberPromise();
      const error=promiseReview?'Проверьте карточку. Для регистрации нажмите «Записать обещание».':

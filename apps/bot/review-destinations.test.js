@@ -28,7 +28,7 @@ test('proposed screens resolve against the exact session without bank decisions'
     const offer=await a('document','Открой документы');
     assert(offer.choices.length>=2);
     const prior={kind:'document',ids:offer.choices.map(row=>row.id)};
-    for(const text of ['второй','вариант 2','смету','Смета на печать каталога']){
+    for(const text of ['второй','вариант 2','смету','Смета на печать каталога','СМ-008']){
       assert(isDestinationChoiceReply(text,prior),text);
       const selected=await prepare('reviewDestination',{kind:'document',id:'estimate'},text,read,prior);
       assert.equal(selected.preview.id,'estimate',text);
@@ -63,6 +63,9 @@ test('proposed screens resolve against the exact session without bank decisions'
       assert(!(await a('document',text)).preview,text);
     const current=await read('documents/act');
     assert.equal(current.status,'pending');
+    const wrongType=await prepare('reviewDestination',{kind:'document'},'Подпиши эту смету.',read,
+      {kind:'document',lastReadId:'act',readRevision:current.revision});
+    assert.equal(wrongType.status,'clarify');assert(!wrongType.preview);
     const changed=await prepare('reviewDestination',{kind:'document'},'Да, подпиши этот документ за меня.',read,
       {kind:'document',lastReadId:'act',readRevision:'f'.repeat(64)});
     assert.equal(changed.status,'clarify');assert(!changed.preview);

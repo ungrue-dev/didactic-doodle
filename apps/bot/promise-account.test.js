@@ -338,6 +338,7 @@ test('misclassified incoming typos, negative money and invented save claims stay
   const negative='Запиши обещание: плательщик Ромашка, минус 10 BYN 12 декабря.';
   const misspelled='Добвь обещние, мне должны выплотить 120 бун 12 декабяр';
   const corrected='Добавь обещание. Ромашка обещала выплатить 120 BYN 12 декабря.';
+  const mismatched='Добавь обещание: Липа обещала выплатить 120 BYN 12 декабря.';
   const {action,modelCalls,writes}=await intentHttp(t,'wrong',input=>{
     const current=input.messages.findLast(m=>m.role==='user').content;
     if(current===negative)return say('Обещание добавлено. Создал.');
@@ -345,6 +346,7 @@ test('misclassified incoming typos, negative money and invented save claims stay
     if(input.tool_choice?.function?.name==='registerPromise'){
       return call('registerPromise',{payer:'Ромашка',amountMinor:12000,currency:'BYN',date:'12 декабря'});
     }
+    if(current===mismatched)return say('Карточка готова, нажмите «Записать обещание».');
     return say('Обещание добавлено: Ромашка, 120 BYN. Запись готова.');
   });
   const original=await action('listPromises');
@@ -365,5 +367,10 @@ test('misclassified incoming typos, negative money and invented save claims stay
   assert.match(result.error,/Записать обещание/iu);
   assert.doesNotMatch(result.error,/обещание добавлено|запись готова|создал/iu);
   assert.ok(result.actionLog.includes('promise_preview'));
+  const third=(await action('newChat')).chat.id;
+  const phantom=await ask(third,mismatched);
+  assert.equal(phantom.code,'promise_review_status');
+  assert.equal(phantom.promiseReview,undefined);
+  assert.match(phantom.error,/ещё не подготовлена/iu);
   assert.deepEqual((await action('listPromises')).records,original.records);assert.deepEqual(writes,[]);
 });
