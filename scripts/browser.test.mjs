@@ -471,6 +471,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelectorAll("#log article").length===24 && !document.querySelector("form button").disabled');
   await evaluate('document.querySelector("#msg").value='+JSON.stringify("Дай итог по двум коробкам: сколько деталей всего?")+';document.querySelector("form").requestSubmit()');
   await waitFor('document.querySelector("#log article:last-child")?.textContent==="Контекст проверен."');
+  await waitFor('!document.querySelector("form button").disabled');
   const longCorrection='Новая запись: '+'деталь '.repeat(146)+"Поправка к первой коробке: теперь 19 деталей. Формат СВОДКА: сохраняется.";
   await evaluate('document.querySelector("#msg").value='+JSON.stringify(longCorrection)+';document.querySelector("form").requestSubmit()');
   await waitFor('document.querySelector("#log article:last-child")?.textContent.endsWith("Исправление внесено.") && !document.querySelector("form button").disabled');
