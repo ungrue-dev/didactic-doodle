@@ -795,3 +795,52 @@ test('every fragment reaches the provider and only model-requested reviews can b
    }
  }
 });
+
+test('a slow second completion can finish past 18s; the 30s deadline keeps the verified correction',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'chat-deadline-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const serviceKey='s'.repeat(32),approvalKey='a'.repeat(32);
+ const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>2});
+ const origin=await listen(ledger);t.after(()=>ledger.close());
+ const redis=fixtureRedis(), env={...redis.env,BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'k'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
+ const {setTimeout:delay}=await import('node:timers/promises');
+ const waits=new Map();
+ const transport=async(url,options)=>{
+   if(url===redis.url)return redis.request(options);
+   if(new URL(url).origin===origin){
+     assert(options.method==='GET' || new URL(url).pathname==='/v1/sessions','no bank writes during correction');
+     return fetch(url,options);
+   }
+   const {messages}=JSON.parse(options.body),last=messages.at(-1);
+   const user=messages.findLast(m=>m.role==='user').content;
+   let message;
+   if(user==='проверка'){
+     const state=JSON.parse(messages.findLast(m=>m.role==='system').content);
+     assert.equal(state.verifiedTerms.amountMinor,600000);message={content:'Проверено'};
+   }else if(last.role==='user'){
+     message={tool_calls:[{id:'terms',function:{name:'collect',arguments:JSON.stringify({mode:user==='7к'?'start':'update'})}}]};
+   }else{
+     if(user!=='7к'){
+       assert.equal(JSON.parse(last.content).verifiedTerms.amountMinor,600000);
+       waits.set(user,(waits.get(user)||0)+1);
+       await delay(user==='нет, лучше 6к'?19000:35000,null,{signal:options.signal});
+     }
+     message={content:'Получено'};
+   }
+   return Response.json({choices:[{message}]});
+ };
+ const server=app(makeHandler(env,transport));env.APP_ORIGIN=await listen(server);t.after(()=>server.close());
+ async function scenario(correction,expectedStatus){
+   let cookie='';
+   async function post(message){
+     const r=await fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{origin:env.APP_ORIGIN,cookie,'content-type':'application/json'},body:JSON.stringify({action:'chat',message})});
+     if(r.headers.has('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];
+     return {status:r.status,data:await r.json()};
+   }
+   assert.equal((await post('7к')).status,200);
+   const answer=await post(correction);assert.equal(answer.status,expectedStatus);
+   if(expectedStatus===503)assert.equal(answer.data.code,'model_timeout');else assert.equal(answer.data.message,'Получено');
+   assert.equal(waits.get(correction),1);
+   assert.equal((await post('проверка')).data.message,'Проверено');
+ }
+ await Promise.all([scenario('нет, лучше 6к',200),scenario('нет, пусть будет 6к',503)]);
+});

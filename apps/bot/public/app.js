@@ -12,7 +12,7 @@ function post(body){
  sessionRequest=result.catch(()=>{});
  return result;
 }
-async function sendRequest(body){const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Сервис недоступен.'),{code:d.code,status:r.status});return d}
+async function sendRequest(body){const r=await fetch('/api/chat',{...(body.action==='chat'?{signal:AbortSignal.timeout(60000)}:{}),method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Сервис недоступен.'),{code:d.code,status:r.status});return d}
 const fields={accountName:'Название счёта',payeeName:'Получатель',balanceAfterMinor:'Остаток',transaction:'Операция',draftId:'Черновик',at:'Время',direction:'Направление',eventKey:'Номер события',id:'Номер',accountId:'Счёт',payeeId:'Код получателя',amountMinor:'Сумма',currency:'Валюта',status:'Статус',feeMinor:'Комиссия'};
 function show(parent,obj){for(const [k,v] of Object.entries(obj)){const row=add(parent,'div','');if(v&&typeof v==='object'){add(row,'strong',fields[k]||k);show(row,v)}else row.textContent=(fields[k]||k)+' · '+(k.endsWith('Minor')?new Intl.NumberFormat('ru-RU',{style:'currency',currency:obj.currency||'BYN'}).format(v/100):({pending:'На проверке',cancelled:'Отклонён',confirmed:'Подтверждён',incoming:'Поступление',outgoing:'Списание'}[v]||String(v)))}}
 function showReceipt(dialog,receipt,draft){

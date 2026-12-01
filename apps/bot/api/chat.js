@@ -251,7 +251,8 @@ export function makeHandler(env=process.env, request=fetch){
  let sid=identity?.sid,until=identity?.until??Date.now()+86400000;
  const card=isChat||prepare||historyAction?undefined:tokens.open(body.ticket,body.action==='incoming'?'incoming':'draft');
  if(card)check(card.sid===sid);
- const signal=AbortSignal.timeout(18000);
+ const started=performance.now();
+ const signal=AbortSignal.timeout(isChat?30000:18000);
  function upstream(url,headers,body,deadline=signal){return request(url,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:deadline,redirect:'error'})}
  const base=new URL(env.BANK_URL);check(base.protocol==='https:'||(base.protocol==='http:'&&base.hostname==='127.0.0.1'));
  const key=env.OPENROUTER_API_KEY;
@@ -379,6 +380,7 @@ export function makeHandler(env=process.env, request=fetch){
  let retriedToolFormat=false;
  modelLoop: for(let round=0;round<5;round++){
  let m,category='network';
+ const roundStarted=performance.now();
  try{
    const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages,tools,...((sealed || round===4)?{tool_choice:'none'}:{}),provider:{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
    if(!response.ok){
@@ -401,7 +403,11 @@ export function makeHandler(env=process.env, request=fetch){
      (m.tool_calls==null || (Array.isArray(m.tool_calls) && m.tool_calls.every(c=>
        typeof c?.function?.name==='string' && typeof c.function.arguments==='string'))));
  }catch(error){
-   if(signal.aborted || error?.name==='TimeoutError')category='timeout';
+   if(signal.aborted || error?.name==='TimeoutError'){
+     category='timeout';
+     const now=performance.now();
+     console.warn('chat_timeout',{stage:'model',round:round+1,elapsedMs:Math.round(now-started),stageMs:Math.round(now-roundStarted)});
+   }
    else if(category==='malformed' && error instanceof TypeError)category='network';
    return providerFailure('model_'+category,completionErrors[category]);
  }

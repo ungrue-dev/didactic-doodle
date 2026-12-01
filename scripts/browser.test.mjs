@@ -182,7 +182,15 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.deepEqual(await evaluate('blankActions'),['newChat','newChat','chat']);
   assert.equal(await evaluate('document.querySelector("#msg").value'),'баланс');
   assert.equal(await evaluate('document.querySelectorAll("#thread-list button").length'),22);
-  await evaluate('window.fetch=defaultFetch;true');
+  await evaluate(`window.browserDeadlineMs=0;
+    const realTimeout=AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout=ms=>{window.browserDeadlineMs=ms;return realTimeout(20)};
+    window.fetch=(url,init)=>new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(init.signal.reason),{once:true}));
+    document.querySelector('form').requestSubmit();true`);
+  await waitFor('browserDeadlineMs && !document.querySelector("form button").disabled');
+  assert.equal(await evaluate('browserDeadlineMs'),60000);
+  assert.equal(await evaluate('document.querySelector("#msg").value'),'баланс');
+  await evaluate('AbortSignal.timeout=realTimeout;window.fetch=defaultFetch;true');
   await openThreads();
   await evaluate('document.querySelector("#new-chat").click()');
   await waitFor('!document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer") && !document.querySelector("#log article")');
