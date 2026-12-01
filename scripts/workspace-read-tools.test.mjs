@@ -7,7 +7,7 @@ import {makeHandler} from '../apps/bot/api/chat.js';
 import {makeActivity} from '../apps/bot/api/activity.js';
 import {fixtureRedis} from './fixture-redis.mjs';
 
-const names=['monthlyCashflow','taxEstimate','balanceFloors','documents','documentDetail','receipts','receiptDetail','pendingDrafts'];
+const names=['monthlyCashflow','balanceFloors','documents','documentDetail','receipts','receiptDetail','pendingDrafts'];
 const major=minor=>minor===null?null:(minor/100).toFixed(2);
 const secret=()=>randomBytes(32).toString('hex');
 const listen=async server=>{
@@ -51,6 +51,7 @@ test('banking questions use scoped read-only bank tools, including missing and u
     const available=body.tools.map(tool=>tool.function.name);
     if(body.tool_choice?.function?.name==='reviewDestination')assert.deepEqual(available,['reviewDestination']);
     else for(const name of names)assert(available.includes(name),'absent read tool '+name);
+    for(const removed of ['taxEstimate','prepareTaxUpdate'])assert(!available.includes(removed));
     for(const write of ['signDocument','confirm','setFloor','setTaxes','acceptPromise','matchPromise'])
       assert(!available.includes(write),'provider received a human-only action');
     return Response.json({choices:[{message:{role:'assistant',tool_calls:[{type:'function',id:'read-call',
@@ -91,7 +92,7 @@ test('banking questions use scoped read-only bank tools, including missing and u
       assert(facts && requests.length && requests.every(r=>r.method==='GET'),name+' must only read the bank');
       return facts;
     }
-    return {action,activity,ask,read,overview,chat};
+    return {action,http,activity,ask,read,overview,chat};
   }
   const a=await browser(),b=await browser();
   await t.test('native monthly cash-flow reads preserve each same-currency account and its ledger amounts',async()=>{
@@ -133,10 +134,18 @@ test('banking questions use scoped read-only bank tools, including missing and u
     }
   });
 
-  await t.test('tax due date and major-unit amount agree with the tax profile',async()=>{
-    const actualTax=await a.action({action:'getTaxes'});
-    const tax=await a.read('Какой налог и срок платежа показывает мой профиль?','taxEstimate',{},'tax_estimate_read');
-    assert.equal(tax.currency,actualTax.currency);assert.equal(tax.dueDate,actualTax.dueDate);assert.equal(tax.due,major(actualTax.dueMinor));
+  await t.test('retired settings cannot read or write bank data through the gateway or the model',async()=>{
+    assert(!Object.hasOwn(a.overview,'taxes'));
+    const offset=bankRequests.length;
+    for(const payload of [{action:'getTaxes'},{action:'setTaxes',version:1,inputs:{regime:'single-tax'}}]){
+      const {status}=await a.http('/api/chat',payload);
+      assert.equal(status,400);
+    }
+    assert.equal(bankRequests.length,offset);
+    const denied=await a.ask('Проверь сведения о старом профиле.','taxEstimate',{},503);
+    assert.equal(denied.reply.code,'model_malformed');
+    assert.equal(denied.facts,undefined);
+    assert(denied.requests.every(({path,method})=>method==='GET' && path!=='/v1/taxes'));
   });
 
   await t.test('account floor, banking identity and conversation histories stay separate',async()=>{

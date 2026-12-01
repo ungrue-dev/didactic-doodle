@@ -8,15 +8,10 @@ const element=selector=>'document.querySelector('+JSON.stringify(selector)+')'
 
 // Compare the rendered accounts, selected dates and money with the bank in this browser session.
 export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,capture}){
-  let overview=await api({action:'getOverview'})
-  if(!overview.taxes.supported){
-    const taxes=overview.taxes
-    await api({action:'setTaxes',version:taxes.version,inputs:{...taxes.inputs,regime:'income-tax',year:2026,quarter:4}})
-    await evaluate('document.querySelector("[data-view=overview]").click()')
-    overview=await api({action:'getOverview'})
-    await waitFor("document.querySelector('.tax-panel')?.textContent.includes('Ставка · '+"+overview.taxes.ratePercent+"+'%')")
-  }
-  const {monthlyCashflow:model,taxes}=overview
+  const overview=await api({action:'getOverview'})
+  const model=overview.monthlyCashflow
+  assert(!Object.hasOwn(overview,'taxes'))
+  assert(!Object.hasOwn(model,'taxAccountId'))
   const open=overview.accounts.filter(account=>account.status!=='closed')
   const ids=open.map(account=>account.id)
   assert.deepEqual(ids.toSorted(),['main','reserve','usd'])
@@ -91,7 +86,7 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
         const amounts=[...(day.actualCloseMinor===null?[]:[fact]),...(day.projectedCloseMinor===null?[]:[forecast])]
         assert.deepEqual(details[label].map(compact),amounts.map(money),account.name+' '+day.date+' '+label)
       }
-      if(day.projectedCloseMinor!==null)assert.equal(compact(details['Налог'].at(-1)),series.taxKnown?money(day.taxDueMinor):'Неучтён')
+      assert(!Object.hasOwn(details,'Налог'))
       assert.equal(await evaluate(slider+'.getAttribute("aria-valuenow")'),String(index+1))
     }
     async function key(key,keyCode){
@@ -115,26 +110,20 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     const mid=days.findIndex(day=>day.date===dayShown)
     await checkDay(mid)
     assert.ok(Math.abs(mid-last/2)<=0.5)
-    if(accountId!==model.taxAccountId)assert.ok(days.every(day=>(day.taxDueMinor??0)===0),account.name+' includes another account’s tax')
+    let projected=series.currentBalanceMinor
+    for(const day of days.filter(row=>row.date>=model.today)){
+      assert(!Object.hasOwn(day,'taxDueMinor'))
+      projected+=day.expectedIncomingMinor-day.estimatedOutgoingMinor
+      assert.equal(day.projectedCloseMinor,projected,account.name+' '+day.date)
+    }
   }
   const [main,reserve]=['main','reserve'].map(id=>model.accounts.find(row=>row.accountId===id))
   assert.equal(main.currency,reserve.currency)
   assert.notDeepEqual(main.days.map(day=>day.projectedCloseMinor),reserve.days.map(day=>day.projectedCloseMinor))
   const unassigned=await evaluate("Array.from(document.querySelectorAll('#dashboard .unassigned-amount'),e=>[e.dataset.currency,e.textContent])")
   assert.deepEqual(unassigned.map(([currency,value])=>[currency,compact(value)]),model.unassigned.filter(row=>row.expectedIncomingMinor>0).map(row=>[row.currency,money(row.expectedIncomingMinor)+row.currency]))
-  assert.match(await evaluate("document.querySelector('#dashboard .forecast-basis').innerText"),/оплаты.{0,8}оценка по истории/iu)
-  await evaluate("document.querySelector('.tax-panel summary').click()")
-  const panel=await evaluate("document.querySelector('.tax-panel').innerText")
-  assert.match(panel,new RegExp('Ставка\\s*·\\s*'+taxes.ratePercent+'%'))
-  assert.match(panel,/Платёж за квартал/u)
-  const amount=await evaluate("document.querySelector('.tax-panel dl dd').innerText")
-  const taxAmount=new Intl.NumberFormat('ru-RU',{style:'currency',currency:taxes.currency}).format(taxes.dueMinor/100)
-  assert.equal(compact(amount),compact(taxAmount))
-  assert.doesNotMatch(panel,/источник|НЦПИ|nalog\.gov\.by/iu)
-  assert.equal(await evaluate("document.querySelectorAll('.tax-panel a').length"),0)
-  await evaluate("[...document.querySelectorAll('.tax-panel button')].find(b=>b.textContent==='Изменить налоговые данные').click()")
-  await waitFor('document.querySelector(".tax-dialog[open] [name=incomeMinor]")')
-  assert.equal(await evaluate("[...document.querySelectorAll('.tax-dialog button')].some(b=>b.textContent==='Сохранить и пересчитать')"),true)
-  await evaluate("document.querySelector('.tax-dialog').close()")
-  await evaluate("document.querySelector('.tax-panel summary').click();window.scrollTo(0,0)")
+  assert.equal(await evaluate("document.querySelector('header .header-brand')?.textContent.trim()"),'VADAROD')
+  assert.equal(await evaluate("Boolean(document.querySelector('.tax-panel,.tax-dialog,.forecast-basis'))"),false)
+  assert.doesNotMatch(await evaluate("document.querySelector('#dashboard').innerText"),/налог|прототип модуля|дисклеймер/iu)
+  await evaluate('window.scrollTo(0,0)')
 }

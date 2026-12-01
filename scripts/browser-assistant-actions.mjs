@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 
 const floorRequest='Установи порог остатка 500 BYN на основном счёте.';
-const taxRequest='Измени режим налогообложения на единый налог.';
 const incomeRequest='Открой окно создания учебного поступления.';
 const documentRequest='Открой акт для просмотра и подписи.';
 const badDocumentRequest='Открой документ с номером missing-doc.';
 const requests=new Map([
   [floorRequest,['prepareBalanceFloor',{accountId:'main',currency:'BYN',floorMinor:50000}]],
-  [taxRequest,['prepareTaxUpdate',{changes:{regime:'single-tax'}}]],
   [incomeRequest,['reviewDestination',{kind:'incoming'}]],
   [documentRequest,['reviewDestination',{kind:'document',id:'act'}]],
   [badDocumentRequest,['reviewDestination',{kind:'document',id:'missing-doc'}]],
@@ -71,12 +69,6 @@ export async function checkAssistantActions({evaluate,waitFor,view,press,api,key
   await waitFor(element(settings+' [role=status]')+"?.textContent.includes('Порог сохранён')");
   assert.equal(await floor(),50000);
   await press(element(settings+' [data-cancel-review]'));await waitFor('!'+element(settings));
-
-  const tax=await api({action:'getTaxes'});
-  last=await ask(taxRequest);assert.equal((await api({action:'getTaxes'})).version,tax.version);
-  await openReview(last);await waitFor(element(settings));
-  await press(element(settings+' [data-cancel-review]'));await waitFor('!'+element(settings));
-  assert.deepEqual((await api({action:'getTaxes'})).inputs,tax.inputs);
 
   const before=await api({action:'getOverview'});
   const balances=data=>data.accounts.map(({id,balanceMinor})=>({id,balanceMinor}));
