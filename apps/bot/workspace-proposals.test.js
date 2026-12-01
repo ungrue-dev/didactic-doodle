@@ -82,7 +82,7 @@ test('a session-bound proposal persists a pointer, checks bank facts again and c
   const reused=randomUUID();
   const unrelated=await ask('Как работает порог остатка?',reused);assert(!unrelated.workspaceReview);
   const conflict=await a.send({action:'chat',chatId,requestId:reused,message:floorMessage});
-  assert.equal(conflict.status,503);assert.equal(conflict.data.code,'review_archive_unavailable');assert(!conflict.data.workspaceReview);
+  assert.equal(conflict.status,409);assert.equal(conflict.data.code,'request_changed');assert(!conflict.data.workspaceReview);
   assert.equal((await a.ok({action:'getFloors'})).accounts.find(r=>r.id==='main').floorMinor,100);
 });
 
