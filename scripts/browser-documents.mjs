@@ -36,6 +36,7 @@ export async function checkDocumentReview({evaluate,waitFor,key,view,api,motion}
   await waitFor('document.querySelector(".document-list [role=status]").textContent.includes("нет документов")')
   assert.equal(await evaluate('document.querySelectorAll(".document-list li").length'),0)
   await evaluate('window.documentFault=null')
+  await view('chat')
   await view('documents')
   const rows='document.querySelectorAll(".document-list li button")'
   await waitFor(rows+'.length===3')
