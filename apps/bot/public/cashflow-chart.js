@@ -32,7 +32,7 @@ function balanceScale(values) {
   return Array.from({length:upper-lower+1},(_,i)=>(upper-i)*step);
 }
 
-export function renderCashflow(parent,model,today,selectedDate) {
+export function renderCashflow(parent,model,today,selectedDate,onDayChange) {
   const {days,currency,accountName}=model;
   const current=days.findIndex(day=>day.date===today);
   const figure=element(parent,'figure','monthly-cashflow');
@@ -135,11 +135,12 @@ export function renderCashflow(parent,model,today,selectedDate) {
   element(header,'span',null,currency);
   const detail=element(info,'dl');
   let selected=-1;
-  function show(index) {
+  function show(index,remember=true) {
     index=Math.max(0,Math.min(days.length-1,index));
     if(index===selected)return;
     selected=index;
     const day=days[index];
+    if(remember)onDayChange?.(day.date);
     const fact=Number.isSafeInteger(day.actualCloseMinor),projected=Number.isSafeInteger(day.projectedCloseMinor);
     time.dateTime=day.date;time.textContent=dateLabel(day.date);
     const columns=Number(fact)+Number(projected);
@@ -164,13 +165,15 @@ export function renderCashflow(parent,model,today,selectedDate) {
     stage.setAttribute('aria-valuenow',String(index+1));
     stage.setAttribute('aria-valuetext',summary.join(', '));
   }
-  function pointer(event) {
+  function pickDay(clientX) {
     const rect=svg.getBoundingClientRect();
-    const plotX=1000*(event.clientX-rect.left)/rect.width;
+    const plotX=1000*(clientX-rect.left)/rect.width;
     show(Math.round((plotX-14)/972*(days.length-1)));
   }
-  stage.addEventListener('pointermove',pointer);
-  stage.addEventListener('pointerdown',pointer);
+  // The account carousel distinguishes touch taps, swipes and page scrolling.
+  function mouse(event){if(event.pointerType==='mouse')pickDay(event.clientX);}
+  stage.addEventListener('pointermove',mouse);
+  stage.addEventListener('pointerdown',mouse);
   stage.addEventListener('keydown',event=>{
     const next={ArrowLeft:selected-1,ArrowRight:selected+1,ArrowDown:selected-1,ArrowUp:selected+1,Home:0,End:days.length-1};
     if(Object.hasOwn(next,event.key)){
@@ -178,5 +181,6 @@ export function renderCashflow(parent,model,today,selectedDate) {
     }
   });
   const initial=selectedDate?days.findIndex(day=>day.date===selectedDate):current;
-  show(initial<0?0:initial);
+  show(initial<0?Math.max(0,current):initial,Boolean(selectedDate) && initial>=0);
+  return pickDay;
 }

@@ -28,9 +28,73 @@ function accountSeries(flow,account) {
   return complete?series:null;
 }
 
+function accountCarousel(group,accounts,rememberAccount,dayPickers) {
+  group.setAttribute('aria-roledescription','карусель');
+  const controls=node(group,'div',undefined,'account-carousel-controls');
+  node(controls,'h2','Прогноз по счетам');
+  const position=node(controls,'span',undefined,'account-carousel-count');
+  const status=node(controls,'span',undefined,'carousel-announcement');
+  status.setAttribute('role','status');
+  function arrow(label,key){
+    const button=node(controls,'button');button.type='button';button.dataset[key]='';
+    button.setAttribute('aria-label',label);
+    button.setAttribute('aria-controls','account-carousel-viewport');
+    return button;
+  }
+  const prev=arrow('Предыдущий счёт','accountPrev'),next=arrow('Следующий счёт','accountNext');
+  if(accounts.length===1){prev.hidden=next.hidden=position.hidden=true;}
+  const viewport=node(group,'div',undefined,'account-carousel-viewport');viewport.id='account-carousel-viewport';
+  let active=-1;
+  function show(index){
+    if(index<0 || index>=accounts.length || active===index)return;
+    const previous=active,old=viewport.children[previous],current=viewport.children[index];
+    const restoreFocus=old?.contains(document.activeElement);
+    active=index;
+    for(const card of viewport.children)card.hidden=card!==current;
+    prev.setAttribute('aria-disabled',String(index===0));next.setAttribute('aria-disabled',String(index===accounts.length-1));
+    position.textContent=(index+1)+' из '+accounts.length;
+    status.textContent=accounts[index].name+' · '+accounts[index].currency+' · '+position.textContent;
+    rememberAccount(accounts[index].id);
+    if(restoreFocus)(current.querySelector('[role=slider],button') || current).focus({preventScroll:true});
+    if(previous!==-1 && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+      current.animate([{transform:'translateX('+(index>previous?'4%':'-4%')+')',opacity:.74},{transform:'none',opacity:1}],{duration:210,easing:'ease-out'});
+    }
+  }
+  prev.onclick=()=>show(active-1);next.onclick=()=>show(active+1);
+  controls.onkeydown=event=>{
+    const target={ArrowLeft:active-1,ArrowRight:active+1,Home:0,End:accounts.length-1};
+    if(Object.hasOwn(target,event.key)){event.preventDefault();show(target[event.key]);}
+  };
+  let gesture;
+  function reset(){
+    gesture=null;
+    document.removeEventListener('pointerdown',additionalPointer,true);
+  }
+  function additionalPointer(event){if(event.pointerType!=='mouse' && !event.isPrimary)reset();}
+  viewport.addEventListener('pointerdown',event=>{
+    if(event.pointerType==='mouse' || !event.isPrimary || event.target.closest('button,a'))return;
+    gesture={id:event.pointerId,x:event.clientX,y:event.clientY,stage:event.target.closest('.cashflow-stage'),moved:false};
+    document.addEventListener('pointerdown',additionalPointer,true);
+  });
+  viewport.addEventListener('pointermove',event=>{
+    if(gesture?.id===event.pointerId && Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)>10)gesture.moved=true;
+  });
+  viewport.addEventListener('pointercancel',reset);
+  viewport.addEventListener('pointerup',event=>{
+    if(gesture?.id!==event.pointerId)return;
+    const {x,y,stage,moved}=gesture;
+    const dx=event.clientX-x,dy=event.clientY-y;
+    reset();
+    if(Math.abs(dx)>=42 && Math.abs(dx)>Math.abs(dy)*1.4)show(active+(dx<0?1:-1));
+    else if(stage && !moved && Math.hypot(dx,dy)<=10)dayPickers.get(viewport.children[active])?.(event.clientX);
+  });
+  return {viewport,show};
+}
+
 export function installDashboard(post) {
   const root=document.querySelector('#dashboard');
-  let version=0;
+  let version=0,activeAccount;
+  const selectedDays=new Map();
   function show(data,review) {
     root.replaceChildren();
     document.querySelector('#business-caption').textContent=data.customer;
@@ -39,12 +103,15 @@ export function installDashboard(post) {
     const flow=data.monthlyCashflow;
     const group=node(root,'section',undefined,'account-forecasts');
     group.setAttribute('aria-label','Месячный прогноз по счетам');
+    const dayPickers=new Map();
+    const carousel=accountCarousel(group,accounts,id=>{activeAccount=id},dayPickers);
     const chartRequest=review?.kind==='cashflow';
     let selectedChart=null;
     for(const account of accounts){
       const series=accountSeries(flow,account);
-      const hero=node(group,'article',undefined,'overview-hero account-forecast');
-      hero.dataset.accountId=account.id;
+      const hero=node(carousel.viewport,'article',undefined,'overview-hero account-forecast');
+      hero.dataset.accountId=account.id;hero.hidden=true;
+      hero.setAttribute('aria-roledescription','слайд');
       const head=node(hero,'div',undefined,'dashboard-head cashflow-head');
       const name=node(head,'h2',account.name);name.id='forecast-'+account.id;
       hero.setAttribute('aria-labelledby',name.id);
@@ -67,16 +134,20 @@ export function installDashboard(post) {
       }
       const requested=chartRequest && account.id===review.accountId &&
         (!review.currency || account.currency===review.currency) && series.days.some(day=>day.date===review.date);
-      renderCashflow(hero,{...series,accountName:account.name},flow.today,requested?review.date:undefined);
+      const date=requested?review.date:selectedDays.get(account.id);
+      const pickDay=renderCashflow(hero,{...series,accountName:account.name},flow.today,date,day=>selectedDays.set(account.id,day));
+      dayPickers.set(hero,pickDay);
       if(requested)selectedChart=hero;
     }
+    const selectedId=selectedChart?.dataset.accountId || activeAccount;
+    carousel.show(Math.max(0,accounts.findIndex(account=>account.id===selectedId)));
     if(chartRequest && !selectedChart){
       const note=node(root,'p',review.accountId?'Запрошенный график или дата больше недоступны.':'Для перехода на график укажите счёт в чате.','forecast-status');
       note.setAttribute('role','status');note.tabIndex=-1;note.focus();
     }
     const unassigned=flow?.unassigned?.filter(row=>Number.isSafeInteger(row.expectedIncomingMinor) && row.expectedIncomingMinor>0)||[];
     if(unassigned.length){
-      const box=node(group,'section',undefined,'unassigned-promises');
+      const box=node(root,'section',undefined,'unassigned-promises');
       node(box,'h2','Обещания без счёта');
       const values=node(box,'div',undefined,'unassigned-values');
       for(const row of unassigned){
