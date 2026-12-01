@@ -83,7 +83,25 @@ paths['/v1/drafts'].post.parameters.push({name:'X-Check-Draft-Funds',in:'header'
 paths['/v1/drafts'].post.description='A pending draft may include balanceWarning with currency, feeMinor, projectedMinor and floorMinor when strictly below the threshold. Replacement and draft reads use the same calculation.'
 const documentPath = {name:'id',in:'path',required:true,schema:str}
 paths['/v1/documents']={get:{summary:'List business documents for the authenticated session',responses:{200:{description:'Document summaries and signing status'}}}}
+const pdfUpload=object({name:{type:'string',minLength:1,maxLength:120},contentBase64:{type:'string',contentEncoding:'base64',contentMediaType:'application/pdf',maxLength:2796204}})
+const newDocument=object({title:{type:'string',minLength:1,maxLength:160},number:{type:'string',minLength:1,maxLength:80},date,body:{type:'string',maxLength:10000},...approval.properties})
+newDocument.properties.attachment=pdfUpload
+newDocument.anyOf=[{properties:{body:{minLength:1}}},{required:['attachment']}]
+paths['/v1/documents'].post={
+ summary:'Add a pending business document after a separate human decision',
+ description:'The approval target is create-document: followed by the lowercase hex SHA-256 of JSON.stringify([title,number,date,body,fileName,fileDigest]). fileDigest is the SHA-256 hex of the decoded PDF. Use null for both file fields for text-only documents. Each session can hold 50 user documents and 4 MiB of PDF bytes in total.',
+ parameters:[{name:'Idempotency-Key',in:'header',required:true,schema:{type:'string',format:'uuid'}}],
+ requestBody:{required:true,content:{'application/json':{schema:newDocument}}},
+ responses:{201:{description:'Pending document and its revision'},200:{description:'Idempotent replay'},
+  400:{description:'Invalid document fields or PDF'},403:{description:'Session proposal credential and human approval required'},
+  409:{description:'Idempotency conflict or session quota'},413:{description:'Upload too large'}}
+}
 paths['/v1/documents/{id}']={get:{summary:'Read a business document and its revision or existing signature receipt',parameters:[documentPath],responses:{200:{description:'Full reviewed document'}}}}
+paths['/v1/documents/{id}/attachment']={get:{
+ summary:'Download the original PDF of a document in the authenticated session',parameters:[documentPath],
+ responses:{200:{description:'Attachment with a digest of its original bytes',content:{'application/json':{schema:object({...pdfUpload.properties,contentType:{const:'application/pdf'},size:{type:'integer',maximum:2097152},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}})}}},
+  404:{description:'Document or attachment not found in this session'}}
+}}
 paths['/v1/documents/{id}/sign']={post:{summary:'Sign the displayed revision using a human approval and proposal bearer',parameters:[documentPath,{name:'Idempotency-Key',in:'header',required:true,schema:str}],requestBody:{required:true,content:{'application/json':{schema:object({revision:str,approval:approval.properties.approval})}}},responses:{200:{description:'Signed snapshot and durable receipt'},403:{description:'Missing approval for this revision'},409:{description:'Version or signature conflict'}}}}
 paths['/v1/promise-payers'].post={
  summary:'Save a named incoming counterparty in this bank session after human confirmation',

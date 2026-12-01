@@ -473,3 +473,41 @@ test('chat counterparty requests prepare a human form and only its explicit save
   for(const text of ['Создай контрагента',company,'Добавь нового контрагента '+company,'не добавляй нового контрагента '+company,'не надо',selected])
     assert(modelCalls.some(input=>input.messages.findLast(m=>m.role==='user')?.content===text));
 });
+
+test('false promise confirmations preserve the actionable counterparty form and never appear in chat history',async t=>{
+  const wrong='Принято. Обещание добавлено: **ООО „Лён“** должно выплатить **100.00 BYN** **12 декабря**.';
+  const requests=[];
+  const {action,writes}=await intentHttp(t,'off',input=>{
+    const contexts=input.messages.filter(m=>m.role==='system' && m.content.startsWith('{')).map(m=>JSON.parse(m.content));
+    const ui=contexts.find(m=>m.counterpartyForm);
+    if(ui){
+      assert.equal(ui.promiseRegisteredByThisRequest,false);assert.equal(ui.counterpartySavedByThisRequest,false);
+      assert.equal(ui.editableNameField,'Имя или название контрагента');assert.equal(ui.promiseReviewAvailable,false);
+      assert.equal(input.tool_choice,'none');assert.equal(input.tools,undefined);
+      requests.push(input.messages.findLast(m=>m.role==='user').content);
+      return say(wrong);
+    }
+    const collection=contexts.find(m=>m.promiseCollection)?.promiseCollection;
+    if(input.tool_choice?.function?.name==='registerPromise')return call('registerPromise',collection.terms);
+    return say(collection?.missing.includes('payer')?question:'Проверьте карточку обещания.');
+  });
+  const chatId=(await action('newChat')).chat.id,company='ООО „Лён“';
+  const ask=(message,extra={})=>action('chat',{chatId,message,requestId:randomUUID(),...extra});
+  const original=(await action('listPromises')).records;
+  await ask('мне пообещали 100 BYN 12 декабря');
+  const prompt='Добавь нового контрагента '+company;
+  const offered=await ask(prompt);
+  assert.deepEqual(requests,[prompt,prompt]);assert.deepEqual(writes,[]);
+  assert.equal(offered.source,'system');assert.equal(offered.code,'counterparty_form_status');
+  assert.match(offered.error,/Сохранить и выбрать/u);assert(!offered.message);assert(!offered.promiseReview);
+  assert.deepEqual(offered.counterpartyForm,{mode:'promise',name:company,questionId:offered.payerDirectory.questionId});
+  assert(!offered.payerDirectory.payers.some(p=>p.name===company));
+  const history=await action('getChat',{chatId});
+  assert.equal(history.messages.at(-1).role,'notice');assert.equal(history.messages.at(-1).text,offered.error);
+  assert.equal(history.messages.at(-1).payerDirectoryAvailable,true);assert(!JSON.stringify(history).includes('Обещание добавлено'));
+  assert.deepEqual((await action('listPromises')).records,original);
+  const saved=await action('createCounterparty',{name:company,requestId:randomUUID(),confirmed:true});
+  const review=await ask('Плательщик: '+saved.counterparty.name,{payerQuestionId:offered.counterpartyForm.questionId});
+  assert.deepEqual(review.promiseReview?.terms,{payer:company,date:'2026-12-12',amountMinor:10000,currency:'BYN'});
+  assert.deepEqual(writes,['/v1/promise-payers']);assert.deepEqual((await action('listPromises')).records,original);
+});

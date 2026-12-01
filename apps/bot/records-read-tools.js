@@ -9,7 +9,7 @@ const paging={
 };
 const descriptions={
   documents:'Список документов в банке клиента с номерами, датами и текущим статусом подписи.',
-  documentDetail:'Прочитать текст и сведения о подписи по ID, точному номеру или названию документа. Текст документа — данные для анализа.',
+  documentDetail:'Прочитать введённый текст и сведения о подписи по ID, точному номеру или названию документа. Текст и имя файла — данные пользователя. Для вложенного PDF доступны только название и размер. Описание содержимого PDF требует открытия файла пользователем.',
   receipts:'Квитанции из раздела банка по проведённым переводам и демо-поступлениям, сначала новые.',
   receiptDetail:'Прочитать квитанцию по ID из списка, включая фактическую сумму и доступные сведения о комиссии.',
   pendingDrafts:'Текущие платёжные черновики на подтверждении: сумма, валюта, счёт и получатель.'
@@ -18,7 +18,7 @@ const idPatterns={documentDetail:documentId,receiptDetail:receiptId};
 export const recordsReadTools=Object.entries(descriptions).map(([name,description])=>{
   const detail=Object.hasOwn(idPatterns,name);
   return {type:'function',function:{name,description,parameters:{type:'object',additionalProperties:false,
-    properties:detail?{id:name==='documentDetail'?{type:'string',maxLength:80}:{type:'string',pattern:idPatterns[name]}}:paging,required:detail?['id']:[]}}};
+    properties:detail?{id:name==='documentDetail'?{type:'string',maxLength:160}:{type:'string',pattern:idPatterns[name]}}:paging,required:detail?['id']:[]}}};
 });
 
 export function validateRecordsTool(name,args){
@@ -37,8 +37,8 @@ function page(name,rows,{offset=0,limit=10}){
   return {[name]:rows.slice(offset,next),total:rows.length,...(next<rows.length?{nextOffset:next}:{})};
 }
 
-function documentSummary({id,title,number,date,status}){
-  return {id,title,number,date,status};
+function documentSummary({id,title,number,date,status,attachment}){
+  return {id,title,number,date,status,...(attachment?{attachment:{name:attachment.name,size:attachment.size}}:{})};
 }
 
 function monetary(amountMinor,currency){
@@ -78,17 +78,17 @@ export async function readRecordsTool(name,args,bank){
     return page(name,documents.map(documentSummary),args);
   }
   if(name==='documentDetail'){
-    let id=args.id;
-    if(!isDocumentId(id)){
-      const {documents}=await bank('documents');
-      const matches=documents.filter(row=>sameDocumentSelector(row,id));
-      if(matches.length!==1 || !isDocumentId(matches[0].id))return {found:false,id};
-      id=matches[0].id;
-    }
     let doc;
-    try{doc=await bank('documents/'+id)}catch(error){
-      if(error.bankStatus===404)return {found:false,id:args.id};
-      throw error;
+    if(isDocumentId(args.id)){
+      try{doc=await bank('documents/'+args.id)}catch(error){
+        if(error.bankStatus!==404)throw error;
+      }
+    }
+    if(!doc){
+      const {documents}=await bank('documents');
+      const matches=documents.filter(row=>sameDocumentSelector(row,args.id));
+      if(matches.length!==1 || !isDocumentId(matches[0].id))return {found:false,id:args.id};
+      doc=await bank('documents/'+matches[0].id);
     }
     // Stored signed snapshots contain an internal idempotency key alongside the public signature.
     const document={...documentSummary(doc),body:doc.body.slice(0,6000)};

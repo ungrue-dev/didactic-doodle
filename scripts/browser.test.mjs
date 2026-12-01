@@ -17,6 +17,7 @@ import {navigation,checkSectionNavigation} from './browser-navigation.mjs'
 import {checkMonthlyCashflow,checkEmbeddedForecast} from './browser-monthly-cashflow.mjs'
 import {checkManualPromise} from './browser-manual-promise.mjs'
 import {checkDocumentReview} from './browser-documents.mjs'
+import {checkDocumentCreate,createDocumentPrompt} from './browser-document-create.mjs'
 import {assistantActionModel,checkAssistantActions} from './browser-assistant-actions.mjs'
 for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['tablet',768,1024,'reduce'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:60000}, async t => {
   const samePayee=recipientBatchScenario();
@@ -31,6 +32,11 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     const batchResponse=samePayee.model(url,messages);if(batchResponse)return batchResponse;
     const actionResponse=assistantActionModel(url,messages);if(actionResponse)return actionResponse;
     const requested=messages?.findLast(m=>m.role==='user')?.content;
+    if(requested===createDocumentPrompt){
+      assert.equal(input.tool_choice,'none');
+      assert.ok(messages.some(m=>m.role==='system' && m.content.includes('"documentForm"')));
+      return Response.json({choices:[{message:{content:'Откройте форму документа и заполните реквизиты.'}}]});
+    }
     if(requested===markdownRequest)return Response.json({choices:[{message:{content:markdownSample}}]});
     if(requested===archiveProbe){
       firstReplyRequested=true;
@@ -905,6 +911,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await t.test('manual promise fields accept real input and save one expected payment after reload',
     ()=>checkManualPromise({evaluate,waitFor,command,view,press,api,reload}));
   await checkDocumentReview({evaluate,waitFor,key,view,api,motion});
+  await t.test('a document can be added from its form, downloaded unchanged and signed separately',
+    ()=>checkDocumentCreate({evaluate,waitFor,command,view,press,api,reload,key}));
   await checkSectionNavigation({command,evaluate,waitFor,view,press,click:clickControl,width,height});
   await t.test('render GFM and safe HTML text in live and reopened replies',()=>checkMarkdown({evaluate,waitFor,view,press}));
   if(kind==='mobile')await t.test('embedded forecasts keep all account panels inside the mobile viewport during edge swipes',

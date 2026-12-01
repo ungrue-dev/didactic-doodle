@@ -286,6 +286,11 @@ function serviceNotice(row,text,events,review){
  renderActionLog(row,events);
  renderWorkspaceReview(row,review,workspaceUI);
 }
+function documentFormLink(row,form){
+ if(form?.mode!=='create')return;
+ const open=add(row,'button','Открыть форму документа');open.type='button';
+ open.onclick=()=>openSection('documents',{kind:'newDocument'});
+}
 let historyUI;
 const payerUI=payerPicker({
  post,currentChat:()=>historyUI?.id,busy:()=>navigating||sending.has(historyUI?.thread),
@@ -304,6 +309,7 @@ historyUI=installHistory({
      if(message.role==='assistant')renderAssistantAnswer(row,message.text,message.actionLog,message.workspaceReview);
      else if(message.role==='notice')serviceNotice(row,message.text,message.actionLog,message.workspaceReview);
      else {row.textContent=message.text;row.classList.add('mine')}
+     if(message.role!=='user')documentFormLink(row,message.documentForm);
      if(message===messages.at(-1) && message.role!=='user' && message.payerDirectoryAvailable===true)payerUI.show(row,null,historyUI.id);
      if(message===lastDraftAnswer)archivedPending(row,historyUI.id);
    }
@@ -419,6 +425,7 @@ async function submitChat(message,selection,sourceChat,payerQuestionId){
      log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
      if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
      if(d.payerDirectory || d.counterpartyForm)payerUI.show(line,d.payerDirectory,chatId,d.counterpartyForm);
+     documentFormLink(line,d.documentForm);
      if(d.promiseReview)renderPromiseReview(line,d.promiseReview,chatId);
      if(d.draft)card(d);
      else if(d.drafts?.length){

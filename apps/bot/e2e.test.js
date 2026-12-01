@@ -1422,3 +1422,41 @@ test('incomplete promise stays in its own chat after a malformed model clarifica
  assert(!(await ask(a,startText,firstId)).promiseReview);
  assert.deepEqual((await action({action:'listPromises'})).records,initial.records);
 });
+
+test('assistant rejects embedded private promise and counterparty context but delivers public Markdown and code',async t=>{
+ const {containsModelInstructions}=await import('./action-narration.js');
+ const {collectionPrompt}=await import('./promise-collection.js');
+ const {counterpartyPrompt}=await import('./counterparty-intent.js');
+ const {start}=await import('../../scripts/loopback.mjs');
+ const chosen={payer:'Василёк',amountMinor:10000,currency:'BYN',date:'завтра'};
+ const envelope=collectionPrompt({terms:chosen,missing:[],ambiguous:[],complete:true});
+ const form=counterpartyPrompt({name:chosen.payer,mode:'promise'});
+ const markdown='| Плательщик | Сумма |\n|---|---:|\n| Василёк | 100 BYN |\n\n'+
+   '```json\n{"payer":"Василёк","amount":100,"currency":"BYN"}\n```';
+ const visible=obj=>'Проверьте данные в карточке.\n\n```json\n'+JSON.stringify(obj,null,2)+'\n```\n\nВы можете продолжить.';
+ for(const context of [envelope,envelope.promiseCollection,form,counterpartyPrompt(null),{counterpartyForm:form.counterpartyForm},
+   {counterpartySavedByThisRequest:false},{promiseRegisteredByThisRequest:false},{payerInstruction:'Спроси имя'}]){
+   assert.ok(containsModelInstructions(visible(context)),JSON.stringify(context));
+ }
+ assert.ok(containsModelInstructions(JSON.stringify(JSON.stringify(envelope))));
+ assert.ok(containsModelInstructions(visible(form).replaceAll('"','&quot;')));
+ for(const answer of [markdown,'```js\nconst options = {instruction: "Введите имя", name: "Иван"};\n```',
+   'Код буквенно-цифровой. Имя компании — «promiseCollection».']){
+   assert.equal(containsModelInstructions(answer),false,answer);
+ }
+ let calls=0;
+ const model=(_url,options)=>{
+   const request=JSON.parse(options.body);
+   if(++calls===2){
+     assert.ok(!request.messages.some(m=>m.role==='assistant' && m.content?.includes('promiseCollection')));
+     assert.equal(request.messages.at(-1).role,'system');
+   }
+   return Response.json({choices:[{message:{content:calls===1?visible(envelope):markdown}}]});
+ };
+ const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+ const response=await fetch(demo.url+'/api/chat',{headers:{Origin:demo.url,'Content-Type':'application/json'},method:'POST',
+   body:JSON.stringify({action:'chat',message:'Покажи пример таблицы с плательщиком и суммой, затем пример в JSON.'})});
+ const reply=await response.json();
+ assert.equal(response.status,200,reply.error);assert.equal(calls,2);
+ assert.equal(reply.source,'model');assert.equal(reply.message,markdown);
+});

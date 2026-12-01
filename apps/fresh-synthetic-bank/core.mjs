@@ -55,8 +55,9 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
     function send(status,data){return Response.json(data,{status,headers:{'Cache-Control':'no-store'}})}
     try {
       const {pathname,searchParams:q}=new URL(url,'http://demo.invalid')
+      const bodyLimit=method==='POST' && pathname==='/v1/documents' ? 3*1024*1024 : 8192
       let raw='', size=0
-      for await (const part of body || []) { size+=part.length; check(size<=8192,413,'body_too_large'); raw+=Buffer.from(part).toString('latin1') }
+      for await (const part of body || []) { size+=part.length; check(size<=bodyLimit,413,'body_too_large'); raw+=Buffer.from(part).toString('latin1') }
       let b={}
       if(raw) {try {b=JSON.parse(Buffer.from(raw,'latin1').toString())} catch {check(false,400,'invalid_json')} }
       check(b && typeof b==='object' && !Array.isArray(b),400,'invalid_object')

@@ -1730,6 +1730,128 @@
             "description": "Document summaries and signing status"
           }
         }
+      },
+      "post": {
+        "summary": "Add a pending business document after a separate human decision",
+        "description": "The approval target is create-document: followed by the lowercase hex SHA-256 of JSON.stringify([title,number,date,body,fileName,fileDigest]). fileDigest is the SHA-256 hex of the decoded PDF. Use null for both file fields for text-only documents. Each session can hold 50 user documents and 4 MiB of PDF bytes in total.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "title",
+                  "number",
+                  "date",
+                  "body",
+                  "approval"
+                ],
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "number": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "date": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "body": {
+                    "type": "string",
+                    "maxLength": 10000
+                  },
+                  "approval": {
+                    "type": "object",
+                    "required": [
+                      "expires",
+                      "signature"
+                    ],
+                    "properties": {
+                      "expires": {
+                        "type": "integer",
+                        "description": "Unix milliseconds; up to five minutes ahead"
+                      },
+                      "signature": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "attachment": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "contentBase64"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "contentBase64": {
+                        "type": "string",
+                        "contentEncoding": "base64",
+                        "contentMediaType": "application/pdf",
+                        "maxLength": 2796204
+                      }
+                    }
+                  }
+                },
+                "anyOf": [
+                  {
+                    "properties": {
+                      "body": {
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "attachment"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Idempotent replay"
+          },
+          "201": {
+            "description": "Pending document and its revision"
+          },
+          "400": {
+            "description": "Invalid document fields or PDF"
+          },
+          "403": {
+            "description": "Session proposal credential and human approval required"
+          },
+          "409": {
+            "description": "Idempotency conflict or session quota"
+          },
+          "413": {
+            "description": "Upload too large"
+          }
+        }
       }
     },
     "/v1/documents/{id}": {
@@ -1748,6 +1870,67 @@
         "responses": {
           "200": {
             "description": "Full reviewed document"
+          }
+        }
+      }
+    },
+    "/v1/documents/{id}/attachment": {
+      "get": {
+        "summary": "Download the original PDF of a document in the authenticated session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attachment with a digest of its original bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "contentBase64",
+                    "contentType",
+                    "size",
+                    "sha256"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "contentBase64": {
+                      "type": "string",
+                      "contentEncoding": "base64",
+                      "contentMediaType": "application/pdf",
+                      "maxLength": 2796204
+                    },
+                    "contentType": {
+                      "const": "application/pdf"
+                    },
+                    "size": {
+                      "type": "integer",
+                      "maximum": 2097152
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Document or attachment not found in this session"
           }
         }
       }
