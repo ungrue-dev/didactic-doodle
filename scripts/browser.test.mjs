@@ -9,6 +9,7 @@ import {join} from 'node:path'
 import {start} from './loopback.mjs'
 
 import {fixtureModel} from './model-fixture.mjs'
+import {checkMonthlyCashflow} from './browser-monthly-cashflow.mjs'
 import {checkDocumentReview} from './browser-documents.mjs'
 for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['tablet',768,1024,'reduce'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:60000}, async t => {
   const timeoutMessage='Проверка журнала при тайм-ауте';
@@ -261,6 +262,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(kind==='desktop'?geometry.side:geometry.stack,true);
   assert.equal(geometry.hero,'rgb(18, 58, 54)');
   await capture('start')
+  await checkMonthlyCashflow({evaluate,waitFor,command,api,kind})
   await evaluate(`window.responses=[];
     const originalFetch=window.fetch.bind(window);
     window.fetch=async (...args)=>{
