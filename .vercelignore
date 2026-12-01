@@ -1,0 +1,11 @@
+.git
+.vercel
+.env*
+.data
+tests
+design
+demo
+public
+__pycache__
+**/__pycache__
+*.sqlite3*

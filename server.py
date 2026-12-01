@@ -84,12 +84,8 @@ def frame_ancestors():
     return " ".join(["'self'", *parents])
 
 
-class Application(ThreadingHTTPServer):
-    daemon_threads = True
-
-    def __init__(self, address, data_dir):
-        self.ancestors = frame_ancestors()
-        super().__init__(address, Handler)
+class SessionBackend:
+    def __init__(self, data_dir):
         data_dir = Path(data_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
         self.store = Conversations(data_dir / "conversations.sqlite3")
@@ -98,12 +94,17 @@ class Application(ThreadingHTTPServer):
         self.service = open_bank_service(self.bank)
         self.turn_locks = [threading.RLock() for _ in range(128)]
 
-    def server_close(self):
-        super().server_close()
-        if hasattr(self, "service"):
-            self.service.close()
-        if hasattr(self, "bank"):
-            self.bank.close()
+    def close(self):
+        self.service.close()
+        self.bank.close()
+
+    def execute(self, candidate, allow_create, path, body):
+        sid, created = self.store.session(candidate, allow_create)
+        lock_key = hashlib.sha256(sid.encode()).digest()[0] % len(self.turn_locks)
+        with self.turn_locks[lock_key]:
+            if body is not None:
+                self.handle_action(sid, path, body)
+            return self.state(sid), sid, created
 
     def state(self, sid):
         events = [*self.bank.audit(sid), *self.documents.audit(sid)]
@@ -147,6 +148,20 @@ def required_string(body, key, limit):
     return value.strip()
 
 
+class Application(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, address, data_dir):
+        frame_ancestors()
+        super().__init__(address, Handler)
+        self.backend = SessionBackend(data_dir)
+
+    def server_close(self):
+        super().server_close()
+        if hasattr(self, "backend"):
+            self.backend.close()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Saldo"
     sys_version = ""
@@ -165,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
                          "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors "
-                         + self.server.ancestors)
+                         + frame_ancestors())
         if cookie:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
@@ -176,21 +191,20 @@ class Handler(BaseHTTPRequestHandler):
         self.send_data(status, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8",
                        cookie=cookie)
 
-    def session(self, allow_create):
+    def session_candidate(self):
         cookies = SimpleCookie()
         try:
             cookies.load(self.headers.get("Cookie", ""))
         except CookieError:
             pass
         morsel = cookies.get(COOKIE)
-        sid, created = self.server.store.session(morsel.value if morsel else None, allow_create)
-        cookie = None
-        if created:
-            secure = (os.getenv("COOKIE_SECURE") == "1"
-                      or self.headers.get("X-Forwarded-Proto", "").split(",")[0].strip() == "https")
-            flags = "Secure; SameSite=None; Partitioned" if secure else "SameSite=Lax"
-            cookie = f"{COOKIE}={sid}; Path=/; HttpOnly; {flags}"
-        return sid, cookie
+        return morsel.value if morsel else None
+
+    def session_cookie(self, sid):
+        secure = (os.getenv("COOKIE_SECURE") == "1" or os.getenv("VERCEL") == "1"
+                  or self.headers.get("X-Forwarded-Proto", "").split(",")[0].strip() == "https")
+        flags = "Secure; SameSite=None; Partitioned" if secure else "SameSite=Lax"
+        return f"{COOKIE}={sid}; Path=/; HttpOnly; {flags}"
 
     def body(self):
         if self.headers.get_content_type() != "application/json":
@@ -211,8 +225,14 @@ class Handler(BaseHTTPRequestHandler):
             raise InputError("Ожидается объект JSON.")
         return value
 
+    def route(self):
+        return urlsplit(self.path).path
+
+    def execute_api(self, candidate, read, path, body):
+        return self.server.backend.execute(candidate, read, path, body)
+
     def serve(self):
-        path = urlsplit(self.path).path
+        path = self.route()
         if self.command in ("HEAD", "GET") and not path.startswith("/api/"):
             if path in {"/", "/embed", "/embed/"}:
                 target = STATIC / "index.html"
@@ -231,13 +251,8 @@ class Handler(BaseHTTPRequestHandler):
         if not (read or write):
             raise InputError("Метод или адрес API не найден.", 404)
         body = self.body() if write else None
-        sid, cookie = self.session(allow_create=read)
-        lock_key = hashlib.sha256(sid.encode()).digest()[0] % len(self.server.turn_locks)
-        with self.server.turn_locks[lock_key]:
-            if write:
-                self.server.handle_action(sid, path, body)
-            result = self.server.state(sid)
-        self.send_json(200, result, cookie)
+        result, sid, created = self.execute_api(self.session_candidate(), read, path, body)
+        self.send_json(200, result, self.session_cookie(sid) if created else None)
 
     def dispatch(self):
         try:
