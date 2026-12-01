@@ -10,6 +10,7 @@ import {start} from './loopback.mjs'
 
 import {fixtureModel} from './model-fixture.mjs'
 import {recipientBatchScenario} from './browser-recipient-batch.mjs'
+import {checkArchiveRefresh} from './browser-archive-refresh.mjs'
 import {navigation,checkSectionNavigation} from './browser-navigation.mjs'
 import {checkMonthlyCashflow} from './browser-monthly-cashflow.mjs'
 import {checkDocumentReview} from './browser-documents.mjs'
@@ -291,6 +292,9 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelectorAll(".archive-entry").length===21')
   assert.equal((await titles()).at(-1),firstMessage)
   await capture('persistent-chat-history')
+  await checkArchiveRefresh({command,evaluate,waitFor,width,chatId:old.id});
+  await openThreads();
+  await waitFor('document.querySelector(".archive-entry")');
   await clickControl('.archive-new');
   await waitFor(ready+' && location.hash==="#chat"');
   assert.equal(await activeChat(),null);
