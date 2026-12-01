@@ -1,0 +1,382 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1000" viewBox="0 0 1440 1000">
+  <title>Документ / Подтверждение</title>
+  <g id="Документ-Подтверждение-1">
+    <rect x="0" y="0" width="1440" height="1000" rx="0" fill="#F5F7F6" fill-opacity="1" />
+    <g id="shell-2">
+      <g id="Навигация-3">
+        <rect x="0" y="0" width="202" height="1000" rx="0" fill="#fafcfb" fill-opacity="1" />
+        <line x1="201.5" y1="0" x2="201.5" y2="1000" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+        <g id="Сальдо-обзор-4">
+          <svg width="40" height="40" viewBox="0 0 48 48" x="25" y="19.5" id="img-5">
+            <rect width="48" height="48" rx="14" fill="#123a36" />
+            <g fill="none" stroke="#d3fa87" stroke-width="3.1" stroke-linecap="round">
+              <path d="M33.8 12.8c-5.8-3.4-14-2.6-19.2 2.8-5.6 5.9-5.1 15.1 1 20.5" />
+              <path d="M35.8 19.1c-4.3-3.4-11-3.3-15.1.9-4.2 4.3-3.8 10.9.4 15" />
+              <path d="M36.2 25.3c-2.7-2.3-7.1-2.4-9.7.4-2.4 2.6-2.2 6.3.1 8.6" />
+            </g>
+          </svg>
+          <g id="span-6">
+            <text id="Сальдо-7" x="76" y="48.28" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="29" font-weight="710" textLength="100.2" lengthAdjust="spacingAndGlyphs">Сальдо</text>
+          </g>
+        </g>
+        <g id="company-8">
+          <rect x="15.5" y="102.5" width="170.0" height="58.0" rx="11.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+          <g id="company-icon-9">
+            <rect x="26" y="115" width="33" height="33" rx="9" fill="#eff2ed" fill-opacity="1" />
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(81, 101, 92)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(81, 101, 92)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="32.5" y="121.5" width="20" height="20" id="ico-10">
+              <path d="M4 10v10h16V10M3 9l2-5h14l2 5M3 9q2 5 6 0 3 5 6 0 4 5 6 0M9 20v-6h5v6" fill="none" fill-opacity="1" stroke="rgb(81, 101, 92)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(81, 101, 92)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+            </svg>
+          </g>
+          <g id="span-11">
+            <g id="business-12">
+              <text id="Бюро-Север-13" x="69" y="128.35" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="650" textLength="79.56" lengthAdjust="spacingAndGlyphs">Бюро Север</text>
+            </g>
+            <g id="small-14">
+              <text id="Бизнес-счёт-15" x="69" y="143.98" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="400" textLength="62.03" lengthAdjust="spacingAndGlyphs">Бизнес-счёт</text>
+            </g>
+          </g>
+        </g>
+        <g id="nav-16">
+          <g id="Обзор-17">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(82, 102, 94)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(82, 102, 94)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="30" y="201" width="20" height="20" id="ico-18">
+              <rect x="3" y="3" width="7" height="7" rx="1.5" fill="none" fill-opacity="1" stroke="rgb(82, 102, 94)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(82, 102, 94)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+              <rect x="14" y="3" width="7" height="7" rx="1.5" fill="none" fill-opacity="1" stroke="rgb(82, 102, 94)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(82, 102, 94)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+              <rect x="3" y="14" width="7" height="7" rx="1.5" fill="none" fill-opacity="1" stroke="rgb(82, 102, 94)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(82, 102, 94)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+              <rect x="14" y="14" width="7" height="7" rx="1.5" fill="none" fill-opacity="1" stroke="rgb(82, 102, 94)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(82, 102, 94)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+            </svg>
+            <g id="nav-label-19">
+              <text id="Обзор-20" x="62" y="215.64" fill="#52665e" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="530" textLength="40.44" lengthAdjust="spacingAndGlyphs">Обзор</text>
+            </g>
+          </g>
+          <g id="Операции-21">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(82, 102, 94)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(82, 102, 94)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="30" y="252" width="20" height="20" id="ico-22">
+              <path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4" fill="none" fill-opacity="1" stroke="rgb(82, 102, 94)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(82, 102, 94)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+            </svg>
+            <g id="nav-label-23">
+              <text id="Операции-24" x="62" y="266.64" fill="#52665e" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="530" textLength="65.5" lengthAdjust="spacingAndGlyphs">Операции</text>
+            </g>
+          </g>
+          <g id="Документы-25">
+            <rect x="15" y="290" width="171" height="46" rx="9" fill="#e4efe6" fill-opacity="1" />
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(20, 90, 66)" stroke-width="2px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(20, 90, 66)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="30" y="303" width="20" height="20" id="ico-26">
+              <path d="M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 17h5" fill="none" fill-opacity="1" stroke="rgb(20, 90, 66)" stroke-width="2px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(20, 90, 66)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+            </svg>
+            <g id="nav-label-27">
+              <text id="Документы-28" x="62" y="317.64" fill="#145a42" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="660" textLength="78.72" lengthAdjust="spacingAndGlyphs">Документы</text>
+            </g>
+            <g id="count-29">
+              <rect x="152.88" y="305" width="18.13" height="16" rx="5" fill="#eaf1e9" fill-opacity="1" />
+              <text id="3-30" x="158.88" y="316.48" fill="#34684b" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="650" textLength="6.13" lengthAdjust="spacingAndGlyphs">3</text>
+            </g>
+          </g>
+          <g id="Журнал-31">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(82, 102, 94)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(82, 102, 94)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="30" y="354" width="20" height="20" id="ico-32">
+              <path d="M3 11a9 9 0 1 1 2.5 7M3 5v6h6M12 7v5l3 2" fill="none" fill-opacity="1" stroke="rgb(82, 102, 94)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(82, 102, 94)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+            </svg>
+            <g id="nav-label-33">
+              <text id="Журнал-34" x="62" y="368.64" fill="#52665e" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="530" textLength="51.09" lengthAdjust="spacingAndGlyphs">Журнал</text>
+            </g>
+          </g>
+        </g>
+        <g id="sidebar-bottom-35">
+          <line x1="24" y1="943.5" x2="177" y2="943.5" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+          <g id="simulation-dot-36">
+            <rect x="24" y="966.5" width="7" height="7" rx="3.5" fill="#4d8c65" fill-opacity="1" />
+          </g>
+          <text id="Демо-среда-37" x="40" y="974.06" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400" textLength="66.48" lengthAdjust="spacingAndGlyphs">Демо-среда</text>
+        </g>
+      </g>
+      <g id="workspace-38">
+        <g id="topbar-39">
+          <rect x="202" y="0" width="1238" height="69" rx="0" fill="#ffffff" fill-opacity="1" />
+          <line x1="202" y1="68.5" x2="1440" y2="68.5" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+          <g id="crumb-40">
+            <g id="host-name-41">
+              <g id="span-42">
+                <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(37, 129, 95)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(37, 129, 95)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="236.55" y="25.14" width="18" height="18" id="ico-43">
+                  <path d="m3 9 9-5 9 5-9 5zM4 13l8 5 8-5M4 17l8 5 8-5" fill="none" fill-opacity="1" stroke="rgb(37, 129, 95)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(37, 129, 95)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                </svg>
+              </g>
+              <text id="СберБизнес-44" x="263.55" y="38.62" fill="#2b493e" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="650" textLength="84.39" lengthAdjust="spacingAndGlyphs">СберБизнес</text>
+            </g>
+            <g id="slash-45">
+              <text id="-46" x="360.94" y="38.04" fill="#9baaa3" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400" textLength="3.34" lengthAdjust="spacingAndGlyphs">/</text>
+            </g>
+            <g id="span-47">
+              <text id="Прототип-модуля-48" x="377.28" y="38.04" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400" textLength="96.42" lengthAdjust="spacingAndGlyphs">Прототип модуля</text>
+            </g>
+          </g>
+          <g id="today-49">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(88, 112, 104)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(88, 112, 104)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="1286.06" y="26.5" width="15" height="15" id="ico-50">
+              <rect x="3" y="5" width="18" height="16" rx="3" fill="none" fill-opacity="1" stroke="rgb(88, 112, 104)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(88, 112, 104)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+              <path d="M7 3v4m10-4v4M3 10h18" fill="none" fill-opacity="1" stroke="rgb(88, 112, 104)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(88, 112, 104)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+            </svg>
+            <g id="span-51">
+              <text id="1-декабря-2026-г-52" x="1310.06" y="38.06" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400" textLength="95.39" lengthAdjust="spacingAndGlyphs">1 декабря 2026 г.</text>
+            </g>
+          </g>
+        </g>
+        <g id="content-start-53">
+          <g id="page-title-54">
+            <g id="div-55">
+              <g id="page-title-56">
+                <text id="Документы-57" x="236.55" y="131.18" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="37.44" font-weight="660" textLength="194.22" lengthAdjust="spacingAndGlyphs">Документы</text>
+              </g>
+              <g id="page-subtitle-58">
+                <text id="Проверьте-документы-и-подпишите-в-демо-среде-59" x="236.55" y="159.94" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" textLength="322.11" lengthAdjust="spacingAndGlyphs">Проверьте документы и подпишите в демо-среде</text>
+              </g>
+            </g>
+          </g>
+          <g id="columns-60">
+            <g id="workspace-view-61">
+              <g id="panel-62">
+                <rect x="237.05" y="185.8" width="797.23" height="260.67" rx="16.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                <g id="section-head-63">
+                  <g id="h2-64">
+                    <text id="Документы-компании-65" x="260.55" y="224.1" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="660" textLength="182.14" lengthAdjust="spacingAndGlyphs">Документы компании</text>
+                  </g>
+                </g>
+                <g id="doc-list-66">
+                  <g id="document-row-67">
+                    <g id="avatar-68">
+                      <rect x="260.55" y="252.98" width="37" height="37" rx="10" fill="#eaf0f5" fill-opacity="1" />
+                      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(81, 106, 140)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(81, 106, 140)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="270.05" y="262.48" width="18" height="18" id="ico-69">
+                        <path d="M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 17h5" fill="none" fill-opacity="1" stroke="rgb(81, 106, 140)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(81, 106, 140)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      </svg>
+                    </g>
+                    <g id="row-body-70">
+                      <g id="row-title-71">
+                        <text id="Акт-оказанных-услуг-72" x="308.55" y="265.44" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="600" textLength="144.04" lengthAdjust="spacingAndGlyphs">Акт оказанных услуг</text>
+                      </g>
+                      <g id="row-meta-73">
+                        <text id="АКТ-017-16-мар-74" x="308.55" y="286.45" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400" textLength="98.62" lengthAdjust="spacingAndGlyphs">АКТ-017 · 16 мар.</text>
+                      </g>
+                    </g>
+                    <g id="pill-75">
+                      <rect x="938.08" y="259.8" width="72.7" height="23.39" rx="7" fill="#fbf1db" fill-opacity="1" />
+                      <text id="На-подпись-76" x="945.08" y="274.28" fill="#795b21" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="400" textLength="58.7" lengthAdjust="spacingAndGlyphs">На подпись</text>
+                    </g>
+                  </g>
+                  <g id="document-row-77">
+                    <line x1="260.55" y1="304.69" x2="1010.78" y2="304.69" stroke="#e8eee9" stroke-opacity="1" stroke-width="1" />
+                    <g id="avatar-78">
+                      <rect x="260.55" y="319.38" width="37" height="37" rx="10" fill="#eaf0f5" fill-opacity="1" />
+                      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(81, 106, 140)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(81, 106, 140)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="270.05" y="328.88" width="18" height="18" id="ico-79">
+                        <path d="M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 17h5" fill="none" fill-opacity="1" stroke="rgb(81, 106, 140)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(81, 106, 140)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      </svg>
+                    </g>
+                    <g id="row-body-80">
+                      <g id="row-title-81">
+                        <text id="Смета-на-печать-каталога-82" x="308.55" y="331.83" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="600" textLength="178.22" lengthAdjust="spacingAndGlyphs">Смета на печать каталога</text>
+                      </g>
+                      <g id="row-meta-83">
+                        <text id="СМ-008-18-мар-84" x="308.55" y="352.84" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400" textLength="94.82" lengthAdjust="spacingAndGlyphs">СМ-008 · 18 мар.</text>
+                      </g>
+                    </g>
+                    <g id="pill-85">
+                      <rect x="938.08" y="326.19" width="72.7" height="23.39" rx="7" fill="#fbf1db" fill-opacity="1" />
+                      <text id="На-подпись-86" x="945.08" y="340.67" fill="#795b21" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="400" textLength="58.7" lengthAdjust="spacingAndGlyphs">На подпись</text>
+                    </g>
+                  </g>
+                  <g id="document-row-87">
+                    <line x1="260.55" y1="371.08" x2="1010.78" y2="371.08" stroke="#e8eee9" stroke-opacity="1" stroke-width="1" />
+                    <g id="avatar-88">
+                      <rect x="260.55" y="385.77" width="37" height="37" rx="10" fill="#eaf0f5" fill-opacity="1" />
+                      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(81, 106, 140)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(81, 106, 140)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="270.05" y="395.27" width="18" height="18" id="ico-89">
+                        <path d="M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 17h5" fill="none" fill-opacity="1" stroke="rgb(81, 106, 140)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(81, 106, 140)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      </svg>
+                    </g>
+                    <g id="row-body-90">
+                      <g id="row-title-91">
+                        <text id="Накладная-на-материалы-92" x="308.55" y="398.22" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="600" textLength="177.47" lengthAdjust="spacingAndGlyphs">Накладная на материалы</text>
+                      </g>
+                      <g id="row-meta-93">
+                        <text id="НК-012-20-мар-94" x="308.55" y="419.23" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400" textLength="91.95" lengthAdjust="spacingAndGlyphs">НК-012 · 20 мар.</text>
+                      </g>
+                    </g>
+                    <g id="pill-95">
+                      <rect x="938.08" y="392.58" width="72.7" height="23.39" rx="7" fill="#fbf1db" fill-opacity="1" />
+                      <text id="На-подпись-96" x="945.08" y="407.06" fill="#795b21" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="400" textLength="58.7" lengthAdjust="spacingAndGlyphs">На подпись</text>
+                    </g>
+                  </g>
+                </g>
+              </g>
+            </g>
+            <g id="Помощник-Сальдо-97">
+              <rect x="1055.28" y="185.8" width="349.67" height="788.0" rx="16.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+              <g id="assistant-head-98">
+                <line x1="1055.78" y1="254.8" x2="1404.45" y2="254.8" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+                <g id="assistant-icon-99">
+                  <rect x="1073.78" y="202.8" width="35" height="35" rx="11" fill="#123a36" fill-opacity="1" />
+                  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(211, 250, 135)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(211, 250, 135)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="1081.28" y="210.3" width="20" height="20" id="ico-100">
+                    <path d="m11 3 1.8 5.2L18 10l-5.2 1.8L11 17l-1.8-5.2L4 10l5.2-1.8zM19 14l.9 2.4L22 17l-2.1.8L19 20l-.8-2.2L16 17l2.2-.6z" fill="none" fill-opacity="1" stroke="rgb(211, 250, 135)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(211, 250, 135)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                  </svg>
+                </g>
+                <g id="div-101">
+                  <g id="h2-102">
+                    <text id="Помощник-Сальдо-103" x="1118.78" y="216.73" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="660" textLength="142.5" lengthAdjust="spacingAndGlyphs">Помощник Сальдо</text>
+                  </g>
+                  <g id="model-status-104">
+                    <g id="state-dot-105">
+                      <rect x="1118.78" y="229.3" width="6" height="6" rx="3" fill="#4d8c65" fill-opacity="1" />
+                    </g>
+                    <text id="Локальный-деморежим-106" x="1129.78" y="235.78" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="400" textLength="119.24" lengthAdjust="spacingAndGlyphs">Локальный деморежим</text>
+                  </g>
+                </g>
+              </g>
+              <g id="conversation-107">
+                <g id="welcome-108">
+                  <svg viewBox="0 0 115 77" aria-hidden="true" fill="rgb(0, 0, 0)" fill-opacity="1" stroke="none" stroke-width="1px" stroke-opacity="1" stroke-linecap="butt" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="1180.11" y="279.3" width="100" height="78" id="welcome-graphic-109">
+                    <g fill="none" stroke-width="1.65px" stroke-linecap="round" fill-opacity="1" stroke="none" stroke-opacity="1" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1">
+                      <path d="M15,48 C2,33 29,7 44,16 S45,64 60,60 S82,39 73,32" stroke="rgb(53, 121, 81)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M16.35,48 C3.35,33 30.35,7 45.35,16 S46.35,64 61.35,60 S83.35,39 74.35,32" stroke="rgb(55, 125, 86)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M17.7,48 C4.7,33 31.7,7 46.7,16 S47.7,64 62.7,60 S84.7,39 75.7,32" stroke="rgb(58, 129, 90)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M19.05,48 C6.050000000000001,33 33.05,7 48.05,16 S49.05,64 64.05,60 S86.05,39 77.05,32" stroke="rgb(60, 133, 95)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M20.4,48 C7.4,33 34.4,7 49.4,16 S50.4,64 65.4,60 S87.4,39 78.4,32" stroke="rgb(63, 137, 99)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M21.75,48 C8.75,33 35.75,7 50.75,16 S51.75,64 66.75,60 S88.75,39 79.75,32" stroke="rgb(66, 141, 104)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M23.1,48 C10.100000000000001,33 37.1,7 52.1,16 S53.1,64 68.1,60 S90.1,39 81.1,32" stroke="rgb(68, 145, 109)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M24.450000000000003,48 C11.450000000000001,33 38.45,7 53.45,16 S54.45,64 69.45,60 S91.45,39 82.45,32" stroke="rgb(71, 149, 113)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M25.8,48 C12.8,33 39.8,7 54.8,16 S55.8,64 70.8,60 S92.8,39 83.8,32" stroke="rgb(74, 153, 118)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M27.15,48 C14.15,33 41.15,7 56.15,16 S57.15,64 72.15,60 S94.15,39 85.15,32" stroke="rgb(76, 157, 123)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M28.5,48 C15.5,33 42.5,7 57.5,16 S58.5,64 73.5,60 S95.5,39 86.5,32" stroke="rgb(79, 161, 128)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M29.85,48 C16.85,33 43.85,7 58.85,16 S59.85,64 74.85,60 S96.85,39 87.85,32" stroke="rgb(82, 164, 133)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M31.200000000000003,48 C18.200000000000003,33 45.2,7 60.2,16 S61.2,64 76.2,60 S98.2,39 89.2,32" stroke="rgb(85, 168, 138)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M32.55,48 C19.55,33 46.55,7 61.55,16 S62.55,64 77.55,60 S99.55,39 90.55,32" stroke="rgb(89, 170, 142)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M33.900000000000006,48 C20.900000000000002,33 47.900000000000006,7 62.900000000000006,16 S63.900000000000006,64 78.9,60 S100.9,39 91.9,32" stroke="rgb(94, 172, 147)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M35.25,48 C22.25,33 49.25,7 64.25,16 S65.25,64 80.25,60 S102.25,39 93.25,32" stroke="rgb(99, 174, 151)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M36.6,48 C23.6,33 50.6,7 65.6,16 S66.6,64 81.6,60 S103.6,39 94.6,32" stroke="rgb(104, 175, 155)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="M37.95,48 C24.950000000000003,33 51.95,7 66.95,16 S67.95,64 82.95,60 S104.95,39 95.95,32" stroke="rgb(109, 177, 159)" fill="none" fill-opacity="1" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="miter" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                    </g>
+                  </svg>
+                  <g id="h3-110">
+                    <text id="Чем-помочь-111" x="1164.83" y="388.47" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="21" font-weight="650" textLength="130.56" lengthAdjust="spacingAndGlyphs">Чем помочь?</text>
+                  </g>
+                  <g id="p-112">
+                    <text id="Найду-операцию-подготовлю-платёж-113" x="1125.69" y="416.75" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400" textLength="208.83" lengthAdjust="spacingAndGlyphs">Найду операцию, подготовлю платёж</text>
+                    <text id="или-рассчитаю-остаток-на-счёте-114" x="1139.03" y="435.34" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400" textLength="182.14" lengthAdjust="spacingAndGlyphs">или рассчитаю остаток на счёте.</text>
+                  </g>
+                </g>
+                <g id="quick-115">
+                  <g id="button-116">
+                    <rect x="1073.28" y="460.38" width="313.67" height="39.19" rx="8.5" fill="#fafcf9" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(86, 121, 97)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(86, 121, 97)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="1083.78" y="472.47" width="15" height="15" id="ico-117">
+                      <circle cx="10.5" cy="10.5" r="6.5" fill="none" fill-opacity="1" stroke="rgb(86, 121, 97)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(86, 121, 97)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      <path d="m16 16 5 5" fill="none" fill-opacity="1" stroke="rgb(86, 121, 97)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(86, 121, 97)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                    </svg>
+                    <g id="span-118">
+                      <text id="Найти-последний-платёж-119" x="1107.78" y="483.94" fill="#304c3e" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400" textLength="140.64" lengthAdjust="spacingAndGlyphs">Найти последний платёж</text>
+                    </g>
+                    <g id="trailing-120">
+                      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(86, 121, 97)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(86, 121, 97)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="1363.45" y="473.47" width="13" height="13" id="ico-121">
+                        <path d="m9 6 6 6-6 6" fill="none" fill-opacity="1" stroke="rgb(86, 121, 97)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(86, 121, 97)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      </svg>
+                    </g>
+                  </g>
+                  <g id="button-122">
+                    <rect x="1073.28" y="507.56" width="313.67" height="39.19" rx="8.5" fill="#fafcf9" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(86, 121, 97)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(86, 121, 97)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="1083.78" y="519.66" width="15" height="15" id="ico-123">
+                      <path d="M4 11V8a2 2 0 0 1 2-2h13m-4-4 4 4-4 4M20 13v3a2 2 0 0 1-2 2H5m4-4-4 4 4 4" fill="none" fill-opacity="1" stroke="rgb(86, 121, 97)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(86, 121, 97)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                    </svg>
+                    <g id="span-124">
+                      <text id="Повторить-платёж-125" x="1107.78" y="531.12" fill="#304c3e" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400" textLength="102.02" lengthAdjust="spacingAndGlyphs">Повторить платёж</text>
+                    </g>
+                    <g id="trailing-126">
+                      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(86, 121, 97)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(86, 121, 97)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="1363.45" y="520.66" width="13" height="13" id="ico-127">
+                        <path d="m9 6 6 6-6 6" fill="none" fill-opacity="1" stroke="rgb(86, 121, 97)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(86, 121, 97)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      </svg>
+                    </g>
+                  </g>
+                  <g id="button-128">
+                    <rect x="1073.28" y="554.75" width="313.67" height="39.19" rx="8.5" fill="#fafcf9" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(86, 121, 97)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(86, 121, 97)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="1083.78" y="566.84" width="15" height="15" id="ico-129">
+                      <path d="M3 17h5v-4h5V8h4V5h4" fill="none" fill-opacity="1" stroke="rgb(86, 121, 97)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(86, 121, 97)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                    </svg>
+                    <g id="span-130">
+                      <text id="Посчитать-остаток-131" x="1107.78" y="578.31" fill="#304c3e" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400" textLength="102.7" lengthAdjust="spacingAndGlyphs">Посчитать остаток</text>
+                    </g>
+                    <g id="trailing-132">
+                      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(86, 121, 97)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(86, 121, 97)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="1363.45" y="567.84" width="13" height="13" id="ico-133">
+                        <path d="m9 6 6 6-6 6" fill="none" fill-opacity="1" stroke="rgb(86, 121, 97)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(86, 121, 97)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                      </svg>
+                    </g>
+                  </g>
+                </g>
+              </g>
+              <g id="chat-bottom-134">
+                <g id="chat-form-135">
+                  <rect x="1068.28" y="876.8" width="323.67" height="84.0" rx="10.5" fill="#f6f8f6" fill-opacity="1" stroke="#d5e1d7" stroke-width="1" />
+                  <g id="chat-input-136">
+                    <text id="Напишите-сообщение-137" x="1079.78" y="900.73" fill="#60736c" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" textLength="133" lengthAdjust="spacingAndGlyphs">Напишите сообщение…</text>
+                  </g>
+                  <g id="composer-foot-138">
+                    <g id="span-139">
+                      <text id="Enter-для-отправки-140" x="1079.78" y="941.99" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="10" font-weight="400" textLength="88.28" lengthAdjust="spacingAndGlyphs">Enter для отправки</text>
+                    </g>
+                    <g id="Отправить-сообщение-141">
+                      <rect x="1351.45" y="924.3" width="29" height="29" rx="8" fill="#123a36" fill-opacity="1" />
+                      <g id="span-142">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(255, 255, 255)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(255, 255, 255)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="1357.95" y="930.8" width="16" height="16" id="ico-143">
+                          <path d="M12 20V4m-6 6 6-6 6 6" fill="none" fill-opacity="1" stroke="rgb(255, 255, 255)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(255, 255, 255)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                        </svg>
+                      </g>
+                    </g>
+                  </g>
+                </g>
+              </g>
+            </g>
+          </g>
+        </g>
+      </g>
+    </g>
+    <g id="Фон-диалога-144">
+      <rect x="0" y="0" width="1440" height="1000" rx="0" fill="#162b22" fill-opacity="0.56" />
+    </g>
+    <g id="detail-145">
+      <rect x="465.5" y="248.06" width="509.0" height="503.86" rx="18.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+      <g id="detail-content-146">
+        <g id="modal-top-147">
+          <g id="modal-title-148">
+            <text id="Подтверждение-подписи-149" x="491" y="294.11" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="660" textLength="210.16" lengthAdjust="spacingAndGlyphs">Подтверждение подписи</text>
+          </g>
+          <g id="Закрыть-150">
+            <rect x="919" y="273.56" width="30" height="30" rx="15" fill="#f1f5ef" fill-opacity="1" />
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(23, 47, 41)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="926" y="280.56" width="16" height="16" id="ico-151">
+              <path d="m6 6 12 12M18 6 6 18" fill="none" fill-opacity="1" stroke="rgb(23, 47, 41)" stroke-width="1.65px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(23, 47, 41)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+            </svg>
+          </g>
+        </g>
+        <g id="h3-152">
+          <text id="Акт-оказанных-услуг-153" x="491" y="334.99" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="650" textLength="154.33" lengthAdjust="spacingAndGlyphs">Акт оказанных услуг</text>
+        </g>
+        <g id="row-meta-154">
+          <text id="АКТ-017-16-мар-155" x="491" y="355.62" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="400" textLength="98.63" lengthAdjust="spacingAndGlyphs">АКТ-017 · 16 мар.</text>
+        </g>
+        <g id="paper-body-156">
+          <rect x="491.5" y="374.86" width="457.0" height="247.17" rx="9.5" fill="#f6f8f4" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+          <text id="Исполнитель-ИП-Бюро-Север-Заказчик-ООО-Тихая-157" x="508" y="407.0" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" textLength="399.41" lengthAdjust="spacingAndGlyphs">Исполнитель — ИП «Бюро Север». Заказчик — ООО «Тихая </text>
+          <text id="линия-158" x="508" y="430.8" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" textLength="50.81" lengthAdjust="spacingAndGlyphs">линия».</text>
+          <text id="По-договору-Д-04-от-2-марта-2026-года-исполнитель-разр-159" x="508" y="478.39" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" textLength="422.44" lengthAdjust="spacingAndGlyphs">По договору Д-04 от 2 марта 2026 года исполнитель разработал </text>
+          <text id="макеты-шести-страниц-каталога-мебели-Стоимость-услуг-4-160" x="508" y="502.19" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" textLength="418.05" lengthAdjust="spacingAndGlyphs">макеты шести страниц каталога мебели. Стоимость услуг — 48 </text>
+          <text id="000-рублей-161" x="508" y="525.98" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" textLength="77.09" lengthAdjust="spacingAndGlyphs">000 рублей.</text>
+          <text id="Заказчик-получил-макеты-в-формате-PDF-Объём-и-состав-162" x="508" y="573.58" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" textLength="385.38" lengthAdjust="spacingAndGlyphs">Заказчик получил макеты в формате PDF. Объём и состав </text>
+          <text id="переданных-материалов-соответствуют-техническому-задан-163" x="508" y="597.37" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" textLength="415.92" lengthAdjust="spacingAndGlyphs">переданных материалов соответствуют техническому заданию.</text>
+        </g>
+        <g id="sign-note-164">
+          <text id="Подтвердите-подпись-этой-версии-документа-Сервис-запиш-165" x="491" y="650.38" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="400" textLength="415.8" lengthAdjust="spacingAndGlyphs">Подтвердите подпись этой версии документа. Сервис запишет ваше</text>
+          <text id="решение-в-журнал-Это-учебная-подпись-без-юридической-с-166" x="491" y="669.88" fill="#587068" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="400" textLength="392.83" lengthAdjust="spacingAndGlyphs">решение в журнал. Это учебная подпись без юридической силы.</text>
+        </g>
+        <g id="actions-167">
+          <g id="primary-168">
+            <rect x="491.5" y="690.03" width="185.31" height="35.89" rx="7.5" fill="#176346" fill-opacity="1" stroke="#176346" stroke-width="1" />
+            <text id="Подписать-в-демо-среде-169" x="504" y="711.38" fill="#ffffff" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="580" textLength="160.31" lengthAdjust="spacingAndGlyphs">Подписать в демо-среде</text>
+          </g>
+          <g id="plain-170">
+            <rect x="685.81" y="690.03" width="73.42" height="35.89" rx="7.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+            <text id="Отмена-171" x="698.31" y="711.38" fill="#172f29" fill-opacity="1" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="580" textLength="48.42" lengthAdjust="spacingAndGlyphs">Отмена</text>
+          </g>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

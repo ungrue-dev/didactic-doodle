@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#123a36">
+  <title>Сальдо · Бизнес-банк</title>
+  <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content-start">К содержанию</a>
+  <div class="shell">
+    <aside class="navpanel" aria-label="Навигация">
+      <a class="brand" href="#overview" aria-label="Сальдо, обзор"><img src="/static/mark.svg" alt="" width="40" height="40"><span>Сальдо</span></a>
+      <div class="company"><span class="company-icon" data-icon="store"></span><span><strong id="business">Бюро Север</strong><small>Бизнес-счёт</small></span></div>
+      <nav class="navlinks" id="nav"></nav>
+      <div class="sidebar-bottom"><span class="simulation-dot"></span>Демо-среда</div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar"><div class="crumb"><span class="host-name"><span data-icon="layers"></span>СберБизнес</span><span class="slash">/</span><span>Прототип модуля</span></div><div class="today" id="today"></div></header>
+      <main class="main" id="content-start" tabindex="-1">
+        <div id="notice" role="alert" hidden></div>
+        <div class="page-title"><div><h1 id="page-title">Обзор финансов</h1><p id="page-subtitle">Деньги и обязательства вашего бизнеса</p></div><button class="open-assistant" data-action="focus-chat"><span data-icon="spark"></span>Помощник</button></div>
+        <div class="columns"><section id="workspace-view" aria-labelledby="page-title" aria-busy="true"><div class="loading">Загружаем данные…</div></section>
+          <aside class="assistant" id="assistant" aria-label="Помощник Сальдо">
+            <div class="assistant-head"><div class="assistant-icon" data-icon="spark"></div><div><h2>Помощник Сальдо</h2><p id="model-status">Подключение…</p></div></div>
+            <div id="conversation" role="log" aria-live="polite"></div>
+            <div class="chat-bottom"><form id="chat-form"><label class="sr-only" for="chat-input">Сообщение помощнику</label><textarea id="chat-input" rows="2" maxlength="2000" placeholder="Напишите сообщение…"></textarea><div class="composer-foot"><span>Enter для отправки</span><button id="send" class="send" type="submit" aria-label="Отправить сообщение"><span data-icon="up"></span></button></div></form></div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+  <dialog id="detail"><div id="detail-content"></div></dialog>
+</body>
+</html>
