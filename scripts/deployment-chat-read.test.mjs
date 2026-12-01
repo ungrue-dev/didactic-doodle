@@ -36,7 +36,9 @@ async function ask(chatId, message, event) {
 }
 
 function mentionsMoney(text, minor) {
-  const ungrouped = text.replace(/(?<=\d)[\u00a0\u202f ](?=\d{3}(?:\D|$))/gu, '')
+  const ungrouped = text.replace(/\*+/gu, '')
+    .replace(/(?:минус\s+|[−–—-]\s*)(?=\d)/giu, '-')
+    .replace(/(?<=\d)[\u00a0\u202f ](?=\d{3}(?:\D|$))/gu, '')
   const numbers = ungrouped.match(/-?\d+(?:[.,]\d+)?/gu) || []
   return numbers.some(value => Math.round(Number(value.replace(',', '.')) * 100) === minor)
 }
