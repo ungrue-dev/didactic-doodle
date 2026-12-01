@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {randomBytes} from 'node:crypto'
+import {randomBytes,randomUUID} from 'node:crypto'
+import {once} from 'node:events'
+import {bank} from './bank.mjs'
 import {handler} from './core.mjs'
 import {sqliteStore} from './sqlite-store.mjs'
 import {taxRoute,taxSnapshot} from './taxes.mjs'
@@ -118,4 +120,106 @@ test('a half-year estimate still includes unpaid first-quarter tax if its paymen
   assert.ok(periods.every(p=>p.currencies.find(c=>c.currency==='BYN').taxDueMinor===tax.priorOutstandingMinor))
   const later=taxSnapshot(state,Date.parse('2026-04-23T12:00:00Z'))
   assert.equal(later.overdueMinor,tax.priorOutstandingMinor)
+})
+
+test('SQLite HTTP matrix for the tax register, calendar forecast and promise reconciliation',async t=>{
+  const serviceKey=randomBytes(32).toString('hex')
+  const server=bank({filename:':memory:',serviceKey,approvalKey:randomBytes(32).toString('hex'),
+    clock:()=>Date.parse('2026-07-22T09:00:00Z'),seed:()=>42})
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  t.after(()=>new Promise(resolve=>server.close(resolve)))
+  const root='http://127.0.0.1:'+server.address().port+'/v1/'
+  let token=serviceKey
+  async function api(route,body,status=200){
+    const res=await fetch(root+route,{headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+      ...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})})
+    const data=await res.json()
+    assert.equal(res.status,status,route+' — '+JSON.stringify(data))
+    return data
+  }
+  token=(await api('sessions',{},201)).proposalToken
+  const ledger=await api('transactions'),openingAccounts=await api('accounts')
+  const line=(snapshot,period,currency)=>snapshot.periods.find(p=>p.kind===period).currencies.find(row=>row.currency===currency)
+  let version=0
+  async function save(patch){
+    const tax=await api('taxes',{version,inputs:{...base,...patch}})
+    assert.equal(tax.version,++version)
+    return tax
+  }
+  await t.test('gross income one kopeck below, at and above the threshold; previous tax debt and credit',async()=>{
+    for(const [thresholdIncomeMinor,rate,total] of [[49999999,20,120000],[50000000,20,120000],[50000001,30,180000]]){
+      const tax=await save({thresholdIncomeMinor})
+      assert.equal(tax.ratePercent,rate)
+      assert.equal(tax.accruedMinor,total)
+      assert.equal(tax.overdueMinor,20000)
+      assert.equal(tax.dueMinor+tax.priorOutstandingMinor,tax.remainingMinor)
+      const forecast=await api('promises')
+      for(const period of ['week','month']){
+        assert.equal(line(forecast,period,'BYN').taxDueMinor,tax.dueMinor)
+        assert.equal(line(forecast,period,'USD').taxDueMinor,0)
+      }
+    }
+    const credit=await save({paidMinor:200000})
+    assert.equal(credit.creditMinor,80000)
+    assert.equal(credit.reserveMinor,0)
+    assert.equal(line(await api('promises'),'month','BYN').taxDueMinor,0)
+  })
+  await t.test('four reporting deadlines and unsupported tax regimes or years',async()=>{
+    for(const [quarter,filing,due] of [[1,'2026-04-22','2026-04-22'],[2,'2026-07-20','2026-07-22'],
+      [3,'2026-10-20','2026-10-22'],[4,'2027-01-20','2027-01-22']]){
+      const tax=await save({quarter,priorAccruedMinor:0})
+      assert.deepEqual([tax.filingDate,tax.dueDate],[filing,due])
+    }
+    for(const patch of [{regime:'single-tax'},{year:2027}]){
+      assert.equal((await save(patch)).supported,false)
+      const forecast=await api('promises')
+      assert.equal(line(forecast,'month','BYN').netMinor,null)
+      assert.equal(line(forecast,'month','USD').taxDueMinor,0)
+    }
+  })
+  await t.test('invalid inputs and a conflicting save preserve the previously accepted register',async()=>{
+    const original=await save({})
+    for(const patch of [{incomeMinor:-1},{expensesMinor:0.1},{thresholdIncomeMinor:base.incomeMinor-1},
+      {quarter:1,priorAccruedMinor:1},{quarter:5}]){
+      await api('taxes',{version,inputs:{...base,...patch}},400)
+    }
+    assert.deepEqual(await api('taxes',{version:version-1,inputs:base}),original)
+    await api('taxes',{version:version-1,inputs:{...base,paidMinor:0}},409)
+    assert.deepEqual(await api('taxes'),original)
+  })
+  await t.test('one incoming transaction matches once; pending and actual sums stay separate in both forecasts',async()=>{
+    const opening=await api('promises')
+    const tx=opening.incoming.find(tx=>tx.currency==='BYN'&&tx.at.slice(0,10)===opening.today)
+    assert.ok(tx,'seeded incoming transaction today')
+    const terms={payer:'Плательщик',date:'сегодня',currency:tx.currency,amountMinor:tx.amountMinor}
+    const request={requestId:randomUUID(),...terms}
+    for(const patch of [{date:'2026-02-30'},{currency:'EUR'},{amountMinor:-1}]){
+      await api('promises',{...request,...patch},400)
+    }
+    const {id}=await api('promises',request,201)
+    assert.equal((await api('promises',request)).id,id)
+    await api('promises',{...request,date:'завтра'},409)
+    const pending=await api('promises')
+    await api('promises/'+id+'/match',{version:0,transactionId:tx.id},409)
+    await api('promises/'+id+'/match',{version:1,transactionId:'missing'},409)
+    await api('promises/'+id+'/match',{version:1,transactionId:tx.id})
+    await api('promises/'+id+'/match',{version:2,transactionId:tx.id},409)
+    const second=await api('promises',{requestId:randomUUID(),...terms},201)
+    await api('promises/'+second.id+'/match',{version:1,transactionId:tx.id},409)
+    await api('promises/'+second.id+'/cancel',{version:1})
+    await api('promises/'+second.id+'/edit',{version:2,...terms},409)
+    const final=await api('promises')
+    assert.equal(final.records.find(row=>row.id===id).transactionId,tx.id)
+    assert.equal(final.records.find(row=>row.id===second.id).status,'cancelled')
+    for(const period of ['week','month']){
+      const original=line(opening,period,'BYN')
+      const expected={...original,promisedMinor:original.promisedMinor+tx.amountMinor,
+        totalMinor:original.totalMinor+tx.amountMinor,netMinor:original.netMinor+tx.amountMinor}
+      assert.deepEqual(line(pending,period,'BYN'),expected)
+    }
+    assert.deepEqual(final.periods,opening.periods)
+    assert.deepEqual(await api('transactions'),ledger)
+    assert.deepEqual(await api('accounts'),openingAccounts)
+  })
 })
