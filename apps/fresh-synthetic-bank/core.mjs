@@ -1,3 +1,4 @@
+import {listFloors,setFloor,reviewFloor,paymentCost} from './balance-floor.mjs'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 function check(ok, status, code) {
   if (!ok) throw Object.assign(new Error(code), { status })
@@ -93,6 +94,14 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           s.keys['k:'+key]=target
         }
         if(method==='GET' && !id && resource==='accounts') result={customer:s.customer,accounts}
+        else if(pathname==='/v1/balance-floors' && (method==='GET'||method==='POST')){
+          if(method==='POST'){
+            const account=sourceAccount(accounts,b.accountId,b.currency)
+            check(Object.keys(b).length===3 && (b.floorMinor===null || Number.isSafeInteger(b.floorMinor) && b.floorMinor>=0),400,'invalid_floor')
+            setFloor(s,account,b.floorMinor)
+          }
+          result=listFloors(s,accounts)
+        }
         else if(method==='GET' && !id && resource==='payees') result={payees:s.payees}
         else if(method==='GET' && !id && resource==='transactions'){
           const direction=q.get('direction')
@@ -107,7 +116,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
             const existing=s.drafts[s.draftKeys?.['k:'+key]]
             if(existing){
               check(sameTerms(existing,b),409,'key_conflict')
-              return {status:200,result:existing}
+              return {status:200,result:reviewFloor(s,accounts,existing)}
             }
           }
           const draft=createDraft(s,b,clock())
@@ -127,7 +136,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
               const successor=s.drafts[d.replacedBy]
               check(successor && sameTerms(successor,b),409,'replacement_conflict')
               check(successor.status==='pending' && now<successor.expiresAt,409,'replacement_unavailable')
-              return {status:200,result:successor}
+              return {status:200,result:reviewFloor(s,accounts,successor)}
             }
             check(d.status!=='confirmed',409,'already_confirmed')
             check(d.status==='pending',409,'draft_cancelled')
@@ -146,8 +155,9 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
               check(d.status==='pending',409,'draft_cancelled')
               check(d.expiresAt===undefined || clock()<d.expiresAt,409,'draft_expired')
               const source=sourceAccount(accounts,d.accountId,d.currency)
-              check(source.balanceMinor>=d.amountMinor,409,'insufficient_funds')
-              const balanceAfterMinor=source.balanceMinor-d.amountMinor
+              const {totalMinor}=paymentCost(d.amountMinor)
+              check(source.balanceMinor>=totalMinor,409,'insufficient_funds')
+              const balanceAfterMinor=source.balanceMinor-totalMinor
               if(source.id==='main') s.balance=balanceAfterMinor
               else s.otherBalances[source.id]=balanceAfterMinor
               d.status='confirmed'; d.key=key
@@ -170,6 +180,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
             s.tx.unshift(result); s.balance+=result.amountMinor
           }
         } else check(false,404,'route_missing')
+        if(resource==='drafts' && result.status==='pending')result=reviewFloor(s,accounts,result)
         return {status,result}
       })
       return send(outcome.status,outcome.result)

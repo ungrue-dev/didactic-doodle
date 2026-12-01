@@ -260,7 +260,13 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const missing=await chat('слушай кинь пж 13 рублей с резервного, как обычно')
   assert.equal(await evaluate('Boolean(responses['+missing+'].data.draft)'),false)
   assert.match(await evaluate('responses['+missing+'].data.message'),/Уточните получателя/)
+  await evaluate("document.querySelector('#balance-floor').open=true");
+  await waitFor("!document.querySelector('#balance-floor button').disabled");
+  await evaluate("document.querySelector('#balance-floor input').value='999999';document.querySelector('#balance-floor button').click()");
+  await waitFor("document.querySelector('#balance-floor [role=status]').textContent==='Порог сохранён.'");
+  await evaluate("document.querySelector('#balance-floor').open=false");
   const propose=await chat('Перевод 75 BYN с основного получателю p0')
+  await waitFor("document.querySelector('#log aside .balance-floor-warning')?.textContent.includes('ниже вашего порога')");
   assert.equal(await evaluate('responses['+propose+'].data.draft.amountMinor'),7500)
   assert.equal(await balance(),first)
   const click = text => '[...document.querySelectorAll("button")].reverse().find(b=>!b.disabled && b.textContent==='+JSON.stringify(text)+').click()'
@@ -545,5 +551,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.deepEqual(await transactions(),beforeTransactions);
   assert.equal((await mainBalance()).balanceMinor,account.balanceMinor);
   }
+  await evaluate("document.querySelector('#balance-floor').open=true");
+  await waitFor("document.querySelector('#balance-floor input').value==='999999.00'");
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
 })

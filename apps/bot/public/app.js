@@ -1,3 +1,4 @@
+import {installBalanceFloor,showFloorWarning} from './balance-floor.js';
 import {markdown,installViews,installHistory} from './views.js';
 const log=document.querySelector('#log'),form=document.querySelector('form'),input=document.querySelector('#msg');
 const add=(parent,tag,value)=>{const e=document.createElement(tag);e.textContent=value;parent.append(e);return e};
@@ -7,7 +8,7 @@ const scroll=()=>log.lastElementChild?.scrollIntoView({block:'end'});
 let sessionRequest=Promise.resolve();
 function post(body){
  if(body.action==='newChat' && historyUI?.id)return sendRequest(body);
- if(!['chat','prepareIncoming','newChat'].includes(body.action))return sendRequest(body);
+ if(!['chat','prepareIncoming','newChat','getFloors'].includes(body.action))return sendRequest(body);
  const result=sessionRequest.then(()=>sendRequest(body));
  sessionRequest=result.catch(()=>{});
  return result;
@@ -126,7 +127,7 @@ function editDraft(el,d,edit,options){
  };
  dialog.showModal();amount.focus();
 }
-function card(d,el=add(log,'aside',''),heading='Учебный перевод'){add(el,'strong',heading);show(el,d.draft);
+function card(d,el=add(log,'aside',''),heading='Учебный перевод'){add(el,'strong',heading);const {balanceWarning,...terms}=d.draft;show(el,terms);showFloorWarning(el,balanceWarning);
  const edit=add(el,'button','Изменить');
  for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){const b=add(el,'button',label);b.dataset.action=action;b.onclick=async()=>{const buttons=[...el.querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);try{const r=await post({action,ticket:d.ticket});add(el,'strong',action==='confirm'?'Квитанция':'Отмена');if(action==='confirm'){el.replaceChildren();add(el,'strong','Перевод выполнен');add(el,'p','После подтверждения изменить платёж нельзя.');if(el.isConnected)openReceipt(r.receipt,d.draft)}else show(el,r.receipt)}catch(e){add(el,'p',e.message);buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x.dataset.action==='confirm');if(e.code==='insufficient_funds')input.focus()}scroll()} }
  edit.onclick=async()=>{
@@ -250,3 +251,5 @@ document.querySelector('#incoming').onclick=event=>{
  };
  box.showModal();no.focus();prepare();
 };
+
+installBalanceFloor(post);
