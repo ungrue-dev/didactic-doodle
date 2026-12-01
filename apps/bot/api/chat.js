@@ -1,5 +1,5 @@
-import {isDestinationChoiceReply} from '../review-destinations.js';
-import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation} from '../workspace-proposals.js';
+import {isDestinationChoiceReply,refersToReadDocument,documentReferenceTool} from '../review-destinations.js';
+import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
 import {workspaceReadTools,isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
 import {actionFacts,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
@@ -225,7 +225,7 @@ export function makeHandler(env=process.env, request=fetch){
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
  let record,archiveOwner,reviewChat,workspaceReview;
- let conversation=[],promiseInputs=[],paymentTrail=[],lastReview,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
+ let conversation=[],promiseInputs=[],paymentTrail=[],lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
  const actions=agentActions();
  const send=async(status,data)=>{
    if(data.error)data={...data,source:'system'};
@@ -328,10 +328,10 @@ export function makeHandler(env=process.env, request=fetch){
    if(isChat){
      const window=await history.conversation(body.chatId,body.requestId,body.message);
      if(!window)return send(404,{error:'Чат не найден.'});
-     conversation=window.messages;promiseInputs=window.promiseInputs;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;lastReview=window.lastReview;reference=window.reference;
+     conversation=window.messages;promiseInputs=window.promiseInputs;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;lastReview=window.lastReview;lastReviewGuide=window.lastReviewGuide;reference=window.reference;
 
      if(!window.remaining)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
-     record=response=>history.append(body.chatId,body.requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder);
+     record=response=>history.append(body.chatId,body.requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide);
    }
  }
  const cookie=getCookie('vsession');
@@ -584,18 +584,32 @@ export function makeHandler(env=process.env, request=fetch){
      quoteInstructions:'Каждая строка — одно полное предложение пользователя между разделителями, включая глагол. Выбери ID из справочника по названию.'
    })});
  }
+ const referringToDocument=refersToReadDocument(body.message);
+ const previousDocument=session.lastReadDocument;
+ const readReference=body.chatId && referringToDocument && previousDocument?.until>Date.now() &&
+   previousDocument.bankSessionId===session.sessionId
+   ?{kind:'document',lastReadId:previousDocument.id,readRevision:previousDocument.revision}:undefined;
  const offeredDestination=session.destinationChoice;
  const destinationChoice=offeredDestination?.until>Date.now() && isDestinationChoiceReply(body.message,offeredDestination)
    ?{kind:offeredDestination.kind,ids:offeredDestination.ids}:undefined;
- if(offeredDestination)await remember({...session,destinationChoice:undefined});
- const reviewRoute=destinationChoice?{name:'reviewDestination',kind:destinationChoice.kind}:requestedWorkspaceReview(body.message);
+ if(offeredDestination || (previousDocument && !readReference))await remember({...session,destinationChoice:undefined,lastReadDocument:readReference?previousDocument:undefined});
+ const reviewRoute=referringToDocument?{name:'reviewDestination',kind:'document'}:destinationChoice?{name:'reviewDestination',kind:destinationChoice.kind}:requestedWorkspaceReview(body.message);
  if(reviewRoute)messages.splice(-1,0,{role:'system',content:JSON.stringify({
    requestedTool:reviewRoute.name,kind:reviewRoute.kind,offeredChoice:destinationChoice,
+   ...(referringToDocument?{previouslyReadDocumentId:readReference?.lastReadId??null,
+     reviewInstructions:'Запрошен только переход к форме просмотра и подписи. Используй kind=document. Если ID неизвестен, опусти id: банк вернёт варианты. Подписывает исключительно пользователь.'}:{}),
    instruction:'Пользователь явно запросил действие. Вызови указанный инструмент для проверки по данным банка. Описывай карточку только после её подготовки.'
  })});
  let keepBatchEvidence=false;
  messages[0].content+=' '+workspaceInstructions+' '+proposalInstructions;
- const readWorkspace=workspaceReads(actions,path=>bank(path));
+ const documentsRead=new Map();
+ let lastDocumentMissing=false;
+ const readWorkspace=workspaceReads(actions,async path=>{
+   const result=await bank(path);
+   if(body.chatId && path==='documents/'+result?.id && /^[a-z][a-z0-9-]{0,40}$/u.test(result.id) && /^[a-f0-9]{64}$/u.test(result.revision))
+     documentsRead.set(result.id,result.revision);
+   return result;
+ });
  messages[0].content+=' Для нескольких отдельных платежей используй proposeBatch одним вызовом со всеми строками. Для каждой укажи quote — её полный дословный фрагмент с реквизитами (без общей преамбулы). Сверь ID по справочнику. Сумма после «по» относится ко всем только при явном общем условии. При неизвестных полях опусти их и вызови proposeBatch со всеми строками. По результату проверки уточни номер строки и недостающие сведения. Для короткого уточнения по batchAwaitingDetails повтори все исходные quote и добавь к аргументам строки уточнённые поля. Каждый черновик подтверждается отдельно.';
  if(repeating)messages.splice(-1,0,{role:'system',content:'Пользователь повторяет проведённый исходящий платёж. Вызови transactions без фильтра. Для selected вызови transactionReference в режиме repeat с указанными ID, затем при sufficient вызови propose с точными verifiedTerms. При clarify_once задай один вопрос и перечисли варианты по порядку с номерами и ID. При unresolved, no_matching_payment, history_changed или недоступных условиях объясни результат без нового вопроса. Сообщай о черновике только после pending_human_review. Формулируй ответ своими словами.'});
  let collectedThisTurn=false, cards=[], sealed=batchOverLimit, checkedRecipient, accountRows;
@@ -628,7 +642,8 @@ export function makeHandler(env=process.env, request=fetch){
      decision={kind:'paymentDecision',pendingInThisChat:count,recordedByText:false,
        actions:count?['Подтвердить','Отклонить']:[],location:'На подтверждении'};
    }else if(lastReview.startsWith('workspace:')){
-     decision={kind:'workspaceDecision',reviewKind:lastReview.slice('workspace:'.length),recordedByText:false,
+     const guide=lastReviewGuide||{kind:lastReview.slice('workspace:'.length)};
+     decision={kind:'workspaceDecision',reviewKind:guide.kind,recordedByText:false,presentation:reviewPresentation(guide),
        next:'Сообщение ничего не меняет. Предложение можно открыть кнопкой в чате, банк заново проверит данные, а окончательное решение принимает человек в интерфейсе.'};
    }else{
      decision={kind:'promiseDecision',recordedByText:false,actions:['Записать обещание','Отказаться'],location:'открытая карточка обещания'};
@@ -646,7 +661,8 @@ export function makeHandler(env=process.env, request=fetch){
    const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать получателя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')}:m):messages;
    const rules=decision?.kind==='workspaceDecision'?proposalInstructions:narrationRules;
    const grounded=facts?requestMessages.map((m,i)=>i===0?{...m,content:m.content+' '+rules+' '+JSON.stringify(facts)}:m):requestMessages;
-   const availableTools=reviewRoute && requestedTool===reviewRoute.name?tools.filter(t=>t.function.name===requestedTool):tools;
+   const availableTools=referringToDocument && requestedTool==='reviewDestination'?[documentReferenceTool(readReference?.lastReadId)]:
+     reviewRoute && requestedTool===reviewRoute.name?tools.filter(t=>t.function.name===requestedTool):tools;
    const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages:grounded,...(toolChoice==='none'?{}:{tools:availableTools}),tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
    if(!response.ok){
      category=completionCategory(response.status);
@@ -690,10 +706,11 @@ export function makeHandler(env=process.env, request=fetch){
      correctedDraftAmounts=true;continue;
    }
    if(!m.content?.trim())return providerFailure('model_malformed',completionErrors.malformed);
-   if(claimsWorkspaceExecution(m.content,workspaceReview?.preview || (decision?.kind==='workspaceDecision'?{kind:decision.reviewKind}:null))){
+   const presentation=workspaceReview?reviewPresentation(workspaceReview.preview):decision?.presentation;
+   if(conflatesReviewButtons(m.content,presentation) || claimsWorkspaceExecution(m.content,workspaceReview?.preview || (decision?.kind==='workspaceDecision'?{kind:decision.reviewKind}:null))){
      if(retriedNarration || round>=4)return providerFailure('model_malformed',completionErrors.malformed);
      retriedNarration=true;sealed=true;
-     messages.push({role:'system',content:'Опиши готовую карточку и её кнопку. Экран открывает пользователь нажатием, банк не менял данные. Назови только сведения, указанные в результате инструмента.'});
+     messages.push({role:'system',content:'Опиши кнопки по отдельности. Первая открывает форму. Изменение требует отдельного действия внутри формы. Перенеси подписи из этих фактов: '+JSON.stringify(presentation)});
      continue;
    }
    if(unsupportedActionClaim(m.content,facts)){
@@ -714,6 +731,10 @@ export function makeHandler(env=process.env, request=fetch){
    if(repeating && repeatStep!=='done')return providerFailure('model_malformed',completionErrors.malformed);
    if(repeating && !cards.length && !choice && (pending || nextChoice))await remember({...session,repeatChoice:nextChoice});
    if(unresolvedBatch && !keepBatchEvidence)await remember({...session,batchEvidence:undefined});
+   if(documentsRead.size===1 && !lastDocumentMissing){
+     const [[id,revision]]=documentsRead;
+     await remember({...session,lastReadDocument:{id,revision,bankSessionId:session.sessionId,until:Date.now()+120000}});
+   }
    const answer=m.content.trim().slice(0,2400);
    if(!body.chatId && (session.promiseInputs || /обещ/iu.test(body.message))){
      await remember({...session,promiseInputs:promiseReview?undefined:promiseEvidence.map(s=>archiveText(s,'user').slice(0,240)).slice(-4)});
@@ -742,8 +763,14 @@ export function makeHandler(env=process.env, request=fetch){
  try{
    calls=m.tool_calls.map(call=>{
      const name=call.function.name,args=JSON.parse(call.function.arguments);
+     let invalidDocumentId=false;
+     if(expectedTool==='reviewDestination' && reviewRoute?.kind==='document' && name===expectedTool &&
+        args?.kind==='document' && Object.hasOwn(args,'id') && Object.keys(args).every(k=>k==='kind'||k==='id') &&
+        (args.id===null || typeof args.id==='string') && !/^[a-z][a-z0-9-]{0,40}$/u.test(args.id??'')){
+       invalidDocumentId=Boolean(args.id?.trim());delete args.id;
+     }
      validate(name,args);
-     return {name,args,id:call.id};
+     return {name,args,id:call.id,invalidDocumentId};
    });
  }catch{return providerFailure('model_malformed',completionErrors.malformed)}
  if(needsDirectory && (calls.length!==1 || !['collect','payees'].includes(calls[0].name))){
@@ -760,7 +787,8 @@ export function makeHandler(env=process.env, request=fetch){
    const [c]=calls;
    const finish=actions.begin('workspace_review_unknown');
    try{
-     const outcome=await reviewChat.prepare(c.name,c.args,body.message,body.requestId,destinationChoice);
+     const outcome=c.invalidDocumentId?{result:{status:'clarify',reason:'invalid_document_identifier'}}:
+       await reviewChat.prepare(c.name,c.args,body.message,body.requestId,readReference||destinationChoice);
      if(c.name==='reviewDestination' && outcome.result.status==='clarify' && Array.isArray(outcome.result.choices)){
        const ids=outcome.result.choices.slice(0,8).map(row=>row.id);
        if(ids.length)await remember({...session,destinationChoice:{kind:c.args.kind,ids,until:Date.now()+120000}});
@@ -1065,6 +1093,7 @@ export function makeHandler(env=process.env, request=fetch){
  if(isWorkspaceRead(name)){
    try{
      const content=await readWorkspace(name,args);
+     if(name==='documentDetail')lastDocumentMissing=JSON.parse(content).found!==true;
      hasWorkspaceResult=true;
      messages.push({role:'tool',tool_call_id:callId,content});
    }catch{return unavailableRead()}

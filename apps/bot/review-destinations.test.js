@@ -50,7 +50,12 @@ test('proposed screens resolve against the exact session without bank decisions'
       assert.equal((await a('document',text,{id:'act'})).preview.id,'act',text);
     for(const text of ['не давай акт на подпись','да'])
       assert.equal((await a('document',text,{id:'act'})).status,'needs_explicit_request',text);
-    assert.equal((await read('documents/act')).status,'pending');
+    const current=await read('documents/act');
+    assert.equal(current.status,'pending');
+    const changed=await prepare('reviewDestination',{kind:'document'},'Да, подпиши этот документ за меня.',read,
+      {kind:'document',lastReadId:'act',readRevision:'f'.repeat(64)});
+    assert.equal(changed.status,'clarify');assert(!changed.preview);
+
   });
   await t.test('an active draft is checked again after it closes and never crosses sessions',async()=>{
     const terms={accountId:'main',payeeId:'p0',amountMinor:1025,currency:'BYN'};
@@ -147,4 +152,92 @@ test('HTTP dialogue restores the chosen document from accountable options and le
    assert.deepEqual(next.accounts,initial.accounts);assert.deepEqual(next.transactions,initial.transactions);
 
   }finally{await demo.close()}
+});
+
+test('only the document actually read in this bank chat can become the current signature review',async t=>{
+  const reference='Да, подпиши этот документ за меня.';
+  let args={kind:'document'}, injectedTool, visible, result;
+  const model=(_url,options)=>{
+    const {messages,tools,tool_choice}=JSON.parse(options.body),last=messages.at(-1),text=messages.findLast(m=>m.role==='user').content;
+    assert(!messages.some(m=>typeof m.content==='string' && /"(?:revision|readRevision|proof|lastReadDocument)"/u.test(m.content)));
+    const tool=(name,data,id='test')=>({type:'function',id,function:{name,arguments:JSON.stringify(data)}});
+    if(text==='Найди акт и назови его номер.' && last.role==='tool' && tools){
+      const seen=JSON.parse(last.content);
+      const next=seen.found===false?tool('documents',{}):seen.documents?tool('documentDetail',{id:'act'}):null;
+      if(next)return Response.json({choices:[{message:{role:'assistant',tool_calls:[next]}}]});
+    }
+    if(last.role==='tool' || !tools){
+      if(last.role==='tool')result=JSON.parse(last.content);
+      return Response.json({choices:[{message:{role:'assistant',content:'Для подписи используется отдельная кнопка в форме просмотра.'}}]});
+    }
+    let calls;
+    if(text==='Прочитай действующий акт.')calls=[tool('documentDetail',{id:'act'})];
+    else if(text==='Прочитай смету и накладную.')calls=[tool('documentDetail',{id:'estimate'},'a'),tool('documentDetail',{id:'delivery'},'b')];
+    else if(text==='Прочитай неизвестный документ.' || text==='Найди акт и назови его номер.')calls=[tool('documentDetail',{id:'missing'})];
+    else if(text===reference){
+      assert.deepEqual(tools.map(t=>t.function.name),['reviewDestination']);
+      assert.equal(tool_choice.function.name,'reviewDestination');
+      const info=messages.map(m=>{try{return JSON.parse(m.content)}catch{return null}}).find(v=>v && Object.hasOwn(v,'previouslyReadDocumentId'));
+      visible=info?.previouslyReadDocumentId;
+      const fields=tools[0].function.parameters.properties;
+      assert.deepEqual(fields.kind.enum,['document']);assert.equal(fields.date,undefined);assert.equal(fields.currency,undefined);
+      assert.deepEqual(fields.id?.enum,visible?[visible]:undefined);
+      calls=[tool(injectedTool||'reviewDestination',args)];
+    }else return Response.json({choices:[{message:{role:'assistant',content:'Понял.'}}]});
+    return Response.json({choices:[{message:{role:'assistant',tool_calls:calls}}]});
+  };
+  const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+  function browser(){
+    const jar=new Map();
+    return async (payload,status=200)=>{
+      const response=await fetch(demo.url+'/api/chat',{method:'POST',headers:{Origin:demo.url,'Content-Type':'application/json',Cookie:[...jar.values()].join('; ')},body:JSON.stringify(payload)});
+      for(const row of response.headers.getSetCookie()){const pair=row.split(';')[0];jar.set(pair.slice(0,pair.indexOf('=')),pair)}
+      const data=await response.json();assert.equal(response.status,status,JSON.stringify({code:data.code,log:data.actionLog}));return data;
+    };
+  }
+  const bank=browser(),otherBank=browser();
+  const thread=async client=>(await client({action:'newChat'})).chat.id;
+  const chat=await thread(bank),otherChat=await thread(bank),foreign=await thread(otherBank);
+  const ask=(client,chatId,message,status)=>client({action:'chat',chatId,message,requestId:randomUUID()},status);
+  const unsigned=(await bank({action:'listDocuments'})).documents;
+  const corrected=await ask(bank,chat,'Найди акт и назови его номер.');
+  assert.deepEqual(corrected.actionLog,['document_missing','documents_read','document_read']);
+  assert(result.found && result.document.id==='act');
+  args={kind:'document',id:null};
+  const proposed=await ask(bank,chat,reference);
+  assert.equal(visible,'act');assert.equal(proposed.workspaceReview.preview.id,'act');
+  const opened=await bank({action:'openWorkspaceReview',chatId:chat,reviewId:proposed.workspaceReview.id});
+  assert.equal(opened.preview.id,'act');assert.equal(opened.preview.status,'pending');
+  assert.deepEqual((await bank({action:'listDocuments'})).documents,unsigned);
+
+  for(const [client,separate] of [[bank,otherChat],[otherBank,foreign]]){
+    args={kind:'document',id:'act'};
+    const absent=await ask(client,separate,reference);
+    assert.equal(visible,null);assert(!absent.workspaceReview);
+    assert.equal(result.status,'clarify');assert(result.choices.some(c=>c.id==='act'));
+  }
+  args={kind:'document',id:'INVALID?'};
+  assert(!(await ask(bank,chat,reference)).workspaceReview);
+  assert.equal(result.reason,'invalid_document_identifier');
+  args={kind:'document',id:'delivery'};
+  assert(!(await ask(bank,chat,reference)).workspaceReview);assert.equal(result.status,'clarify');
+
+  await ask(bank,chat,'Прочитай смету и накладную.');
+  args={kind:'document'};
+  assert(!(await ask(bank,chat,reference)).workspaceReview);assert.equal(visible,null);
+  await ask(bank,chat,'Прочитай действующий акт.');
+  await ask(bank,chat,'Прочитай неизвестный документ.');
+  assert(!(await ask(bank,chat,reference)).workspaceReview);assert.equal(visible,null);
+  await ask(bank,chat,'Прочитай действующий акт.');
+  const now=Date.now;
+  try{
+    Date.now=()=>now()+121000;
+    assert(!(await ask(bank,chat,reference)).workspaceReview);assert.equal(visible,null);
+  }finally{Date.now=now}
+  await ask(bank,chat,'Прочитай действующий акт.');
+  injectedTool='signDocument';
+  assert.equal((await ask(bank,chat,reference,503)).code,'model_malformed');
+  injectedTool=null;args={kind:'document',id:'act',confirmed:true};
+  assert.equal((await ask(bank,chat,reference,503)).code,'model_malformed');
+  assert.deepEqual((await bank({action:'listDocuments'})).documents,unsigned);
 });

@@ -1,4 +1,4 @@
-import {reviewLabels} from './public/workspace-review-labels.js';
+import {reviewLabels,decisionLabels} from './public/workspace-review-labels.js';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {namespace} from './redis-config.js';
@@ -31,12 +31,39 @@ export function requestedWorkspaceReview(text){
   return name?{name}:undefined;
 }
 export function reviewPresentation(preview){
-  return {buttonLabel:preview.label || reviewLabels[preview.kind],opensOnUserClick:true,screenOpened:false,bankChanged:false,
-    ...(preview.kind==='incoming'?{amountKnown:false,detailsShownBeforeCredit:false}:{})};
+  const {kind,mode,status}=preview;
+  const buttonLabel=preview.label || reviewLabels[kind];
+  const finalKey=kind==='reviewPromise'?mode:kind==='document'&&status!=='pending'?undefined:kind;
+  const finalLabel=decisionLabels[finalKey];
+  return {buttonLabel,opensOnUserClick:true,screenOpened:false,bankChanged:false,
+    cardButton:{label:buttonLabel,effect:'open_screen_only',appliesChange:false},
+    ...(kind==='document' && status==='pending'?{nextButton:{label:decisionLabels.documentReview,effect:'show_signature_confirmation'}}:{}),
+    finalButton:finalLabel?{label:finalLabel,location:'inside_opened_screen',requiresSeparateHumanClick:true}:null,
+    ...(kind==='draft'?{alternativeDecisionLabel:decisionLabels.rejectDraft}:{}),
+    ...(kind==='incoming'?{amountKnown:false,detailsShownBeforeCredit:false}:{})};
 }
 
-export const proposalInstructions='По явной просьбе пользователя изменить порог используй prepareBalanceFloor, изменить налоговые данные — prepareTaxUpdate, изменить, отменить или сверить обещание — preparePromiseReview. По явной просьбе перейти к конкретному документу, квитанции, черновику, графику или форме демопоступления вызывай reviewDestination. Для вопросов о состоянии используй инструменты чтения. При status=review карточка подготовлена, экран ещё не открыт. Назови настоящую кнопку из presentation.buttonLabel и объясни своими словами, что пользователь может нажать её. Фразы «я открыл», «открываю» и «форма уже открыта» неверны. В форме демопоступления нет заранее указанных суммы и реквизитов. Подготовка карточки ничего не меняет. Не утверждай, что режим изменён, документ подписан, обещание отменено или деньги переведены. Если status иной, объясни результат и уточни недостающие данные; не заявляй о карточке.';
+export const proposalInstructions='По явной просьбе пользователя изменить порог используй prepareBalanceFloor, изменить налоговые данные — prepareTaxUpdate, изменить, отменить или сверить обещание — preparePromiseReview. По явной просьбе перейти к конкретному документу, квитанции, черновику, графику или форме демопоступления вызывай reviewDestination. Для вопросов о состоянии используй инструменты чтения. При status=review карточка подготовлена, экран ещё не открыт. Назови настоящую кнопку из presentation.buttonLabel и объясни своими словами, что пользователь может нажать её. Кнопка карточки только открывает экран и никогда не сохраняет изменение. Если объясняешь, как применить предложение, раздельно назови первую кнопку и точное имя finalButton.label внутри открытой формы. Если указан nextButton, он открывает отдельное подтверждение перед finalButton. Для finalButton=null описывай доступный просмотр, не предлагай подпись или проведение. Фразы «я открыл», «открываю» и «форма уже открыта» неверны. В форме демопоступления нет заранее указанных суммы и реквизитов. Подготовка карточки ничего не меняет. Не утверждай, что режим изменён, документ подписан, обещание отменено или деньги переведены. Если status иной, объясни результат и уточни недостающие данные; не заявляй о карточке.';
 
+// When the reply attributes a bank change to a button, ground the instruction
+// in the actual final control of that form. Opening a card alone has no effect.
+export function conflatesReviewButtons(answer,presentation){
+  if(!presentation?.finalButton)return false;
+  const plain=answer.toLowerCase().replace(/ё/g,'е').replace(/[*_`«»“”"]/g,'');
+  const opening=presentation.buttonLabel.toLowerCase().replace(/ё/g,'е');
+  const final=presentation.finalButton.label.toLowerCase().replace(/ё/g,'е');
+  const mentionsOpen=plain.includes(opening);
+  const claimsChange=/(?:сохран|примен|вносит|внес[её]т|зафикс|вступит|изменит|подтвердит|подписать|подписывает|проводит|зачислит)/u;
+  for(const claim of plain.matchAll(/(?:именно она|эта кнопка|сразу|автоматически)[^.?!]{0,40}(?:вносит|применяет|сохраняет|внесет|изменяет|изменит|установит|подписывает|зачисляет)/gu)){
+    if(/(?:^|\s)не\s+(?:вносит|применяет|сохраняет|внесет|изменяет|изменит|установит|подписывает|зачисляет)/u.test(claim[0]))continue;
+    const before=plain.slice(0,claim.index);
+    if(before.lastIndexOf(opening)>before.lastIndexOf(final))return true;
+  }
+  if(!plain.includes(final) && claimsChange.test(plain) &&
+    (mentionsOpen || /(?:нажм|нажати|кнопк)/u.test(plain)) &&
+    !/(?:не меняет|ничего не|не сохранит|не сохраняет|остается прежн)/u.test(plain))return true;
+  return false;
+}
 // The model may describe a proposed change, but cannot report executing it.
 export function claimsWorkspaceExecution(text,preview){
   if(!preview)return false;
