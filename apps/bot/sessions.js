@@ -1,3 +1,4 @@
+import {namespace,redisCredentials} from './redis-config.js';
 import {boundedJson} from './guards.js';
 import {DatabaseSync} from 'node:sqlite';
 
@@ -13,23 +14,24 @@ async function openStore(env) {
     const {postgresSessions}=await import('./postgres-sessions.js');
     return postgresSessions(env);
   }
-  if (env.SESSION_REDIS_URL) {
-    const url = new URL(env.SESSION_REDIS_URL);
-    if (url.protocol !== 'https:' || !env.SESSION_REDIS_TOKEN) throw Error('Invalid session store');
+  const [redisUrl, token] = redisCredentials(env);
+  if (env.SESSION_REDIS_URL || (env.VERCEL && redisUrl)) {
+    const url = new URL(redisUrl);
+    if (url.protocol !== 'https:' || !token) throw Error('Invalid session store');
     async function command(args) {
       const response = await fetch(url, {method:'POST', redirect:'error', signal:AbortSignal.timeout(3000),
-        headers:{Authorization:'Bearer '+env.SESSION_REDIS_TOKEN,'Content-Type':'application/json'}, body:JSON.stringify(args)});
+        headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}, body:JSON.stringify(args)});
       const data = await boundedJson(response,8192);
       if (data.error) throw Error('Session store unavailable');
       return data.result;
     }
     return {
-      async get(id){const data=await command(['GET','vadarod:chat:'+id]);return data && JSON.parse(data)},
+      async get(id){const data=await command(['GET',namespace(env)+':chat:'+id]);return data && JSON.parse(data)},
       async remember(id,data,revision){
         const script="local s=redis.call('GET',KEYS[1]); if not s or (cjson.decode(s).revision or '')~=ARGV[1] then return 0 end; redis.call('SET',KEYS[1],ARGV[2],'KEEPTTL'); return 1";
-        if(await command(['EVAL',script,1,'vadarod:chat:'+id,revision,JSON.stringify(data)])!==1)throw Error('Session changed');
+        if(await command(['EVAL',script,1,namespace(env)+':chat:'+id,revision,JSON.stringify(data)])!==1)throw Error('Session changed');
       },
-      async put(id,data){await command(['SET','vadarod:chat:'+id,JSON.stringify(data),'EX',86400])}
+      async put(id,data){await command(['SET',namespace(env)+':chat:'+id,JSON.stringify(data),'EX',86400])}
     };
   }
   if (!env.SESSION_DB || env.VERCEL) throw Error('Private session store required');
