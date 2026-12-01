@@ -94,20 +94,43 @@ test('banking questions use scoped read-only bank tools, including missing and u
     return {action,activity,ask,read,overview,chat};
   }
   const a=await browser(),b=await browser();
-  await t.test('daily USD actual and forecast equal the independent dashboard values',async()=>{
+  await t.test('native monthly cash-flow reads preserve each same-currency account and its ledger amounts',async()=>{
     const snapshot=a.overview.monthlyCashflow;
-    const today=snapshot.today;
-    const usd=snapshot.currencies.find(row=>row.currency==='USD');
-    const current=usd.days.find(row=>row.date===today);
-    const monthly=await a.read('Что у меня сегодня с остатком в долларах?','monthlyCashflow',
-      {currency:'USD',date:'today'},'monthly_cashflow_read');
-    assert.equal(monthly.today,today);assert.equal(monthly.currencies.length,1);
-    const series=monthly.currencies[0];
-    assert.equal(series.currency,'USD');assert.equal(series.currentBalance,major(usd.currentBalanceMinor));
-    assert.equal(series.days.length,1);
-    const point=Object.fromEntries(monthly.columns.map((k,i)=>[k,series.days[0][i]]));
-    assert.equal(point.date,today);assert.equal(point.actualClose,major(current.actualCloseMinor));
-    assert.equal(point.projectedClose,major(current.projectedCloseMinor));
+    const names=new Map(a.overview.accounts.map(account=>[account.id,account.name]));
+    const compare=(result,expected,date)=>{
+      assert.deepEqual(result.accounts.map(row=>row.accountId).sort(),expected.map(row=>row.accountId).sort());
+      for(const row of result.accounts){
+        const original=expected.find(line=>line.accountId===row.accountId);
+        assert.equal(row.accountName,names.get(row.accountId));assert.equal(row.currency,original.currency);
+        assert.equal(row.currentBalance,major(original.currentBalanceMinor));assert.equal(row.days.length,1);
+        const day=original.days.find(d=>d.date===date);
+        const point=Object.fromEntries(result.columns.map((key,i)=>[key,row.days[0][i]]));
+        assert.equal(point.date,day.date);assert.equal(point.actualClose,major(day.actualCloseMinor));
+        assert.equal(point.projectedClose,major(day.projectedCloseMinor));
+      }
+    };
+    for(const currency of ['USD','BYN']){
+      const monthly=await a.read('Какие сегодня остатки на моих счетах в '+currency+'?','monthlyCashflow',
+        {currency,date:'today'},'monthly_cashflow_read');
+      assert.equal(monthly.today,snapshot.today);
+      const expected=snapshot.accounts.filter(row=>row.currency===currency);
+      assert.equal(expected.length,currency==='BYN'?2:1);
+      compare(monthly,expected,snapshot.today);
+      const aggregate=snapshot.currencies.find(row=>row.currency===currency);
+      assert.equal(aggregate.currentBalanceMinor,expected.reduce((sum,row)=>sum+row.currentBalanceMinor,0));
+    }
+    const reserve=snapshot.accounts.find(row=>row.accountId==='reserve');
+    const one=await a.read('Какой остаток ожидается на резервном счёте в конце месяца?','monthlyCashflow',
+      {accountId:'reserve',date:'monthEnd'},'monthly_cashflow_read');
+    compare(one,[reserve],snapshot.endInclusive);assert.deepEqual(one.unassigned,[]);
+  });
+
+  await t.test('an incompatible account and currency or a closed account never fall back to another balance',async()=>{
+    for(const [args,status] of [[{accountId:'reserve',currency:'USD'},'currency_unavailable'],[{accountId:'archive'},'account_unavailable']]){
+      const result=await a.read('Доступен ли остаток по указанному счёту?','monthlyCashflow',
+        {...args,date:'today'},'monthly_cashflow_read');
+      assert.equal(result.status,status);assert.deepEqual(result.accounts,[]);assert.deepEqual(result.unassigned,[]);
+    }
   });
 
   await t.test('tax due date and major-unit amount agree with the tax profile',async()=>{
