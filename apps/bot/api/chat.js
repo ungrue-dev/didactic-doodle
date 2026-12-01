@@ -344,7 +344,9 @@ export function makeHandler(env=process.env, request=fetch){
      check(typeof identity==='string' && identity.length>0);
      headers['x-vercel-trusted-oidc-idp-token']=identity;
    }
-   const response=await upstream(url,headers,payload);
+   // The dashboard can still display its other cards if the optional chart stalls.
+   const deadline=path==='monthly-cashflow'?AbortSignal.any([signal,AbortSignal.timeout(6000)]):signal;
+   const response=await upstream(url,headers,payload,deadline);
    if(path==='drafts' && extra['X-Check-Draft-Funds']==='1' && response.status===409){
      const {error}=await boundedJson(new Response(response.body),2048);
      throw Object.assign(new Error(),{draftCode:['insufficient_funds','draft_expired','key_conflict','session_draft_limit'].includes(error)?error:'draft_unavailable'});
@@ -390,13 +392,15 @@ export function makeHandler(env=process.env, request=fetch){
    }
  }
  if(overview){
-   const [accountData,promises,ledger,directory,taxes]=await Promise.all(
-     [...['accounts','promises','transactions','payees'].map(path=>bank(path)),bank('taxes').catch(()=>null)]);
+   const [accountData,promises,ledger,directory,taxes,monthlyCashflow]=await Promise.all([
+     bank('accounts'),bank('promises'),bank('transactions'),bank('payees'),
+     bank('taxes').catch(()=>null),bank('monthly-cashflow').catch(()=>null)
+   ]);
    const names=new Map(directory.payees.map(p=>[p.id,p.name]));
    const transactions=[...ledger.transactions].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,4)
      .map(tx=>({...tx,payeeName:names.get(tx.payeeId)||tx.payeeId}));
    const month=promises.periods.find(p=>p.kind==='month');
-   return send(200,{customer:accountData.customer,taxes,accounts:accountData.accounts.filter(a=>a.status==='open'),
+   return send(200,{customer:accountData.customer,taxes,monthlyCashflow,accounts:accountData.accounts.filter(a=>a.status==='open'),
      transactions,today:promises.today,zone:promises.zone,through:month.endInclusive,
      expected:promises.records.filter(r=>r.status==='open' && r.dueDate>=promises.today && r.dueDate<=month.endInclusive)});
  }
