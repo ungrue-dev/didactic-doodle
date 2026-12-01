@@ -29,8 +29,8 @@ export function containsModelInstructions(text){
 
 // Expose only capabilities and public UI labels to the model. Tickets stay in the response to the browser.
 export const paymentFieldLabels={accountId:'счёт списания',payeeId:'получатель',amountMinor:'сумма',currency:'валюта'};
-export const draftActions=[decisionLabels.draft,decisionLabels.rejectDraft];
-export const promiseActions=[decisionLabels.promise,decisionLabels.rejectPromise];
+export const draftActions=[decisionLabels.draft,decisionLabels.cancelAction];
+export const promiseActions=[decisionLabels.promise,decisionLabels.cancelAction];
 
 export function actionFacts({directory,selectedPayee,promiseReview,cards,decision,active,accountChoices}){
  if(decision)return decision;
@@ -65,12 +65,14 @@ export function narrationRules(facts){
  return base+' '+decision+' Если называешь кнопки, перенеси их подписи дословно из actions. Согласие текстом оставляет решение открытым.';
 }
 
-// Only quoted action labels in the current review card are UI copy. Keep the rest of the model's wording.
+// Use the card's current label when the model refers to its cancel button.
 export function canonicalCardLabels(text,facts){
  const actions=cardActions(facts);
  if(!actions)return text;
  return text.replace(/([«„“‘"'`][ \u00a0]*(?:\*\*)?)(?:Отклонить|Отказаться)((?:\*\*)?[ \u00a0]*[»“”’"'`])/giu,
-   (_label,open,close)=>open+actions[1]+close);
+   (_label,open,close)=>open+actions[1]+close)
+   .replace(/\*\*(?:Отклонить|Отказаться)\*\*/giu,'**'+actions[1]+'**')
+   .replace(/((?:нажмите|выберите|кнопк[ауи])\s+)(?:Отклонить|Отказаться)(?!\p{L})/giu,(_label,prefix)=>prefix+actions[1]);
 }
 
 export function unsupportedActionClaim(answer,facts){
