@@ -9,6 +9,7 @@ import {join} from 'node:path'
 import {start} from './loopback.mjs'
 
 import {fixtureModel} from './model-fixture.mjs'
+import {payerDirectoryModel,checkPayerDirectory} from './browser-payer-directory.mjs'
 import {recipientBatchScenario} from './browser-recipient-batch.mjs'
 import {checkArchiveRefresh} from './browser-archive-refresh.mjs'
 import {navigation,checkSectionNavigation} from './browser-navigation.mjs'
@@ -24,6 +25,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
 
   function model(url,options){
     const {messages}=JSON.parse(options.body);
+    const payerResponse=payerDirectoryModel(url,messages);if(payerResponse)return payerResponse;
     const batchResponse=samePayee.model(url,messages);if(batchResponse)return batchResponse;
     const actionResponse=assistantActionModel(url,messages);if(actionResponse)return actionResponse;
     const requested=messages?.findLast(m=>m.role==='user')?.content;
@@ -895,6 +897,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     ()=>checkAssistantActions({evaluate,waitFor,view,press,api,key,command,capture}));
   await t.test('independent drafts for the same recipient remain unexecuted',
     ()=>samePayee.check({evaluate,waitFor,view,press,api}));
+  await t.test('suggested or typed payer names continue only the active promise',()=>checkPayerDirectory({evaluate,waitFor,view,press,api}));
   await checkDocumentReview({evaluate,waitFor,key,view,api,motion});
   await checkSectionNavigation({command,evaluate,waitFor,view,press,click:clickControl,width,height});
 
