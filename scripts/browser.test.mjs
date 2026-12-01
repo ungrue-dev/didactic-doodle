@@ -158,6 +158,15 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const api=body=>evaluate('fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:'+JSON.stringify(JSON.stringify(body))+'}).then(async r=>{if(!r.ok)throw Error(await r.text());return r.json()})');
   await waitFor(ready);
   const activeChat=()=>evaluate('localStorage.getItem("vadarod.activeChat")');
+  const {identifier:observer}=await command('Page.addScriptToEvaluateOnNewDocument',{source:`
+    window.chatReservations=0;
+    const fetchForReservations=window.fetch.bind(window);
+    window.fetch=(url,options)=>{
+      if(url==='/api/chat' && options?.body && JSON.parse(options.body).action==='newChat')window.chatReservations++;
+      return fetchForReservations(url,options);
+    };`});
+  await reload();await waitFor(ready);
+  assert.equal(await evaluate('window.chatReservations'),0);
   const listChats=async()=>(await api({action:'listChats'})).chats;
   assert.equal(await activeChat(),null);
   for(const section of ['chats','overview','documents','overview','chats']){
@@ -169,8 +178,10 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await activeChat(),null);
   assert.deepEqual(await listChats(),[]);
   await view('overview');
+  assert.equal(await evaluate('window.chatReservations'),0);
   await reload();
   await waitFor(ready);
+  assert.equal(await evaluate('window.chatReservations'),0);
   assert.equal(await activeChat(),null);
   assert.deepEqual(await listChats(),[]);
   await evaluate(`document.querySelector('#msg').value=${JSON.stringify(archiveProbe)};document.querySelector('form').requestSubmit()`);
@@ -195,6 +206,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await evaluate("document.querySelector('#msg').value='баланс';document.querySelector('form').requestSubmit()");
   await waitFor('document.querySelectorAll("#log article").length===4 && !document.querySelector("form button").disabled');
   assert.equal(await activeChat(),firstChatId);
+  assert.equal(await evaluate('window.chatReservations'),1);
+  await command('Page.removeScriptToEvaluateOnNewDocument',{identifier:observer});
   await view('overview');
   await waitFor(ready);
   assert.equal(await activeChat(),null);
