@@ -255,3 +255,52 @@ test('correcting zero, negative and ambiguous amounts preserves the verified sou
   }
   assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
 });
+
+test('a currency clarification survives a transient bank directory failure without losing the source or amount',async t=>{
+  const serviceKey='s'.repeat(32),redis=fixtureRedis();t.after(redis.expire);
+  async function listen(server){
+    server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());return 'http://127.0.0.1:'+server.address().port;
+  }
+  const env={...redis.env,BANK_URL:await listen(bank({filename:':memory:',serviceKey,approvalKey:'a'.repeat(32),seed:()=>42})),
+    BANK_SERVICE_KEY:serviceKey,OPENROUTER_API_KEY:'local-test',SESSION_SECRET:'k'.repeat(32),SESSION_DB:':memory:'};
+  const writes=[];let failures=0,lookups=0;
+  const handler=makeHandler(env,async(url,o)=>{
+    if(url===redis.url)return redis.request(o);
+    const {origin,pathname}=new URL(url);
+    if(origin===env.BANK_URL){
+      if(pathname==='/v1/payees' && o.method==='GET'){
+        lookups++;
+        if(failures>0){failures--;return Response.json({error:'bank_storage_unavailable'},{status:503})}
+      }
+      if(o.method==='POST' && pathname!=='/v1/sessions')writes.push(pathname);
+      return fetch(url,o);
+    }
+    const {messages,tool_choice}=JSON.parse(o.body),tool=tool_choice?.function?.name;
+    if(tool){
+      const args=tool==='collect'?{mode:'update'}:{amountMinor:7500,currency:'BYN',accountId:'main',payeeId:'p1'};
+      return Response.json({choices:[{message:{tool_calls:[{id:'step',type:'function',function:{name:tool,arguments:JSON.stringify(args)}}]}}]});
+    }
+    const ready=messages.some(m=>m.content?.includes('pending_human_review'));
+    return Response.json({choices:[{message:{content:ready?'Черновик готов.':'Выберите получателя из списка.'}}]});
+  });
+  env.APP_ORIGIN=await listen(app(handler));
+  const cookies=new Map();
+  async function post(data){
+    const response=await fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{Origin:env.APP_ORIGIN,'Content-Type':'application/json',Cookie:[...cookies.values()].join('; ')},body:JSON.stringify(data)});
+    for(const header of response.headers.getSetCookie()){const pair=header.split(';')[0];cookies.set(pair.split('=')[0],pair)}
+    return [response.status,await response.json()];
+  }
+  const chatId=(await post({action:'newChat'}))[1].chat.id;
+  const ask=(message)=>post({action:'chat',chatId,requestId:randomUUID(),message});
+  assert.equal((await ask('Подготовь перевод с основного счёта'))[0],200);
+  assert.equal((await ask('75'))[0],200);
+  failures=1;lookups=0;
+  const [recovered,question]=await ask('в BYN');assert.equal(recovered,200);assert.equal(lookups,2);
+  assert.ok(question.payeeDirectory);assert.deepEqual(question.actionLog,['terms_incomplete','payees_read']);assert.deepEqual(writes,[]);
+  failures=2;lookups=0;
+  const [unavailable,notice]=await ask('в BYN');assert.equal(unavailable,503);assert.equal(notice.code,'bank_read_unavailable');assert.equal(lookups,2);assert.deepEqual(writes,[]);
+  failures=0;
+  const payee=question.payeeDirectory.payees.find(person=>person.id==='p1');
+  const [ok,review]=await ask('получателю '+payee.name);assert.equal(ok,200);
+  assert.deepEqual([review.draft?.payeeId,review.draft?.accountId,review.draft?.amountMinor],['p1','main',7500]);assert.deepEqual(writes,['/v1/drafts']);
+});

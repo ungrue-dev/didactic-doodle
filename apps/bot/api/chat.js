@@ -73,6 +73,7 @@ function completionCategory(status){
  if(status>=500)return 'upstream';
  return ({401:'auth',403:'auth',402:'credits',404:'route',429:'rate'})[status]||'rejected';
 }
+class PaymentDirectoryUnavailable extends Error {}
 class InsufficientFunds extends Error {
  constructor(detail,terms){
    super('insufficient_funds');
@@ -588,6 +589,17 @@ export function makeHandler(env=process.env, request=fetch){
    issue('vsession',tokens.seal({sid,kind:'session',until}),86400);
  }
  const bank=(path,payload,extra)=>bankRequest(path,payload===undefined?session.sessionToken:session.proposalToken,payload,extra);
+ async function paymentDirectory(){
+   async function read(resource){
+     for(let attempt=0;attempt<2;attempt++){
+       try{return await bank(resource)}catch(error){
+         const transient=error.bankStatus>=500 || error.bankStatus===408 || error.name==='TimeoutError' || error instanceof TypeError;
+         if(attempt || !transient || client.signal.aborted)throw new PaymentDirectoryUnavailable();
+       }
+     }
+   }
+   return Promise.all([read('accounts'),read('payees')]);
+ }
  if(refreshPayees){
    const save=await chatMemory(env,scopedRequest,sid+':'+body.chatId,session,timing);
    const checkpoint=await payeeHistory.payeeQuestion(body.chatId,body.questionId,conversationBinding(sid+':'+body.chatId));
@@ -896,7 +908,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  let writtenFields,writtenTerms;
  if(!counterparty && !collection && !repeating && !declinedRepeat && !body.selection && paymentOrder.test(body.message.trim()) && !explicitBatchRequest(body.message)){
-   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   const [{accounts},{payees}]=await paymentDirectory();
    writtenFields=writtenPaymentFields(body.message,accounts,payees);
    if(writtenFields && Object.keys(proposal).every(key=>writtenFields[key]!==undefined) &&
       accounts.some(a=>a.id===writtenFields.accountId && a.currency===writtenFields.currency)){
@@ -1095,7 +1107,7 @@ export function makeHandler(env=process.env, request=fetch){
      const {collection,...rest}=session;await remember(rest);active=null;transferUpdate=null;
      finish('terms_cleared');sealed=true;return {cleared:true};
    }
-   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   const [{accounts},{payees}]=await paymentDirectory();
    const resume=mode==='resume' && /^продолж(?:и|им)(?: этот)? перевод[.!]?$/iu.test(body.message.trim());
    const yes=mode==='update' && active?.confirmPayee && /^да[.!]?$/iu.test(body.message.trim());
    const options=amountChoices(accounts,payees);
@@ -1766,7 +1778,8 @@ export function makeHandler(env=process.env, request=fetch){
  check(Buffer.byteLength(content)<=4000);
  messages.push({role:'tool',tool_call_id:callId,content})}}
  return providerFailure('model_malformed',completionErrors.malformed);
- }catch(error){if(error instanceof MemoryUnavailable)return send(503,{code:'memory_unavailable',error:'Память диалога недоступна. Повторите поручение позже.'});
+ }catch(error){if(error instanceof PaymentDirectoryUnavailable)return send(503,{code:'bank_read_unavailable',error:'Не удалось получить счета или справочник получателей из банка. Повторите последнее сообщение.'});
+ if(error instanceof MemoryUnavailable)return send(503,{code:'memory_unavailable',error:'Память диалога недоступна. Повторите поручение позже.'});
  if(error instanceof MemoryChanged)return send(409,{code:'memory_changed',error:'Поступил другой ответ. Повторите уточнение.'});
  if(error.editCode==='promise_decided')return send(409,{code:'promise_decided',error:'Решение по этой карточке уже принято. Проверьте раздел «План-поступления».'});
  if(error.editCode==='draft_unavailable')return send(409,{code:error.editCode,error:'Эта версия уже закрыта, изменена или истекла.'});
