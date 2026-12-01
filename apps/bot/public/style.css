@@ -364,3 +364,18 @@ header nav svg{display:none}
 .answer-sections button {background:#f4f8f4;border:1px solid var(--line);border-radius:8px;color:#18553d;font-size:13px;font-weight:550;line-height:1.35;padding:6px 10px}
 .answer-sections button:hover {background:#e4efe6}
 @media(max-width:800px){.answer-sections button{min-height:44px}}
+
+.workspace-review {margin:.75rem 0;color:var(--muted)}
+.workspace-review button,.workspace-controls button {border:1px solid #a6c5af;background:#eff7ed;color:#16573b;font-size:14px;line-height:1.35;padding:9px 13px;border-radius:9px}
+.workspace-review [role=status] {display:block;font-size:13px;margin-top:3px}
+.workspace-settings {max-width:min(34rem,92vw);max-height:85dvh;overflow:auto}
+.workspace-settings h2 {margin-top:0;font-size:20px}
+.workspace-settings table {width:100%;border-collapse:collapse;font-size:13px;overflow-wrap:anywhere}
+.workspace-settings th,.workspace-settings td {text-align:start;border-bottom:1px solid var(--line);padding:8px 6px;vertical-align:top}
+.workspace-settings tbody th {font-weight:550;max-width:16rem}
+.workspace-controls {display:flex;flex-wrap:wrap;gap:8px}
+.workspace-controls [data-apply-review] {background:var(--green);color:white}
+@media(max-width:800px){
+  .workspace-review button,.workspace-controls button{min-height:44px}
+  body.viewing-forecast[data-page=overview] main:has(#intro[hidden]) .overview {display:block}
+}

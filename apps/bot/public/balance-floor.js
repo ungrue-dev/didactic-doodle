@@ -9,7 +9,7 @@ export function installBalanceFloor(post){
    amount.placeholder='Выключен';
  }
  function lock(locked){busy=locked;select.disabled=amount.disabled=save.disabled=locked||!accounts.length}
- panel.addEventListener('toggle',async()=>{
+ async function refresh(){
    if(!panel.open||busy)return;
    lock(true);status.textContent='Загрузка…';
    try{
@@ -18,7 +18,9 @@ export function installBalanceFloor(post){
      display();status.textContent='';
    }catch(e){accounts=[];status.textContent=e.message}
    finally{lock(false)}
- });
+ }
+ panel.addEventListener('toggle',refresh);
+ panel.addEventListener('floor-changed',refresh);
  select.addEventListener('change',()=>{display();status.textContent=''});
  save.addEventListener('click',async()=>{
    const account=accounts.find(a=>a.id===select.value);

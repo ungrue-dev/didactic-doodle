@@ -1,3 +1,5 @@
+import {renderWorkspaceReview} from './workspace-review.js';
+import {openDocument} from './documents.js';
 import {installDashboard} from './dashboard.js';
 import {installBalanceFloor,showFloorWarning} from './balance-floor.js';
 import {renderActionLog} from './action-log.js';
@@ -52,7 +54,7 @@ function showReceipt(dialog,receipt,draft){
  add(details,'summary','Реквизиты операции');
  show(details,{id:receipt.id,draftId:receipt.draftId,transaction:{id:tx.id,accountId:tx.accountId,payeeId:tx.payeeId,at:tx.at}});
 }
-function openReceipt(receipt,draft){const dialog=add(document.body,'dialog','');dialog.setAttribute('aria-label','Квитанция');showReceipt(dialog,receipt,draft);add(dialog,'button','Закрыть').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();dialog.showModal()}
+function openReceipt(receipt,draft,trigger){const dialog=add(document.body,'dialog','');dialog.setAttribute('aria-label','Квитанция');showReceipt(dialog,receipt,draft);add(dialog,'button','Закрыть').onclick=()=>dialog.close();dialog.onclose=()=>{dialog.remove();if(trigger?.isConnected)trigger.focus()};dialog.showModal()}
 function notifyIncome(tx){
  const notice=document.querySelector('#income-notice'),open=document.querySelector('#income-open');
  const amount=new Intl.NumberFormat('ru-RU',{style:'currency',currency:tx.currency}).format(tx.amountMinor/100);
@@ -212,9 +214,10 @@ const readSections=new Map([
  ['receipts_read','receipts'],['receipt_read','receipts'],
  ['balance_floors_read','floor']
 ]);
-function renderAssistantAnswer(row,text,events){
+function renderAssistantAnswer(row,text,events,review){
  markdown(row,text);
  renderActionLog(row,events);
+ renderWorkspaceReview(row,review,workspaceUI);
  if(!Array.isArray(events))return;
  const destinations=new Set(events.map(code=>readSections.get(code)).filter(Boolean));
  if(!destinations.size)return;
@@ -268,7 +271,7 @@ historyUI=installHistory({
    const lastDraftAnswer=messages.findLast(m=>m.actionLog?.includes('draft_created'));
    for(const message of messages){
      const row=add(log,'article','');row.className='archived';
-     if(message.role==='assistant')renderAssistantAnswer(row,message.text,message.actionLog);
+     if(message.role==='assistant')renderAssistantAnswer(row,message.text,message.actionLog,message.workspaceReview);
      else if(message.role==='notice'){serviceNotice(row,message.text);renderActionLog(row,message.actionLog)}
      else {row.textContent=message.text;row.classList.add('mine')}
      if(message===lastDraftAnswer)archivedPending(row,historyUI.id);
@@ -280,7 +283,38 @@ historyUI=installHistory({
  showError:notifyError
 });
 const refreshDashboard=installDashboard(post);
-const pendingChanged=installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,currentSection);
+const {openSection,pendingChanged}=installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,currentSection);
+const workspaceUI={
+ post,currentChat:()=>historyUI.id,
+ onApplied(kind){
+   if(kind==='balanceFloor')document.querySelector('#balance-floor').dispatchEvent(new Event('floor-changed'));
+   else if(kind==='taxUpdate')refreshDashboard();
+ },
+ async open(preview,trigger,active,actionTicket){
+   switch(preview.kind){
+     case 'document':return openDocument(preview.id,trigger);
+     case 'draft':return reviewDraft(preview.id,trigger);
+     case 'incoming':{
+       if(typeof actionTicket!=='string' || !actionTicket)throw Error('Не удалось проверить предложение поступления.');
+       return prepareIncoming(trigger,actionTicket);
+     }
+     case 'reviewPromise':return openSection('promises',preview);
+     case 'cashflow':return openSection('overview',preview);
+     case 'receipt':{
+       const incoming=preview.receipt?.direction==='incoming';
+       const view=incoming?'transactions':'receipts';
+       const res=await fetch('/api/activity?view='+view,{cache:'no-store'});
+       if(!res.ok)throw Error('Не удалось перечитать квитанцию.');
+       const data=await res.json();
+       const receipt=data[view].find(item=>item.id===preview.id);
+       if(!receipt || (incoming && (receipt.direction!=='incoming' || !receipt.eventKey)))throw Error('Квитанция больше недоступна.');
+       const tx=receipt.transaction||receipt;
+       if(active())openReceipt(receipt,{id:receipt.draftId,payeeId:tx.payeeId,payeeName:receipt.payeeName},trigger);
+       return;
+     }
+   }
+ }
+};
 function renderPromiseReview(line,review,chatId){
  const section=add(line,'section','');section.className='promise-review';
  add(section,'h3','Проверьте обещанное поступление');
@@ -351,7 +385,7 @@ async function submitChat(message,selection,sourceChat){
      const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{})});
      if(line.isConnected){
        if(d.source==='system'){serviceNotice(line,d.error);renderActionLog(line,d.actionLog)}
-       else{renderAssistantAnswer(line,d.message,d.actionLog);line.className='answer'}
+       else{renderAssistantAnswer(line,d.message,d.actionLog,d.workspaceReview);line.className='answer'}
        log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
        if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
        if(d.promiseReview)renderPromiseReview(line,d.promiseReview,chatId);
@@ -398,8 +432,8 @@ document.querySelector('[data-batch-example]').onclick=async event=>{
 };
 document.querySelectorAll('#intro nav button:not([data-batch-example])').forEach(b=>b.onclick=()=>{input.value=b.textContent;form.requestSubmit()});
 
-document.querySelector('#incoming').onclick=event=>{
- const trigger=event.currentTarget;
+document.querySelector('#incoming').onclick=event=>prepareIncoming(event.currentTarget);
+function prepareIncoming(trigger,reviewTicket){
  const existing=document.querySelector('#income-prompt');
  if(existing){existing.querySelector('button:not(:disabled)')?.focus();return}
  document.querySelector('#income-notice').hidden=true;
@@ -409,8 +443,8 @@ document.querySelector('#incoming').onclick=event=>{
  const actions=add(box,'div','');actions.className='income-actions';
  const yes=add(actions,'button','Сгенерировать'),no=add(actions,'button','Отклонить');
  yes.dataset.action='generate';yes.disabled=true;
- const status=add(box,'div','Подготавливаю…');status.setAttribute('role','status');
- let ticket;
+ const status=add(box,'div',reviewTicket?'':'Подготавливаю…');status.setAttribute('role','status');
+ let ticket=reviewTicket;
  function close(){
    const restore=box.contains(document.activeElement)||document.activeElement===document.body;
    box.close();box.remove();
@@ -439,7 +473,7 @@ document.querySelector('#incoming').onclick=event=>{
      yes.textContent='Повторить зачисление';yes.disabled=no.disabled=false;yes.focus();
    }finally{box.removeAttribute('aria-busy')}
  };
- box.showModal();no.focus();prepare();
-};
+ box.showModal();no.focus();if(ticket)yes.disabled=false;else prepare();
+}
 
 installBalanceFloor(post);

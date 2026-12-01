@@ -55,12 +55,13 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,
   if(pendingChannel)pendingChannel.onmessage=refreshPending;
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshPending()});
   window.addEventListener('pageshow',event=>{if(event.persisted)refreshPending()});
-  async function select(view,focus=true){
+  async function select(view,focus=true,review){
     clearTimeout(expiryTimer);
     const changed = view !== activeView;
     const newVisit = view === 'overview' && changed;
     activeView = view;
     document.body.dataset.page = view;
+    document.body.classList.toggle('viewing-forecast',view==='overview' && review?.kind==='cashflow');
     currentSection(view);
     if(changed)document.querySelector('main').scrollTop=0;
     const hash = '#' + view;
@@ -79,9 +80,10 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,
     if(!matchMedia('(prefers-reduced-motion: reduce)').matches)entrance=surface.animate([{opacity:.65},{opacity:1}],{duration:180,easing:'ease-out'});
     panel.replaceChildren();
     if(chat){
-      if(newVisit){refreshDashboard();await historyUI.newDashboard();}
+      if(newVisit){refreshDashboard(review);await historyUI.newDashboard();}
+      else if(view==='overview' && review?.kind==='cashflow')refreshDashboard(review);
       else if(view==='chat')await historyUI.restoreChat();
-      if(focus && current===version){
+      if(focus && current===version && review?.kind!=='cashflow'){
         if(matchMedia('(max-width:800px)').matches){
           const title=document.querySelector(view==='overview'?'#overview-title':'.assistant-title');
           title.tabIndex=-1;title.focus({preventScroll:true});
@@ -93,7 +95,7 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,
     if(view==='documents'){await renderDocuments(panel);return}
     if(view==='promises'){
       if(focus){panel.tabIndex=-1;panel.focus({preventScroll:true})}
-      await renderPromises(panel);return;
+      await renderPromises(panel,review);return;
     }
     const title=element(panel,'h1',tabs.find(b=>b.dataset.view===view).textContent);
     title.tabIndex=-1;if(focus)title.focus();
@@ -172,7 +174,7 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,
   const route=()=>tabs.find(tab=>tab.dataset.view===location.hash.slice(1))?.dataset.view || 'overview';
   window.addEventListener('hashchange',()=>select(route(),false));
   select(route(),false);
-  return ()=>{refreshPending();pendingChannel?.postMessage('refresh')};
+  return {openSection:(view,review)=>select(view,true,review),pendingChanged(){refreshPending();pendingChannel?.postMessage('refresh')}};
 }
 
 export function installHistory({post,activate,blocked,showError}){
