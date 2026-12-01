@@ -25,7 +25,9 @@ export function inaccurateClarification(text,collection,directory){
  if(/(?:обещание|карточк[ауи]|поступление)\s+(?:успешно\s+)?(?:зарегистрирован|записан|сохранен|сохранён|создан|готов)|(?:записал|зарегистрировал|сохранил|создал)\w*\s+(?:ваше\s+)?(?:обещание|карточку)|нажмите\s+[«"„“]?(?:записать обещание|подтвердить)/iu.test(text))return true;
  if(collection.missing.length===1 && !collection.ambiguous.length && collection.missing[0]==='payer'){
    const questions=text.split(/[.!?;\n]+/u);
-   return !(directory?.requested && /спис[оа]к|вариант|выбер/iu.test(text)) && !/(?:кто|кого|кем|плательщик|названи|компани|клиент|контрагент|должник|имя|фамили)/iu.test(text) ||
+   const suggestsChoice=directory?.requested && /спис[оа]к|вариант|выбер/iu.test(text);
+   const asksPayer=/(?:кто|кого|кем|плательщик|названи|компани|клиент|контрагент|должник|имя|фамили)/iu.test(text);
+   return !(suggestsChoice || asksPayer) ||
      questions.some(part=>/(?:какую сумму|сколько|в какой валюте|укажите (?:сумму|дату|валюту)|когда (?:ожида|долж|оплат))/iu.test(part));
  }
  return false;

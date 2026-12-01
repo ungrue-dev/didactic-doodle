@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {randomBytes,randomUUID} from 'node:crypto'
 import {once} from 'node:events'
 import {bank} from './bank.mjs'
+import {knownPromisePayers} from './promises.mjs'
 
 test('SQLite HTTP promise reconciliation and exact incoming totals',async t=>{
   const serviceKey=randomBytes(32).toString('hex')
@@ -72,4 +73,15 @@ test('Russian dates use the Minsk calendar year and reject impossible dates',asy
   assert.equal(date('31 декабря','2026-12-31T21:00:00Z'),'2027-12-31')
   assert.equal(date('1 января','2026-12-31T21:00:00Z'),'2027-01-01')
   assert.equal(date('29 февраля','2027-12-31T21:00:00Z'),'2028-02-29')
+})
+
+test('payer suggestions use saved names, posted income and recorded promises, with no ledger details',()=>{
+  const now=Date.parse('2026-12-01T10:00:00Z')
+  const names=['ЛЁН','Только расходы','Поступит завтра','Возвращено','Мост']
+  const rows=names.map((name,i)=>({name,id:'p'+i}))
+  const tx=(i,direction,status,at=now)=>({payeeId:rows[i].id,direction,status,at:new Date(at).toISOString()})
+  const state={counterparties:[{name:'Лён'}],promises:{a:{payer:'Клиент'},b:{payer:'лён'}},payees:rows,
+    tx:[tx(0,'incoming','posted'),tx(1,'outgoing','posted'),tx(2,'incoming','posted',now+1),tx(3,'incoming','reversed'),tx(4,'incoming')]}
+  assert.deepEqual(knownPromisePayers(state,now),{payers:[{name:'Клиент'},{name:'Лён'},{name:'Мост'}]})
+  assert.deepEqual(knownPromisePayers({payees:[],tx:[]},now),{payers:[]})
 })
