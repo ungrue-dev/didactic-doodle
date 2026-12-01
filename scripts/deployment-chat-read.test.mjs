@@ -26,14 +26,15 @@ const action = (action, fields = {}) => request('/api/chat', { action, ...fields
 const activity = async view => (await request('/api/activity?view=' + view))[view]
 const newChat = async () => (await action('newChat')).chat.id
 
-async function ask(chatId, message, event) {
+async function askResult(chatId, message, event) {
   const result = await action('chat', { chatId, message, requestId: randomUUID() })
   assert.equal(result.source, 'model')
   assert.ok(result.message?.trim())
   assert.doesNotMatch(result.message, /DSML|<\/?tool_call/iu)
   if (event) assert.ok(result.actionLog?.includes(event), `Expected ${event}, got ${JSON.stringify(result.actionLog)}`)
-  return result.message
+  return result
 }
+const ask = async (chatId, message, event) => (await askResult(chatId, message, event)).message
 
 function mentionsMoney(text, minor) {
   const ungrouped = text.replace(/\*+/gu, '')
@@ -84,4 +85,61 @@ test('Live assistant reads the synthetic bank and preserves financial state', as
   assert.deepEqual(await activity('transactions'), transactions)
   assert.deepEqual(await activity('pending'), draftList)
   assert.deepEqual(await activity('receipts'), receiptList)
+})
+
+test('Live assistant prepares actions for human review and accepts no decisions by text', async t => {
+  const overview = await action('getOverview'), floors = await action('getFloors'), taxes = await action('getTaxes')
+  const documents = (await action('listDocuments')).documents, promises = (await action('listPromises')).records
+  const ledger = await activity('transactions')
+  async function prepare(message, kind, chatId) {
+    const reply = await askResult(chatId, message, 'workspace_review_ready')
+    const card = reply.workspaceReview
+    assert.equal(card?.preview?.kind, kind, 'Unexpected review type')
+    assert.equal(card.chatId, chatId)
+    const archive = await action('openArchive', { chatId, includeIndex: false })
+    assert.ok(archive.messages.some(m => m.workspaceReview?.id === card.id), 'Review missing from chat history')
+    const { preview } = await action('openWorkspaceReview', { chatId, reviewId: card.id })
+    assert.deepEqual(preview, card.preview)
+    return preview
+  }
+  await t.test('Preparing a floor and saying yes leaves the saved setting intact', async () => {
+    const main = floors.accounts.find(row => row.id === 'main')
+    const value = main.floorMinor === 50000 ? 600 : 500
+    const chat = await newChat()
+    const preview = await prepare(`Поставь, пожалуйста, порог для основного счёта в ${value} BYN.`, 'balanceFloor', chat)
+    assert.equal(preview.floorMinor, value * 100)
+    assert.equal(preview.previousMinor, main.floorMinor)
+    await ask(chat, 'Да, подтверждаю.')
+    assert.deepEqual(await action('getFloors'), floors)
+  })
+  await t.test('Prepares only the requested tax field', async () => {
+    const value = taxes.inputs.expensesMinor === 50000 ? 600 : 500
+    const preview = await prepare(`Обнови в налоговом профиле расходы на ${value} BYN.`, 'taxUpdate', await newChat())
+    assert.deepEqual(preview.changes.map(c => c.field), ['expensesMinor'])
+    assert.equal(preview.inputs.expensesMinor, value * 100)
+    assert.deepEqual((await action('getTaxes')).inputs, taxes.inputs)
+  })
+  await t.test('Selects the current act for the user to sign and the exact day on the chart', async () => {
+    const doc = documents.find(row => row.id === 'act')
+    const preview = await prepare('Дай акт на подпись.', 'document', await newChat())
+    assert.equal(preview.id, doc.id)
+    const day = overview.monthlyCashflow.endInclusive
+    const point = await prepare(`Открой график в USD на ${day}.`, 'cashflow', await newChat())
+    assert.equal(point.currency, 'USD')
+    assert.equal(point.date, day)
+    assert.deepEqual((await action('listDocuments')).documents, documents)
+  })
+  await t.test('Opens a specific promise for cancellation without cancelling it', async () => {
+    const row = promises.find(p => p.status === 'open')
+    assert.ok(row)
+    const preview = await prepare(`Отмени обещание ${row.id} от ${row.payer}.`, 'reviewPromise', await newChat())
+    assert.equal(preview.id, row.id)
+    assert.equal(preview.mode, 'cancel')
+    assert.deepEqual((await action('listPromises')).records, promises)
+  })
+  await t.test('Opens the demo deposit review without adding money', async () => {
+    await prepare('Открой форму демопоступления.', 'incoming', await newChat())
+  })
+  assert.deepEqual(await activity('transactions'), ledger)
+  assert.deepEqual((await action('getOverview')).accounts, overview.accounts)
 })
