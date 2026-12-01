@@ -9,7 +9,9 @@ import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
 import {batchCount,commonBatchReply,explicitBatchRequest,batchRows,completeRowQuotes,batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
 import {documentAction,validDocumentRequest,humanDocumentAction} from '../business-documents.js';
-import {promiseAction,promiseRequest,verifiedPromise,promiseRead} from '../promised-incoming.js';
+import {classifyIntent} from '../jev-intent.js';
+import {collectionPrompt,clarificationQuestion,inaccurateClarification} from '../promise-collection.js';
+import {promiseAction,promiseRequest,promiseEvidence,verifiedPromise,promiseRead} from '../promised-incoming.js';
 import {agentActions,readTool} from '../agent-actions.js';
 import {archiveText} from '../conversation-text.js';
 import {actionLogFields} from '../public/action-log.js';
@@ -247,7 +249,7 @@ export function makeHandler(env=process.env, request=fetch){
  let timing;
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
  let record,archiveOwner,reviewChat,workspaceReview;
- let conversation=[],promiseInputs=[],paymentTrail=[],lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
+ let conversation=[],promiseInputs=[],priorPromiseBinding,promiseBinding,paymentTrail=[],lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
  const actions=agentActions();
  const send=async(status,data)=>{
    if(data.error)data={...data,source:'system'};
@@ -358,10 +360,10 @@ export function makeHandler(env=process.env, request=fetch){
      if(accepted===-1)return send(404,{error:'Чат не найден.'});
      if(accepted===-2)return send(409,{code:'request_changed',error:'С этим идентификатором уже принято другое сообщение.'});
      if(accepted===0)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
-     record=response=>history.append(body.chatId,requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide);
+     record=response=>history.append(body.chatId,requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide,promiseBinding);
      const window=await history.conversation(body.chatId,requestId,body.message);
      if(!window)return send(404,{error:'Чат не найден.'});
-     conversation=window.messages;promiseInputs=window.promiseInputs;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;lastReview=window.lastReview;lastReviewGuide=window.lastReviewGuide;reference=window.reference;
+     conversation=window.messages;promiseInputs=window.promiseInputs;priorPromiseBinding=window.promiseBinding;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;lastReview=window.lastReview;lastReviewGuide=window.lastReviewGuide;reference=window.reference;
 
    }
  }
@@ -588,10 +590,28 @@ export function makeHandler(env=process.env, request=fetch){
    delete active.recipientHint;delete active.confirmPayee;
 
  }
- if(!body.chatId && session.promiseInputs)conversation=session.promiseInputs.map(content=>({role:'user',content}));
- const promiseEvidence=[...(body.chatId?promiseInputs:session.promiseInputs||[]),body.message].slice(-8);
+ const priorPromise=body.chatId?(priorPromiseBinding===binding?promiseInputs:[]):session.promiseInputs||[];
+ if(!body.chatId && priorPromise.length)conversation=priorPromise.map(content=>({role:'user',content}));
+ const newPromise=!command && !body.selection && promiseEvidence([body.message]);
+ const promiseMessages=[...(newPromise?[]:priorPromise),body.message];
+ let collection=!command && !body.selection && (newPromise || (priorPromise.length?promiseEvidence(promiseMessages):null));
+ let promiseToday;
+ if(collection){
+   // Resolve yearless and relative dates against the actual bank's calendar.
+   ({date:promiseToday}=await bank('promise-reviews?date='+encodeURIComponent('сегодня')));
+   check(typeof promiseToday==='string' && /^\d{4}-\d{2}-\d{2}$/u.test(promiseToday));
+   collection=promiseEvidence(promiseMessages,promiseToday);
+ }
+ const jev=await classifyIntent({env,request,key,message:body.message,
+   context:priorPromise.length && active?'both':priorPromise.length?'promise':active?'payment':'none',signal:client.signal,timing});
+ async function rememberPromise(){
+   if(body.chatId || (!collection && !session.promiseInputs))return;
+   const pending=collection && !promiseReview?promiseMessages.map(s=>archiveText(s,'user').slice(0,240)).slice(-4):undefined;
+   await remember({...session,promiseInputs:pending});
+ }
+ if(newPromise && session.repeatChoice)await remember({...session,repeatChoice:undefined});
  const pending=session.repeatChoice;
- const choice=!command && !body.selection && pending && (!pending.answered || (body.requestId && pending.answered===body.requestId)) ? pending : undefined;
+ const choice=!collection && !command && !body.selection && pending && (!pending.answered || (body.requestId && pending.answered===body.requestId)) ? pending : undefined;
  const repeating=Boolean(command || choice);
  const selector=command?.[1]?.trim() ?? choice?.selector ?? '';
  let repeatStep=repeating?'transactions':undefined, selected, nextChoice;
@@ -603,18 +623,18 @@ export function makeHandler(env=process.env, request=fetch){
    return {result:repeatSelection(transactions,payees,selector,choice,body.message),payees};
  }
  let writtenTerms;
- if(!repeating && !body.selection && paymentOrder.test(body.message.trim()) && /получателю\s/iu.test(body.message) && [...body.message.matchAll(monetaryTerm)].length===1){
+ if(!collection && !repeating && !body.selection && paymentOrder.test(body.message.trim()) && /получателю\s/iu.test(body.message) && [...body.message.matchAll(monetaryTerm)].length===1){
    const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
    writtenTerms=fullPaymentTerms(body.message,accounts,payees);
    if(writtenTerms)active={...writtenTerms,key:body.requestId||randomUUID()};
  }
  const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. При просьбе об оплате без получателя вызови payees с offerSelection:true и попроси выбрать из показанного справочника. После выбора используй точный ID. Используй только справочник и не запрашивай реквизиты. Для одного платежа с полными условиями используй propose. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики. Для списка обещанных поступлений вызови promises. Для прогноза поступлений за неделю или месяц вызови incomeForecast. По заявлению об обещании поступления уточни отсутствующие сведения, после чего вызови registerPromise для подготовки карточки. Обещание регистрирует только человек отдельным нажатием «Записать обещание». Даже после слова «да» в чате не заявляй о регистрации и не записывай обещание. Дата регистрации берётся из слов пользователя. При вопросах о данных не изменяй их. Формулируй итог по фактическим результатам своими словами. Коды validation и статусы объясняй по-русски. draft_status_unknown означает, что результат не удалось проверить; not_submitted означает, что запрос не отправлялся.'},...conversation,{role:'system',content:JSON.stringify({selectedPayee:selectedPayee?{id:selectedPayee.id,name:selectedPayee.name}:undefined,ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
  const unresolvedBatch=session.batchEvidence;
- const savedBatch=unresolvedBatch && (!unresolvedBatch.answered || unresolvedBatch.answered===body.requestId)?unresolvedBatch:null;
+ const savedBatch=!collection && unresolvedBatch && (!unresolvedBatch.answered || unresolvedBatch.answered===body.requestId)?unresolvedBatch:null;
  if(savedBatch)messages.splice(-1,0,{role:'system',content:JSON.stringify({batchAwaitingDetails:{item:savedBatch.item,quotes:savedBatch.spans.map(([start,length])=>savedBatch.text.slice(start,start+length))}})});
  const commonFollow=savedBatch && commonBatchReply(savedBatch,body.message);
  const batchText=commonFollow?savedBatch.text+'\n'+body.message:body.message;
- const needsBatch=!repeating && !body.selection && Boolean(commonFollow || explicitBatchRequest(body.message));
+ const needsBatch=!collection && !repeating && !body.selection && Boolean(commonFollow || explicitBatchRequest(body.message));
  const requestedCount=needsBatch?batchCount(batchText):0;
  const batchOverLimit=requestedCount>8;
  let batchDirectory;
@@ -638,8 +658,16 @@ export function makeHandler(env=process.env, request=fetch){
  const destinationChoice=offeredDestination?.until>Date.now() && isDestinationChoiceReply(body.message,offeredDestination)
    ?{kind:offeredDestination.kind,ids:offeredDestination.ids,...(offeredDestination.kind==='cashflow'?{date:offeredDestination.date}:{})}:undefined;
  if(offeredDestination || (previousDocument && !readReference))await remember({...session,destinationChoice:undefined,lastReadDocument:readReference?previousDocument:undefined});
- const reviewRoute=referringToDocument?{name:'reviewDestination',kind:'document'}:destinationChoice?{name:'reviewDestination',kind:destinationChoice.kind}:requestedWorkspaceReview(body.message);
- if(reviewRoute)messages.splice(-1,0,{role:'system',content:JSON.stringify({
+ let reviewRoute=referringToDocument?{name:'reviewDestination',kind:'document'}:destinationChoice?{name:'reviewDestination',kind:destinationChoice.kind}:requestedWorkspaceReview(body.message);
+ if(reviewRoute?.name==='registerPromise')reviewRoute=undefined;
+ if(reviewRoute)collection=null;
+ if(collection){
+   if(collection.complete)reviewRoute={name:'registerPromise'};
+   messages.splice(-1,0,{role:'system',content:JSON.stringify(collectionPrompt(collection))});
+   if(!collection.complete)promiseBinding=binding;
+ }
+
+ if(reviewRoute && reviewRoute.name!=='registerPromise')messages.splice(-1,0,{role:'system',content:JSON.stringify({
    requestedTool:reviewRoute.name,kind:reviewRoute.kind,offeredChoice:destinationChoice,
    ...(referringToDocument?{previouslyReadDocumentId:readReference?.lastReadId??null,
      reviewInstructions:'Запрошен только переход к форме просмотра и подписи. Используй kind=document. Если ID неизвестен, опусти id: банк вернёт варианты. Подписывает исключительно пользователь.'}:{}),
@@ -657,7 +685,7 @@ export function makeHandler(env=process.env, request=fetch){
  });
  messages[0].content+=' Для нескольких отдельных платежей используй proposeBatch одним вызовом со всеми строками. Для каждой укажи quote из requestedRows или её дословный фрагмент с суммой. Общие реквизиты могут быть названы один раз. Сверь ID по справочнику. Сумма после «по» относится ко всем только при явном общем условии. При неизвестных полях опусти их и вызови proposeBatch со всеми строками. По результату проверки уточни номер строки и недостающие сведения. Для короткого уточнения по batchAwaitingDetails повтори все исходные quote и добавь к аргументам строки уточнённые поля. Каждый черновик подтверждается отдельно.';
  if(repeating)messages.splice(-1,0,{role:'system',content:'Пользователь повторяет проведённый исходящий платёж. Вызови transactions без фильтра. Для selected вызови transactionReference в режиме repeat с указанными ID, затем при sufficient вызови propose с точными verifiedTerms. При clarify_once задай один вопрос и перечисли варианты по порядку с номерами и ID. При unresolved, no_matching_payment, history_changed или недоступных условиях объясни результат без нового вопроса. Сообщай о черновике только после pending_human_review. Формулируй ответ своими словами.'});
- let collectedThisTurn=Boolean(writtenTerms), cards=[], sealed=batchOverLimit, checkedRecipient, accountRows;
+ let collectedThisTurn=Boolean(writtenTerms), cards=[], sealed=batchOverLimit || Boolean(collection && !collection.complete), checkedRecipient, accountRows;
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
  let paymentReport;
  let paymentIssue=batchOverLimit?localPaymentIssue({validation:'batch_limit'}):null;
@@ -679,14 +707,14 @@ export function makeHandler(env=process.env, request=fetch){
  const standaloneName=shortName(body.message);
  const fragment=continuationSlots(body.message,null,[]);
  const barePayment=!repeating && !body.selection && /^(?:оплати|переведи деньги|подготовь плат[её]ж)[.!]?$/iu.test(body.message.trim());
- const collecting=!repeating && !body.selection && Boolean(
+ const collecting=!collection && !repeating && !body.selection && Boolean(
    (active && fragment) || standaloneName && !standaloneName.suffix && categoryForms[words(body.message)]
  );
  let expectedTool=reviewRoute?.name || (needsBatch && !batchOverLimit?'proposeBatch':writtenTerms?'propose':collecting?'collect':undefined);
  let correctedDraftAmounts=false, rejectedPaymentNarration;
- let needsDirectory=Boolean(barePayment && body.chatId);
- let decision, retriedNarration=false;
- if(lastReview && !repeating && /^(?:да|(?:да[, ]+)?(?:подтверди(?:те)?|подтверждаю)(?:\s+(?:(?:этот|это)\s+)?(?:плат[её]ж|перевод|обещание))?)[.!]?$/iu.test(body.message.trim())){
+ let needsDirectory=Boolean(!collection && barePayment && body.chatId);
+ let decision, retriedNarration=false, retriedPromise=false;
+ if(lastReview && !collection && !repeating && /^(?:да|(?:да[, ]+)?(?:подтверди(?:те)?|подтверждаю)(?:\s+(?:(?:этот|это)\s+)?(?:плат[её]ж|перевод|обещание))?)[.!]?$/iu.test(body.message.trim())){
    reviewReminder=lastReview;
    if(lastReview==='payment'){
      const finish=actions.begin('status_unknown');
@@ -709,14 +737,15 @@ export function makeHandler(env=process.env, request=fetch){
  let m,category='network';
  const requestedTool=repeatStep && repeatStep!=='done'?repeatStep:expectedTool || (needsDirectory?'payees':undefined);
  const toolChoice=requestedTool?{type:'function',function:{name:requestedTool}}:(sealed || round===4 || repeating)?'none':undefined;
- const facts=actionFacts({directory,selectedPayee,promiseReview,cards,decision,active,accountChoices});
+ const facts=collection && !collection.complete?null:actionFacts({directory,selectedPayee,promiseReview,cards,decision,active,accountChoices});
  const roundStarted=performance.now();
  let finishModel;
  try{
    const finalContext=toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards):messages;
    const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать получателя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')}:m):messages;
    const rules=decision?.kind==='workspaceDecision'?proposalInstructions:narrationRules(facts);
-   const instructions=[facts && rules+' '+JSON.stringify(facts),(paymentIssue || rejectedPaymentNarration) && issueRules+' '+JSON.stringify(paymentIssue || rejectedPaymentNarration),rejectedPaymentNarration && 'Исправь предыдущую формулировку по этим проверенным фактам.'].filter(Boolean);
+   const hint=jev.status==='ok'?'Предполагаемая тема по классификатору JeV: '+jev.intent+'. Проверенные поля и фактические результаты инструментов имеют приоритет.':null;
+   const instructions=[hint,facts && rules+' '+JSON.stringify(facts),(paymentIssue || rejectedPaymentNarration) && issueRules+' '+JSON.stringify(paymentIssue || rejectedPaymentNarration),rejectedPaymentNarration && 'Исправь предыдущую формулировку по этим проверенным фактам.'].filter(Boolean);
    const grounded=instructions.length?requestMessages.map((m,i)=>i===0?{...m,content:m.content+' '+instructions.join(' ')}:m):requestMessages;
    const availableTools=referringToDocument && requestedTool==='reviewDestination'?[documentReferenceTool(readReference?.lastReadId)]:
      reviewRoute && requestedTool===reviewRoute.name?tools.filter(t=>t.function.name===requestedTool):tools;
@@ -752,6 +781,16 @@ export function makeHandler(env=process.env, request=fetch){
    }
    else if(category==='malformed' && error instanceof TypeError)category='network';
    return providerFailure('model_'+category,completionErrors[category]);
+ }
+ if(collection && !collection.complete &&
+    (m.tool_calls?.length || !m.content?.trim() || inaccurateClarification(m.content,collection) || /<\s*\|\s*DSML/iu.test(m.content))){
+   if(retriedPromise || round>=4){
+     await rememberPromise();
+     return send(200,{source:'system',code:'promise_clarification',error:clarificationQuestion(collection)});
+   }
+   retriedPromise=true;
+   messages.push({role:'system',content:'Ответь обычным текстом. '+clarificationQuestion(collection)});
+   continue;
  }
  // DeepSeek may emit its internal tool format in visible content. Never replay or dispatch it.
  const visible=typeof m.content==='string'?m.content.normalize('NFKC').replace(/&lt;/gi,'<'):'';
@@ -804,10 +843,8 @@ export function makeHandler(env=process.env, request=fetch){
      await remember({...session,lastReadDocument:{id,revision,bankSessionId:session.sessionId,until:Date.now()+120000}});
    }
    const answer=canonicalCardLabels(m.content.trim(),facts).slice(0,2400);
-   if(!body.chatId && (session.promiseInputs || /обещ/iu.test(body.message))){
-     await remember({...session,promiseInputs:promiseReview?undefined:promiseEvidence.map(s=>archiveText(s,'user').slice(0,240)).slice(-4)});
-   }
-   if(!repeating && !cards.length && active){
+   await rememberPromise();
+   if(!collection && !repeating && !cards.length && active){
      const display=checkedRecipient && words(answer).includes(words(checkedRecipient.name));
      const amount=active.amountMinor && String(active.amountMinor/100)+' '+active.currency;
      const asks=display && amount && answer.endsWith('?') && answer.split('?').length===2 && answer.includes(amount);
@@ -916,7 +953,7 @@ export function makeHandler(env=process.env, request=fetch){
    const c=calls[0];
    if(expectedTool==='registerPromise'){expectedTool=undefined;sealed=true}
    let result;
-   const terms=verifiedPromise(c.args,promiseEvidence);
+   const terms=collection?.complete?verifiedPromise(c.args,promiseMessages,promiseToday):null;
    if(!terms){result={registered:false,validation:'promise_terms_unverified',requiredFields:['payer','amountMinor','currency','date']}}
    else{
      const [{date},directory]=await Promise.all([bank('promise-reviews?date='+encodeURIComponent(terms.date)),terms.accountId?bank('accounts'):null]);
@@ -926,7 +963,7 @@ export function makeHandler(env=process.env, request=fetch){
      else{
        const reviewed={...terms,date};
        const ticket=tokens.seal({kind:'promise',sid,key:body.requestId||randomUUID(),terms:reviewed,until:Date.now()+300000});
-       promiseReview={terms:reviewed,ticket,...(account?{accountName:account.name}:{})};sealed=true;
+       promiseBinding=undefined;promiseReview={terms:reviewed,ticket,...(account?{accountName:account.name}:{})};sealed=true;
        actions.events.push('promise_preview');
        result={status:'awaiting_human_decision',registered:false,payer:terms.payer,amount:(terms.amountMinor/100).toFixed(2)+' '+terms.currency,date,credited:false,...(account?{accountId:account.id,accountName:account.name}:{})};
      }

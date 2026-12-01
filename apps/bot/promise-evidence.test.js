@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {promiseEvidence as evidence,verifiedPromise} from './promised-incoming.js';
+const today='2026-12-01';
+const full={payer:'Ромашка',amountMinor:10000,currency:'BYN',date:'12 декабря'};
+test('collects separately named payer, Belarusian currency, amount and Minsk calendar date',()=>{
+  for(const amount of ['100 бун','100 БУН','100бун','100 BYN','100 в бунах','100 белорусских рублей']){
+    const inputs=['Создай обещание на '+amount+' 12 декабря','Ромашка'];
+    assert.deepEqual(evidence(inputs,today),{terms:full,ambiguous:[],missing:[],complete:true});
+    assert.deepEqual(verifiedPromise({...full,date:'2026-12-12'},inputs,today),full);
+    assert.equal(verifiedPromise({...full,date:'2026-11-12'},inputs,today),null);
+  }
+  assert.deepEqual(evidence(['Мне обещали 100','в бунах','12 декабря','Ромашка'],today).terms,full);
+  assert.deepEqual(evidence(['ООО «12 декабря» обещало 100 BYN'],today).missing,['date']);
+  assert.equal(evidence(['Ромашка обещала 100 BYN завтра','Посоветуй книги к 13 декабря'],today),null);
+  const quotes=['Создай обещание на 100 бун 12 декабря','ООО „Лён“'];
+  assert.equal(evidence(quotes,today).terms.payer,'ООО „Лён“');
+  for(const payer of ['ООО «Лён»','ООО "Лён"','Лён'])assert.equal(verifiedPromise({...full,payer},quotes,today).payer,'ООО „Лён“');
+  assert.deepEqual(evidence(['Мне обещал Сергей 100 BYN 12 декабря'],today).terms,{...full,payer:'Сергей'});
+  assert.deepEqual(evidence(['Обещали 100 бун 12 декабря','ООО «Север»'],today).terms,{...full,payer:'ООО «Север»'});
+});
+test('later explicit corrections replace a slot and lose any authority for the old value',()=>{
+  const trail=['Ромашка обещала 100 BYN завтра','Нет, 150,50 бун','Поправка: 19 декабря'];
+  const terms={...full,amountMinor:15050,date:'19 декабря'};
+  assert.deepEqual(evidence(trail,today).terms,terms);
+  assert.equal(verifiedPromise({...terms,date:'завтра'},trail,today),null);
+  assert.equal(verifiedPromise({...terms,amountMinor:10000},trail,today),null);
+  assert.deepEqual(verifiedPromise({...terms,date:'2026-12-19'},trail,today),terms);
+  assert.equal(evidence([...trail,'не 150, а 125 BYN'],today).terms.amountMinor,12500);
+  assert.equal(evidence([...trail,'исправь плательщика на Вектор'],today).terms.payer,'Вектор');
+  assert.deepEqual(evidence([...trail,'Клиент Мост обещал оплатить'],today).terms,{payer:'Мост'});
+});
+test('invalid, alternative, unrelated and unverified terms never produce a complete proposal',()=>{
+  const first='Обещали 100 бун 12 декабря';
+  assert.deepEqual(evidence([first],today).missing,['payer']);
+  for(const text of ['да','Как дела?','Оплати 200 BYN','Какие документы ждут подписи?','Покажи операции','привет','отмена','спасибо','покажи счета']){
+    assert.equal(evidence([first,text],today),null,text);
+  }
+  for(const [text,field] of [['-100 BYN','amountMinor'],['0 BYN','amountMinor'],['100,001 BYN','amountMinor'],['100 или 200 BYN','amountMinor'],
+    ['100 EUR','currency'],['100 BYN или USD','currency'],['31 февраля','date'],['12 декабря 26','date'],['12 декабря или 15 декабря','date']]){
+    const state=evidence(['Ромашка обещала 100 BYN завтра',text],today);
+    assert.equal(state.complete,false,text);assert.ok(state.ambiguous.includes(field),text);
+  }
+  assert.equal(verifiedPromise({...full,payer:'машк'},['Ромашка обещала 100 BYN 12 декабря'],today),null);
+  assert.equal(evidence(['Клиент обещал оплатить 100 BYN завтра'],today).terms.payer,undefined);
+});
+test('day and month follow the next matching Minsk date, with explicit leap-year checks',()=>{
+  const trail=['Ромашка обещала 100 BYN 12 декабря'];
+  assert.ok(verifiedPromise({...full,date:'2027-12-12'},trail,'2026-12-13'));
+  assert.ok(verifiedPromise({...full,date:'2026-12-12'},trail,'2026-12-12'));
+  assert.equal(evidence(['Ромашка обещала 100 BYN 29 февраля'],'2025-12-31').complete,false);
+  assert.ok(verifiedPromise({...full,date:'2028-02-29'},['Ромашка обещала 100 BYN 29 февраля 2028 года'],today));
+});

@@ -2,17 +2,28 @@ import {accountCatalog, resolvePromiseAccount} from './forecast-accounts.mjs';
 import {randomUUID} from 'node:crypto';
 const formatter=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Minsk',year:'numeric',month:'2-digit',day:'2-digit'});
 const day=86400000;
+const months='января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(' ');
+function validIsoDate(iso){
+  const time=epoch(iso);
+  return Number.isFinite(time) && dateOf(time)===iso?iso:null;
+}
 const dateOf=ms=>new Date(ms).toISOString().slice(0,10);
 const epoch=date=>Date.parse(date+'T00:00:00Z');
 function requireValue(ok,status,code){if(!ok)throw Object.assign(new Error(code),{status})}
 export function dueDate(input,now){
   if(typeof input!=='string')return null;
-  const value=input.trim().toLowerCase(),today=epoch(formatter.format(now));
+  const value=input.trim().toLowerCase(),localDate=formatter.format(now),today=epoch(localDate);
   const fixed=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   const ru=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(value);
-  if(fixed||ru){
-    const iso=fixed?value:ru[3]+'-'+ru[2]+'-'+ru[1];
-    return Number.isFinite(epoch(iso)) && dateOf(epoch(iso))===iso?iso:null;
+  if(fixed||ru)return validIsoDate(fixed?value:ru[3]+'-'+ru[2]+'-'+ru[1]);
+  const named=/^(\d{1,2})\s+([а-я]+)(?:\s+(\d{4})(?:\s+(?:года|г\.?))?)?$/u.exec(value);
+  if(named){
+    const month=months.indexOf(named[2])+1;
+    if(!month)return null;
+    const monthDay=String(month).padStart(2,'0')+'-'+named[1].padStart(2,'0');
+    // Without a year, choose the next occurrence in the Minsk business calendar.
+    const year=named[3] || Number(localDate.slice(0,4))+(monthDay<localDate.slice(5)?1:0);
+    return validIsoDate(year+'-'+monthDay);
   }
   const special={сегодня:0,завтра:1,послезавтра:2,'через неделю':7,'через две недели':14,'через 2 недели':14};
   if(Object.hasOwn(special,value))return dateOf(today+special[value]*day);

@@ -46,7 +46,11 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.equal(new URL(url).origin,'https://openrouter.ai');
    assert.notEqual(new URL(url).pathname,'/api/v1/key');
    const body=JSON.parse(o.body);
-   if(url.endsWith('/decisions')){if(slowJev){slowJev=false;return new Promise((_,reject)=>o.signal.addEventListener('abort',()=>reject(o.signal.reason),{once:true}))}assert(!body.state.includes('7500'));return Response.json({answers:{intent:{type:'choice',choice:'transfer'}}})}
+   if(url.endsWith('/decisions')){
+     assert.equal(body.state.message,'баланс');
+     assert.equal(slowJev,true);slowJev=false;
+     return new Promise((_,reject)=>o.signal.addEventListener('abort',()=>reject(o.signal.reason),{once:true}));
+   }
    assert.equal(body.service_tier,'default');
    assert.equal(body.model,'deepseek/deepseek-v4-flash-0731');
    assert.deepEqual(body.provider,{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
@@ -338,7 +342,9 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.deepEqual(await (await post(incoming,a.cookie)).json(),credit);
  assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);
  const ask=async(message,cookie=a.cookie)=>(await post({action:'chat',message},cookie)).json();
- slowJev=true;const started=Date.now();assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);assert(Date.now()-started<5000);
+ env.JEV_ENABLED='true';slowJev=true;
+ const started=Date.now();assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);
+ assert.equal(slowJev,false);assert(Date.now()-started<5000);delete env.JEV_ENABLED;
  assert.equal((await ask('Помоги разобраться в записях')).message,'Готово');
  const flow=await start();
  const rows=(await ask('кому ты можешь перевести деньги?',flow.cookie)).message;
@@ -750,7 +756,7 @@ test('ineligible requests leave private storage unopened and CSP matches hosted 
 
 for(const mode of ['preview','production']) test(`${mode} chat sends workload identity only to the configured bank`, async t=>{
   const env={VERCEL_ENV:mode,BANK_URL:'https://bank.example',SESSION_DB:':memory:',SESSION_SECRET:'s'.repeat(40),BANK_SERVICE_KEY:'b'.repeat(40),OPENROUTER_API_KEY:'fixture'};
-  let bankCalls=0,modelCalls=0,failureMode=null;
+  let bankCalls=0,jevCalls=0,modelCalls=0,failureMode=null;
   const request=async(url,options)=>{
     assert.equal(options.redirect,'error');
     if(new URL(url).origin===env.BANK_URL){
@@ -761,9 +767,9 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
     }
     assert.equal(new URL(url).origin,'https://openrouter.ai');
     assert.equal(options.headers['x-vercel-trusted-oidc-idp-token'],undefined);
-    modelCalls++;
     assert.notEqual(new URL(url).pathname,'/api/v1/key');
-    if(String(url).endsWith('/decisions'))return Response.json({answers:{intent:{type:'choice',choice:'other'}}});
+    if(String(url).endsWith('/decisions')){jevCalls++;return Response.json({answers:{intent:{type:'choice',choice:'other'}}})}
+    modelCalls++;
     if(failureMode==='network')throw new TypeError('private-provider-detail');
     if(failureMode==='timeout')throw new DOMException('private-provider-detail','TimeoutError');
     if(failureMode!==null)return Response.json({error:'private-provider-detail'},{status:failureMode,headers:{'Retry-After':'45'}});
@@ -774,7 +780,7 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
   const post=token=>fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{Origin:env.APP_ORIGIN,'Content-Type':'application/json',...(token?{'x-vercel-oidc-token':token}:{})},body:JSON.stringify({action:'chat',message:'Привет'})});
   assert.equal((await post()).status,400);assert.equal(bankCalls,0);
   const ok=await post('fixture-workload');assert.equal(ok.status,200);assert.equal((await ok.json()).message,'Готово');
-  assert.equal(bankCalls,1);assert.equal(modelCalls,1);
+  assert.equal(bankCalls,1);assert.equal(modelCalls,1);assert.equal(jevCalls,mode==='production'?1:0);
   env.BANK_URL='http://127.0.0.1';assert.equal((await post('fixture-workload')).status,400);assert.equal(bankCalls,1);
   env.BANK_URL='https://bank.example';
   for(const [mode,category] of [[401,'auth'],[403,'auth'],[402,'credits'],[404,'route'],[429,'rate'],[503,'upstream'],[400,'rejected'],['network','network'],['timeout','timeout'],[200,'malformed']]){
@@ -1304,7 +1310,7 @@ test('chat reports complete model rounds and bounded numeric usage in Server-Tim
  const ask=()=>post({action:'chat',message:'баланс',chatId:created.data.chat.id,requestId:randomUUID()});
  const success=await ask();assert.equal(success.status,200);assert.equal(calls,2);
  const {metrics}=success;
- assert.deepEqual([...metrics.keys()],['chat','model','bank','redis','model1','model2']);
+ assert.deepEqual([...metrics.keys()],['chat','jev','model','bank','redis','model1','model2']);
  assert.equal(metrics.get('model').description,'2 calls');
  assert.equal(metrics.get('model1').description,'input=81 output=10 cached=0 reasoning=4');
  assert.equal(metrics.get('model2').description,undefined);
@@ -1374,4 +1380,44 @@ test('first accepted message is visible during model work and an upstream error 
  const [status,failure]=await pending;assert.equal(status,503);assert.equal(failure.historySaved,true);
  const [,archive]=await post({action:'getChat',chatId:chat.id});assert.deepEqual(archive.messages,[{role:'user',text:body.message},{role:'notice',text:failure.error}]);
  await post(body);assert.deepEqual((await post({action:'getChat',chatId:chat.id}))[1].messages,archive.messages);
+});
+
+test('incomplete promise stays in its own chat after a malformed model clarification',async t=>{
+ const {start}=await import('../../scripts/loopback.mjs');
+ const startText='Добавь обещание, мне должны выплатить 100 бун 12 декабря';
+ const payer='Ромашка',firstId=crypto.randomUUID();
+ let rejectedTools=0;
+ const model=(_url,options)=>{
+   const {messages,tools,tool_choice}=JSON.parse(options.body),last=messages.at(-1);
+   const phrase=messages.findLast(m=>m.role==='user').content;
+   const call={id:'preview',type:'function',function:{name:'registerPromise',arguments:JSON.stringify({payer,amountMinor:10000,currency:'BYN',date:'12 декабря'})}};
+   let message;
+   if(phrase===startText){
+     assert.equal(tool_choice,'none');assert.equal(tools,undefined);
+     rejectedTools++;message={tool_calls:[call]};
+   }else if(last.role==='tool')message={content:'Проверьте карточку, затем примите решение.'};
+   else if(tool_choice?.function?.name==='registerPromise')message={tool_calls:[call]};
+   else message={content:'Что нужно сделать?'};
+   return Response.json({choices:[{message}]});
+ };
+ const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+ const jar=new Map();
+ async function action(body){
+   const response=await fetch(demo.url+'/api/chat',{method:'POST',headers:{Origin:demo.url,'Content-Type':'application/json',Cookie:[...jar.values()].join('; ')},body:JSON.stringify(body)});
+   for(const cookie of response.headers.getSetCookie()){const pair=cookie.split(';')[0];jar.set(pair.split('=')[0],pair)}
+   const data=await response.json();assert.equal(response.status,200,JSON.stringify(data));return data;
+ }
+ const [a,b]=[(await action({action:'newChat'})).chat.id,(await action({action:'newChat'})).chat.id];
+ const ask=(chatId,message,requestId=crypto.randomUUID())=>action({action:'chat',chatId,message,requestId});
+ const initial=await action({action:'listPromises'});
+ const clarification=await ask(a,startText,firstId);
+ assert.equal(clarification.code,'promise_clarification');assert.match(clarification.error,/кто|плательщик/iu);
+ assert.equal(rejectedTools,2);assert(!clarification.promiseReview);
+ assert(!(await ask(b,payer)).promiseReview);
+ await action({action:'getChat',chatId:a});
+ const completed=await ask(a,payer);
+ assert.equal(completed.promiseReview.terms.payer,payer);
+ assert.equal(completed.promiseReview.terms.amountMinor,10000);
+ assert(!(await ask(a,startText,firstId)).promiseReview);
+ assert.deepEqual((await action({action:'listPromises'})).records,initial.records);
 });

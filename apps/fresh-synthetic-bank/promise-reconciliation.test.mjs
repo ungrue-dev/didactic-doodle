@@ -58,3 +58,18 @@ test('SQLite HTTP promise reconciliation and exact incoming totals',async t=>{
     assert.deepEqual(await api('accounts'),openingAccounts)
   })
 })
+
+test('Russian dates use the Minsk calendar year and reject impossible dates',async()=>{
+  const {dueDate}=await import('./promises.mjs')
+  const date=(text,utc='2026-12-01T10:00:00Z')=>dueDate(text,Date.parse(utc))
+  for(const [text,expected] of [
+    ['12 декабря','2026-12-12'],['1 ДЕКАБРЯ','2026-12-01'],['30 ноября','2027-11-30'],
+    ['30 ноября 2026 года','2026-11-30'],['31 января 2027 г.','2027-01-31'],
+    ['29 февраля 2028','2028-02-29'],['29 февраля',null],['29 февраля 2026',null],
+    ['31 апреля',null],['0 ноября',null],['32 января',null],['12 декарбя',null],['12 декабря 26',null],
+  ])assert.equal(date(text),expected,text)
+  assert.equal(date('31 декабря','2026-12-31T20:59:59Z'),'2026-12-31')
+  assert.equal(date('31 декабря','2026-12-31T21:00:00Z'),'2027-12-31')
+  assert.equal(date('1 января','2026-12-31T21:00:00Z'),'2027-01-01')
+  assert.equal(date('29 февраля','2027-12-31T21:00:00Z'),'2028-02-29')
+})

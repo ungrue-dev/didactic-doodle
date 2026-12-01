@@ -93,8 +93,12 @@ export function chatHistory(env,request,sid,timing){
      // Replay only user evidence after the last checkpoint of this specific payment.
      const paymentTrail=last?.transferContext && turns.length-position<=12
        ? turns.slice(position).filter(t=>t.id!==requestId && t.source!=='system').map(t=>t.user) : [];
-     const previous=turns.findLastIndex(t=>t.actionLog?.some(code=>code==='promise_saved'||code==='promise_preview') && t.id!==requestId);
-     const promiseInputs=turns.slice(previous+1).filter(t=>t.id!==requestId).slice(-7).map(t=>t.user);
+     // Replaying a request must never borrow payer evidence from a later turn.
+     const current=turns.findIndex(t=>t.id===requestId);
+     const priorTurns=current<0?turns:turns.slice(0,current);
+     const promiseBinding=priorTurns.at(-1)?.promiseBinding;
+     const boundary=priorTurns.findLastIndex(t=>t.promiseBinding!==promiseBinding);
+     const promiseInputs=promiseBinding?priorTurns.slice(boundary+1).slice(-7).map(t=>t.user):[];
      const lastTurn=turns.findLast(t=>t.id!==requestId);
      const pointer=lastTurn?.workspaceReview;
      const reminder=lastTurn?.reviewReminder;
@@ -102,7 +106,7 @@ export function chatHistory(env,request,sid,timing){
      const lastReview=lastTurn?.actionLog?.includes('awaiting_confirmation')?'payment':
        lastTurn?.actionLog?.includes('promise_preview')?'promise':
        availableReviewKind(pointer?.preview?.kind)?'workspace:'+pointer.preview.kind:activeReminder;
-     return {remaining:100-turns.length,messages,promiseInputs,paymentTrail,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
+     return {remaining:100-turns.length,messages,promiseInputs,promiseBinding,paymentTrail,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async hasWorkspaceReview(id,reviewId){
      const raw=await command(['HGET',key,id],4*1024*1024);
@@ -115,7 +119,7 @@ export function chatHistory(env,request,sid,timing){
      const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=allTurns?0:Math.max(0,end-25);
      return {chat,...(includeIndex?index:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},...(t.pending?[]:[{role:t.source==='system'?'notice':'assistant',text:t.assistant,...(availableReviewKind(t.workspaceReview?.preview?.kind)?{workspaceReview:t.workspaceReview}:{}),...actionLogFields(t.actionLog)}])])};
    },
-   async append(id,requestId,message,response,transferContext,reference,reviewReminder,previousGuide){
+   async append(id,requestId,message,response,transferContext,reference,reviewReminder,previousGuide,promiseBinding){
      const user=archiveText(message,'user');
      const assistant=archiveText(response.error || response.message,'assistant');
      const review=response.workspaceReview;
@@ -124,7 +128,7 @@ export function chatHistory(env,request,sid,timing){
      const preview=review?.preview;
      const guide=preview?{kind:preview.kind,...(preview.mode?{mode:preview.mode}:{}),...(preview.status?{status:preview.status}:{}),...(preview.label?{label:preview.label}:{})}:
        reviewReminder?.startsWith('workspace:')?previousGuide:undefined;
-     const turn={id:requestId||randomUUID(),user,assistant,...(guide?{reviewGuide:guide}:{}),...(pointer?{workspaceReview:pointer}:{}),...(reviewReminder?{reviewReminder}:{}),...(response.source==='system'?{source:'system'}:{}),...actionLogFields(response.actionLog),...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
+     const turn={id:requestId||randomUUID(),user,assistant,...(promiseBinding?{promiseBinding}:{}),...(guide?{reviewGuide:guide}:{}),...(pointer?{workspaceReview:pointer}:{}),...(reviewReminder?{reviewReminder}:{}),...(response.source==='system'?{source:'system'}:{}),...actionLogFields(response.actionLog),...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
      return await save(id,turn)===1;
    }
  };

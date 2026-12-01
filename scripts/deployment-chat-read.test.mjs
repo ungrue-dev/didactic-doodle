@@ -7,7 +7,7 @@ const origin = process.env.DEMO_APP_ORIGIN
 assert.ok(origin, 'Set DEMO_APP_ORIGIN to the deployed demo.')
 const cookies = new Map()
 
-async function request(path, body) {
+async function request(path, body, inspectHeaders) {
   const headers = { origin, 'content-type': 'application/json' }
   if (cookies.size) headers.cookie = [...cookies].map(([key, value]) => key + '=' + value).join('; ')
   const response = await fetch(new URL(path, origin), {
@@ -18,6 +18,7 @@ async function request(path, body) {
     const pair = header.split(';')[0], separator = pair.indexOf('=')
     cookies.set(pair.slice(0, separator), pair.slice(separator + 1))
   }
+  inspectHeaders?.(response.headers)
   const data = await response.json()
   assert.equal(response.status, 200, data.code || data.error || path)
   return data
@@ -229,4 +230,45 @@ test('Live assistant prepares the stated single and grouped payments for the sam
   }
   assert.deepEqual((await action('getOverview')).accounts, overview.accounts)
   assert.deepEqual(await activity('transactions'), ledger)
+})
+
+
+test('Live Jev recognizes an incomplete promise and the assistant retains its amount and date', async () => {
+  const overview = await action('getOverview')
+  const before = await action('listPromises')
+  const pending = await activity('pending')
+  async function unchanged() {
+    assert.deepEqual((await action('listPromises')).records, before.records)
+    assert.deepEqual(await activity('pending'), pending)
+    assert.deepEqual((await action('getOverview')).accounts, overview.accounts)
+  }
+  const chatId = await newChat()
+  async function turn(message) {
+    let timing = ''
+    const result = await request('/api/chat', {action: 'chat', chatId, requestId: randomUUID(), message},
+      headers => { timing = headers.get('server-timing') || '' })
+    assert.equal(result.source, 'model', result.error)
+    assert.ok(result.message?.trim())
+    assert.doesNotMatch(result.message, /DSML|<\/?tool_call/iu)
+    assert.equal(result.draft, undefined)
+    assert.equal(result.drafts, undefined)
+    return {result, timing}
+  }
+  const first = await turn('добавь обещание, мне должны выплатить 100 бун 12 декабря')
+  assert.match(first.timing, /(?:^|,\s*)jev;[^,]*desc="ok intent=promise_create"/u, 'Expected a live Jev decision for a new promise')
+  assert.match(first.result.message, /кто|от кого|плательщик|названи[ея] (?:компании|организации|клиента)/iu)
+  assert.equal(first.result.promiseReview, undefined)
+  await unchanged()
+  const {result} = await turn('ООО „Лён“')
+  assert.ok(result.actionLog?.includes('promise_preview'))
+  const card = result.promiseReview
+  assert.ok(card?.ticket)
+  assert.match(card.terms.payer.replace(/[«»„“”"']/gu, ''), /^(?:ООО\s+)?Л[её]н$/iu)
+  assert.equal(card.terms.amountMinor, 10000)
+  assert.equal(card.terms.currency, 'BYN')
+  const year = Number(before.today.slice(0,4)) + (before.today.slice(5) > '12-12' ? 1 : 0)
+  assert.equal(card.terms.date, year + '-12-12')
+  await unchanged()
+  await turn('Да, подтверждаю.')
+  await unchanged()
 })
