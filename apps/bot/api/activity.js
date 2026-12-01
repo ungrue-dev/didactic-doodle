@@ -1,3 +1,4 @@
+import {retryBankRead} from '../bank-read.js';
 import {boundedJson,codec} from '../guards.js';
 import {chatHistory,threadId} from '../chat-history.js';
 import {sessionStore} from '../sessions.js';
@@ -30,12 +31,16 @@ export function makeActivity(env=process.env, request=fetch) {
         if(typeof identity!=='string'||!identity) throw Error();
         headers['x-vercel-trusted-oidc-idp-token']=identity;
       }
-      const fetchBank=path=>request(new URL('/v1/'+path,base),{headers,redirect:'error',signal:AbortSignal.timeout(8000)});
-      const read=async path=>boundedJson(await fetchBank(path),512000);
+      const read=(path,limit=512000)=>retryBankRead(async()=>{
+        const response=await request(new URL('/v1/'+path,base),{method:'GET',headers,redirect:'error',signal:AbortSignal.timeout(8000)});
+        if(!response.ok){
+          await response.body?.cancel();
+          throw Object.assign(Error('Bank read failed'),{bankStatus:response.status,path,retryAfter:response.headers.get('retry-after')});
+        }
+        return boundedJson(response,limit);
+      });
       if(view==='draft'){
-        const response=await fetchBank('drafts/'+draftId);
-        if(response.status===404){await response.body?.cancel();return send(404,{error:'Черновик недоступен в этой сессии.'})}
-        const draft=await boundedJson(response,64000);
+        const draft=await read('drafts/'+draftId,64000);
         const now=Date.now();
         const until=Math.min(draft.expiresAt??now+300000,now+300000);
         if(draft.id!==draftId || draft.status!=='pending' || !Number.isSafeInteger(until) || until<=now){
@@ -71,7 +76,12 @@ export function makeActivity(env=process.env, request=fetch) {
         for(const tx of data.transactions) tx.payeeName=names.get(tx.payeeId);
       }
       return send(200,{[view]:data[view]});
-    } catch {return send(503,{error:'Не удалось загрузить данные. Попробуйте ещё раз.'})}
+    } catch(error){
+      if(view==='draft' && error.bankStatus===404 && error.path==='drafts/'+draftId)return send(404,{error:'Черновик недоступен в этой сессии.'});
+      if(error.retryAfter)res.setHeader('Retry-After',error.retryAfter);
+      if(error.bankStatus===429)return send(429,{error:'Банк временно ограничил частоту запросов. Попробуйте позже.'});
+      return send(503,{error:'Не удалось загрузить данные. Попробуйте ещё раз.'});
+    }
   };
 }
 export default makeActivity();

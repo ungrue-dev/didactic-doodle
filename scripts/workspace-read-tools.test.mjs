@@ -23,7 +23,7 @@ test('banking questions use scoped read-only bank tools, including missing and u
   env.BANK_URL=await listen(ledger);
   const credentials=new Set([env.BANK_APPROVAL_KEY,env.BANK_SERVICE_KEY,env.SESSION_SECRET]);
   const bankRequests=[],providerMessages=[];
-  let plan,failedBankPath;
+  let plan,failedBankPath,pendingFailures=[];
   async function transport(input,options){
     if(input===redis.url)return redis.request(options);
     const url=new URL(input);
@@ -32,6 +32,11 @@ test('banking questions use scoped read-only bank tools, including missing and u
       if(authorization)credentials.add(authorization.replace(/^Bearer /u,''));
       const method=options.method||'GET';
       bankRequests.push({path:url.pathname,method});
+      if(url.pathname==='/v1/pending-drafts' && pendingFailures.length){
+        const failure=pendingFailures.shift();
+        if(failure instanceof Error)throw failure;
+        return failure;
+      }
       if(url.pathname===failedBankPath)return Response.json({error:'fixture_bank_timeout'},{status:503});
       return fetch(input,options);
     }
@@ -71,7 +76,7 @@ test('banking questions use scoped read-only bank tools, including missing and u
         const pair=row.split(';')[0],at=pair.indexOf('=');
         cookies.set(pair.slice(0,at),pair);credentials.add(pair.slice(at+1));
       }
-      return {status:response.status,data:await response.json()};
+      return {status:response.status,data:await response.json(),retryAfter:response.headers.get('retry-after')};
     }
     async function action(payload){
       const {status,data}=await http('/api/chat',payload);
@@ -242,6 +247,30 @@ test('banking questions use scoped read-only bank tools, including missing and u
     assert(unavailable.reply.actionLog.includes('receipts_unknown'));
     assert.equal(unavailable.facts,undefined);assert.equal(unavailable.reply.message,undefined);
     failedBankPath=undefined;
+  });
+
+  await t.test('pending activity recovers from one transient bank read and preserves permanent failures and session isolation',async()=>{
+    const failed=(status,delay)=>Response.json({error:'fixture'},{status,headers:delay?{'Retry-After':delay}:{}});
+    const cases=[
+      {failures:[failed(503)],status:200,reads:2},
+      {failures:[new TypeError('fetch failed')],status:200,reads:2},
+      {failures:[failed(503),failed(503)],status:503,reads:2},
+      {failures:[failed(403)],status:503,reads:1},
+      {failures:[failed(408)],status:503,reads:1},
+      {failures:[failed(429,'60')],status:429,reads:1,delay:'60'},
+      {failures:[failed(503,'9')],status:503,reads:1,delay:'9'}
+    ];
+    for(const {failures,status,reads,delay} of cases){
+      pendingFailures=failures;
+      const offset=bankRequests.length;
+      const reply=await a.http('/api/activity?view=pending');
+      assert.equal(reply.status,status);assert.equal(reply.retryAfter,delay||null);
+      assert.deepEqual(bankRequests.slice(offset),Array(reads).fill({path:'/v1/pending-drafts',method:'GET'}));
+      if(status===200)assert.deepEqual(reply.data.pending.map(row=>row.id),[second.draft.id]);
+      else assert.equal(reply.data.pending,undefined);
+    }
+    assert.deepEqual(await b.activity('pending'),[]);
+    assert.equal((await b.http('/api/activity?view=draft&id='+second.draft.id)).status,404);
   });
 
   assert.deepEqual(await a.activity('transactions'),before);

@@ -1,3 +1,4 @@
+import {retryBankRead} from '../bank-read.js';
 import {invalidUnp,unpError} from '../public/counterparty-identity.js';
 import {localPaymentIssue,draftIssue,failedDraftState,issueSummary,issueRules,ungroundedPaymentError} from '../payment-issues.js';
 import {verifiedFunds,fundsDescription,groupShortfall} from '../payment-funds.js';
@@ -563,7 +564,7 @@ export function makeHandler(env=process.env, request=fetch){
      const detail=await boundedJson(new Response(response.body),2048).catch(()=>({}));
      throw Object.assign(Error('Document creation failed'),{bankStatus:response.status,documentCode:detail?.error});
    }
-   if(!response.ok){await response.body?.cancel();throw Object.assign(Error('Bank request failed'),{bankStatus:response.status})}
+   if(!response.ok){await response.body?.cancel();throw Object.assign(Error('Bank request failed'),{bankStatus:response.status,retryAfter:response.headers.get('retry-after')})}
    if(path==='documents')return boundedJson(response,256*1024);
    if(path.startsWith('documents/') && path.endsWith('/attachment'))return boundedJson(response,documentEnvelopeBytes);
    return boundedJson(response,(path==='transactions'||path.startsWith('transactions?'))?512000:path==='promises'?256000:64000);
@@ -588,18 +589,14 @@ export function makeHandler(env=process.env, request=fetch){
    await db.put(sid,session);
    issue('vsession',tokens.seal({sid,kind:'session',until}),86400);
  }
- const bank=(path,payload,extra)=>bankRequest(path,payload===undefined?session.sessionToken:session.proposalToken,payload,extra);
- async function paymentDirectory(){
-   async function read(resource){
-     for(let attempt=0;attempt<2;attempt++){
-       try{return await bank(resource)}catch(error){
-         const transient=error.bankStatus>=500 || error.bankStatus===408 || error.name==='TimeoutError' || error instanceof TypeError;
-         if(attempt || !transient || client.signal.aborted)throw new PaymentDirectoryUnavailable();
-       }
-     }
-   }
-   return Promise.all([read('accounts'),read('payees')]);
- }
+ const bank=async(path,payload,extra)=>{
+   const token=payload===undefined?session.sessionToken:session.proposalToken;
+   const load=()=>bankRequest(path,token,payload,extra);
+   if(payload!==undefined || (path!=='accounts' && path!=='payees'))return load();
+   try{return await retryBankRead(load,{signal:actionDeadline||client.signal,retryRequestTimeout:true})}
+   catch{throw new PaymentDirectoryUnavailable()}
+ };
+ const paymentDirectory=()=>Promise.all([bank('accounts'),bank('payees')]);
  if(refreshPayees){
    const save=await chatMemory(env,scopedRequest,sid+':'+body.chatId,session,timing);
    const checkpoint=await payeeHistory.payeeQuestion(body.chatId,body.questionId,conversationBinding(sid+':'+body.chatId));
@@ -754,7 +751,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  if(body.action==='editOptions'||body.action==='replaceDraft'){
    const path='drafts/'+card.draftId;
-   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   const [{accounts},{payees}]=await paymentDirectory();
    const open=accounts.filter(a=>a.status==='open');
    if(body.action==='editOptions'){
      const existing=await bank(path);
@@ -930,7 +927,7 @@ export function makeHandler(env=process.env, request=fetch){
  if(batchOverLimit){
    messages.splice(-1,0,{role:'system',content:JSON.stringify({validation:'batch_limit',requested:requestedCount,maximum:8,draftCreated:false})});
  }else if(needsBatch){
-   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   const [{accounts},{payees}]=await paymentDirectory();
    batchDirectory={accounts,payees,rows:batchRows(batchText,accounts,payees,groundedRecipient,explicitAmountMinor)};
    messages.splice(-1,0,{role:'system',content:JSON.stringify({
      requestedTool:'proposeBatch',requestedRows:batchDirectory.rows,sourceAccounts:accounts.map(({id,name,currency,status})=>({id,name,currency,status})),
@@ -1220,7 +1217,7 @@ export function makeHandler(env=process.env, request=fetch){
  async function prepareVerifiedDraft(args){
    expectedTool=undefined;
    const finish=actions.begin('terms_unknown');
-   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   const [{accounts},{payees}]=await paymentDirectory();
    const account=accounts.find(a=>a.id===args.accountId && a.status==='open' && a.currency===args.currency);
    const payee=payees.find(p=>p.id===args.payeeId);
    if(repeating)repeatStep='done';
@@ -1506,7 +1503,7 @@ export function makeHandler(env=process.env, request=fetch){
    if(calls.length!==1 || repeating || selectedPayee){feedback(calls,{validation:'batch_requires_separate_request'});continue}
    expectedTool=undefined;
    const finish=actions.begin('terms_unknown');
-   const {accounts,payees}=batchDirectory || await Promise.all([bank('accounts'),bank('payees')]).then(([a,p])=>({accounts:a.accounts,payees:p.payees}));
+   const {accounts,payees}=batchDirectory || await paymentDirectory().then(([a,p])=>({accounts:a.accounts,payees:p.payees}));
    let rawItems=batchDirectory?completeRowQuotes(calls[0].args.items,batchDirectory.rows):calls[0].args.items;
    // Each independently worded order can identify every field without relying on the model
    // to copy an ID or a decimal. Shared terms and incomplete rows still use normal batch evidence.
@@ -1623,7 +1620,7 @@ export function makeHandler(env=process.env, request=fetch){
      }
      tx=fresh.transaction;accounts=accountList.accounts;payees=directory;
    }else{
-     const [ledger,accountList,payeeList]=await Promise.all([bank('transactions?accountId='+encodeURIComponent(accountId)),bank('accounts'),bank('payees')]);
+     const [ledger,[accountList,payeeList]]=await Promise.all([bank('transactions?accountId='+encodeURIComponent(accountId)),paymentDirectory()]);
      tx=ledger.transactions.find(t=>postedOutgoing(t) && t.id===transactionId && t.accountId===accountId);
      accounts=accountList.accounts;payees=payeeList.payees;
    }
@@ -1656,7 +1653,7 @@ export function makeHandler(env=process.env, request=fetch){
  if(calls.some(c=>c.name==='propose')){
    if(calls.some(c=>c.name!=='propose')){rejectTerms(calls,'mixed_payment_tools');continue modelLoop;}
    checkedTerms=actions.begin('terms_unknown');
-   const [{payees},{accounts}]=await Promise.all([bank('payees'),bank('accounts')]);
+   const [{accounts},{payees}]=await paymentDirectory();
    const recipients=calls.map(c=>payees.find(p=>p.id===c.args.payeeId));
    if(recipients.some(p=>!p || (target && p.id!==target))){rejectTerms(calls,'recipient_unverified',{directoryRequired:true});continue modelLoop;}
    const group=/^([^:\n]+):\s*([^:]+)$/u.exec(body.message);
@@ -1778,7 +1775,7 @@ export function makeHandler(env=process.env, request=fetch){
  check(Buffer.byteLength(content)<=4000);
  messages.push({role:'tool',tool_call_id:callId,content})}}
  return providerFailure('model_malformed',completionErrors.malformed);
- }catch(error){if(error instanceof PaymentDirectoryUnavailable)return send(503,{code:'bank_read_unavailable',error:'Не удалось получить счета или справочник получателей из банка. Повторите последнее сообщение.'});
+ }catch(error){if(error instanceof PaymentDirectoryUnavailable)return send(503,{code:'bank_read_unavailable',error:'Не удалось получить счета или справочник получателей из банка. Попробуйте ещё раз.'});
  if(error instanceof MemoryUnavailable)return send(503,{code:'memory_unavailable',error:'Память диалога недоступна. Повторите поручение позже.'});
  if(error instanceof MemoryChanged)return send(409,{code:'memory_changed',error:'Поступил другой ответ. Повторите уточнение.'});
  if(error.editCode==='promise_decided')return send(409,{code:'promise_decided',error:'Решение по этой карточке уже принято. Проверьте раздел «План-поступления».'});
