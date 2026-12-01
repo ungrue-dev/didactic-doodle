@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+
+const floorRequest='Установи порог остатка 500 BYN на основном счёте.';
+const taxRequest='Измени режим налогообложения на единый налог.';
+const incomeRequest='Открой окно создания учебного поступления.';
+const documentRequest='Открой акт для просмотра и подписи.';
+const badDocumentRequest='Открой документ с номером missing-doc.';
+const requests=new Map([
+  [floorRequest,['prepareBalanceFloor',{accountId:'main',currency:'BYN',floorMinor:50000}]],
+  [taxRequest,['prepareTaxUpdate',{changes:{regime:'single-tax'}}]],
+  [incomeRequest,['reviewDestination',{kind:'incoming'}]],
+  [documentRequest,['reviewDestination',{kind:'document',id:'act'}]],
+  [badDocumentRequest,['reviewDestination',{kind:'document',id:'missing-doc'}]],
+]);
+
+export function assistantActionModel(url,messages){
+  if(!new URL(url).pathname.endsWith('/chat/completions') || !messages)return;
+  const text=messages.findLast(m=>m.role==='user')?.content;
+  const promise=/^Отмени обещание ([\w-]+)$/.exec(text||'');
+  const entry=promise?['preparePromiseReview',{mode:'cancel',id:promise[1]}]:requests.get(text);
+  if(!entry)return;
+  const [name,args]=entry;
+  const message=messages.at(-1).role==='user'?
+    {tool_calls:[{id:'review',type:'function',function:{name,arguments:JSON.stringify(args)}}]}:
+    {content:'Проверьте результат в чате.'};
+  return Response.json({choices:[{message}]});
+}
+
+export async function checkAssistantActions({evaluate,waitFor,view,press,api,key,command}){
+  const element=selector=>'document.querySelector('+JSON.stringify(selector)+')';
+  const count=selector=>'document.querySelectorAll('+JSON.stringify(selector)+').length';
+  const card='.workspace-review';
+  const button='[data-open-review]';
+  const settings='dialog.workspace-settings[open]';
+  const floor=async()=> (await api({action:'getFloors'})).accounts.find(a=>a.id==='main').floorMinor;
+  async function ask(text,expectsCard=true){
+    const before=await evaluate(count('#log article'));
+    await waitFor('!document.querySelector("footer form button").disabled');
+    await evaluate(`document.querySelector('#msg').value=${JSON.stringify(text)};document.querySelector('footer form').requestSubmit()`);
+    await waitFor(`${count('#log article')}>${before} && !document.querySelector('footer form button').disabled`);
+    const last=element('#log article:last-child');
+    if(expectsCard)await waitFor(last+`?.querySelector('${card} ${button}')`);
+    return last;
+  }
+  async function openReview(last){await press(last+`.querySelector('${card} ${button}')`);}
+  async function newChat(){
+    await view('chats');await press(element('.archive-new'));
+    await waitFor('document.body.dataset.page==="chat" && !document.querySelector("footer form button").disabled');
+  }
+
+  await newChat();
+  const originalFloor=await floor();assert.notEqual(originalFloor,50000);
+  let last=await ask(floorRequest);assert.equal(await floor(),originalFloor);
+  await openReview(last);await waitFor(element(settings));
+  const displayed=await evaluate(element(settings)+'.innerText');assert.match(displayed,/500/);assert.match(displayed,/BYN/);
+  await press(element(settings+' [data-cancel-review]'));await waitFor('!'+element(settings));
+  assert.equal(await floor(),originalFloor);
+
+  // Return to the recorded conversation, resolve the review through the server and apply once.
+  await command('Page.reload',{});
+  await waitFor(element('#log .archived '+card+' '+button));
+  await press(element('#log .archived '+card+' '+button));
+  await waitFor(element(settings+' [data-apply-review]'));
+  await press(element(settings+' [data-apply-review]'));
+  await waitFor(element(settings+' [role=status]')+"?.textContent.includes('Порог сохранён')");
+  assert.equal(await floor(),50000);
+  await press(element(settings+' [data-cancel-review]'));await waitFor('!'+element(settings));
+
+  const tax=await api({action:'getTaxes'});
+  last=await ask(taxRequest);assert.equal((await api({action:'getTaxes'})).version,tax.version);
+  await openReview(last);await waitFor(element(settings));
+  await press(element(settings+' [data-cancel-review]'));await waitFor('!'+element(settings));
+  assert.deepEqual((await api({action:'getTaxes'})).inputs,tax.inputs);
+
+  const before=await api({action:'getOverview'});
+  const balances=data=>data.accounts.map(({id,balanceMinor})=>({id,balanceMinor}));
+  last=await ask(incomeRequest);await openReview(last);
+  const prompt='#income-prompt[open]';await waitFor(element(prompt));
+  assert.deepEqual(balances(await api({action:'getOverview'})),balances(before));
+  await press(`[...${element(prompt)}.querySelectorAll('button')].find(b=>b.textContent==='Отклонить')`);
+  await waitFor('!'+element(prompt));assert.deepEqual(balances(await api({action:'getOverview'})),balances(before));
+
+  await openReview(last);await press(element(prompt+' [data-action=generate]'));
+  await waitFor('!'+element(prompt));
+  const credited=await api({action:'getOverview'});
+  const income=credited.transactions.find(tx=>!before.transactions.some(t=>t.id===tx.id));
+  assert(income && income.direction==='incoming' && income.amountMinor>0);
+  for(const a of before.accounts){
+    const expected=a.balanceMinor+(a.id===income.accountId?income.amountMinor:0);
+    assert.equal(credited.accounts.find(other=>other.id===a.id).balanceMinor,expected);
+  }
+  await openReview(last);await press(element(prompt+' [data-action=generate]'));
+  await waitFor('!'+element(prompt));
+  const replayed=await api({action:'getOverview'});
+  assert.deepEqual(balances(replayed),balances(credited));
+  assert.deepEqual(replayed.transactions,credited.transactions);
+
+  const originalDoc=(await api({action:'readDocument',id:'act'})).document;
+  last=await ask(documentRequest);await openReview(last);
+  const documentDialog='dialog.business-document[open]';await waitFor(element(documentDialog));
+  assert((await evaluate(element(documentDialog)+'.innerText')).includes(originalDoc.title));
+  await key('Escape','Escape');await waitFor('!'+element(documentDialog));
+  assert.deepEqual((await api({action:'readDocument',id:'act'})).document,originalDoc);
+
+  await view('chat');
+  const records=async()=> (await api({action:'listPromises'})).records;
+  const promise=(await records()).find(row=>['open','overdue'].includes(row.status));assert(promise);
+  last=await ask('Отмени обещание '+promise.id);await openReview(last);
+  const cancelPromise="[...document.querySelectorAll('#activity button')].find(b=>b.textContent==='Подтвердить отмену')";
+  await waitFor('Boolean('+cancelPromise+')');
+  assert.deepEqual((await records()).find(row=>row.id===promise.id),promise);
+  await press(cancelPromise);
+  await waitFor('!('+cancelPromise+')');
+  assert.equal((await records()).find(row=>row.id===promise.id).status,'cancelled');
+
+  await view('chat');last=await ask(badDocumentRequest,false);
+  assert.equal(await evaluate(last+`.querySelector('${card}')!==null`),false);
+  assert.equal(await evaluate(element(documentDialog)+'!==null'),false);
+}

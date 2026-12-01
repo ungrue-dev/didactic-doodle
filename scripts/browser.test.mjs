@@ -12,10 +12,12 @@ import {fixtureModel} from './model-fixture.mjs'
 import {navigation,checkSectionNavigation} from './browser-navigation.mjs'
 import {checkMonthlyCashflow} from './browser-monthly-cashflow.mjs'
 import {checkDocumentReview} from './browser-documents.mjs'
+import {assistantActionModel,checkAssistantActions} from './browser-assistant-actions.mjs'
 for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['tablet',768,1024,'reduce'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:60000}, async t => {
   const timeoutMessage='Проверка журнала при тайм-ауте';
   function model(url,options){
     const {messages}=JSON.parse(options.body);
+    const actionResponse=assistantActionModel(url,messages);if(actionResponse)return actionResponse;
     const requested=messages?.findLast(m=>m.role==='user')?.content;
     if(requested?.startsWith('Подготовь перевод 25 BYN с основного счёта получателю ')){
       const {tool_choice}=JSON.parse(options.body);
@@ -807,6 +809,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal((await receipts()).length,receiptCount+1);
   const closedStatus=await evaluate('fetch("/api/activity?view=draft&id='+ids[1]+'").then(r=>r.status)');
   assert.equal(closedStatus,409);
+  await t.test('assistant review actions require the user to open and confirm verified bank data',
+    ()=>checkAssistantActions({evaluate,waitFor,view,press,api,key,command}));
   await checkDocumentReview({evaluate,waitFor,key,view,api,motion});
   await checkSectionNavigation({command,evaluate,waitFor,view,press,click:clickControl,width,height});
 
