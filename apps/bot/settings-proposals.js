@@ -117,6 +117,13 @@ function groundedTaxes(changes,order) {
   return true;
 }
 
+export function requestedSettingTool(message){
+  const order=instruction(message);
+  if(!order || /(?:^|\s)(?:не|если|как|почему|ли|поясни|объясни|приведи|фразу|скажи)(?=\s|$)/u.test(order.text))return;
+  if(/(?:^|\s)(?:порог|минимум)(?:\s|$)/u.test(order.text) && !/налог/u.test(order.text))return 'prepareBalanceFloor';
+  if(/налог|режим налогообложения/u.test(order.text) && labels.some(([,pattern])=>pattern.test(order.text)))return 'prepareTaxUpdate';
+}
+
 export async function prepareSettingsProposal(name,args,userMessage,bankGet) {
   validateSettingsTool(name,args);
   const order=instruction(userMessage);

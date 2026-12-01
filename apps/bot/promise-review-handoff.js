@@ -36,6 +36,13 @@ const intent={
   cancel:/(?:^| )(?:отмени(?:те|ть|м)?|аннулир(?:уй|уйте|овать)|сними(?:те)?)(?: |$)/u,
   match:/(?:^| )(?:свер(?:ь|ьте|ить|им)|сопостав(?:ь|ьте|ить|им)|привяж(?:и|ите)|привязать)(?: |$)/u
 };
+export function requestedPromiseTool(message){
+  const text=words(message);
+  if(!/обещан/u.test(text) || /(?:^| )(?:не|если|ли|как|почему|расскажи|объясни|перечисли|покажи)(?: |$)/u.test(text))return;
+  const start=text.replace(/^(?:пожалуйста |давай |теперь )+/u,'').split(' ')[0];
+  if(Object.values(intent).some(marker=>marker.test(start)))return 'preparePromiseReview';
+  if(/^(?:подготовь(?:те)? карточку|запиши(?:те)?|добавь(?:те)?|зарегистрируй(?:те)?) обещани/u.test(text))return 'registerPromise';
+}
 const live=row=>row.status==='open' || row.status==='overdue';
 function summary({id,version,status,payer,currency,amountMinor,dueDate}){
   return {id,version,status,payer,currency,amountMinor,dueDate};

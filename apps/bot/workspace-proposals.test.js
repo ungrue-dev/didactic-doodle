@@ -112,3 +112,62 @@ test('only the next answer to an actual directory offer can resolve an ordinal t
   assert.deepEqual((await a.ok({action:'openWorkspaceReview',chatId,reviewId:selected.id})).preview,selected.preview);
   await ask('Открой документ');assert(!(await ask('Как погода?')).workspaceReview);
 });
+
+test('explicit screen requests require verified buttons, while factual questions keep their bank reads',async t=>{
+  const {requestedWorkspaceReview}=await import('./workspace-proposals.js');
+  let chart,date;
+  const signedDoc='Дай акт на подпись.';
+  const incoming='Открой форму демопоступления.';
+  const info='Что показывает график в USD на последний день месяца?';
+  const cases=[
+    ['Открой график в USD на 2026-12-31.','reviewDestination'],
+    ['Установи порог 500 BYN для основного счёта','prepareBalanceFloor'],
+    ['Поменяй налоговый режим на единый','prepareTaxUpdate'],['Отмени обещание ООО «Маяк»','preparePromiseReview'],
+    ['Добавь обещание на 250 BYN','registerPromise'],[signedDoc,'reviewDestination'],
+    ['Прочитай документ и назови номер',undefined],['Перечисли названия документов',undefined],
+    ['Покажи список квитанций',undefined],['Какие обещания отменены?',undefined],
+    ['Покажи сохранённый порог',undefined],['Объясни, как изменить налоговый режим',undefined],
+    ['Не открывай график',undefined],['Какие остатки на счетах?',undefined],[info,undefined]
+  ];
+  for(const [text,required] of cases)assert.equal(requestedWorkspaceReview(text)?.name,required,text);
+  const counters=new Map();
+  const responder=(_url,opts)=>{
+    const req=JSON.parse(opts.body),last=req.messages.at(-1),question=req.messages.findLast(m=>m.role==='user').content;
+    const step=counters.get(question)||0;counters.set(question,step+1);
+    const call=(name,args)=>({tool_calls:[{id:'one',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
+    let message;
+    if(question===info){
+      if(last.role==='user'){
+        assert.equal(req.tool_choice,undefined);assert(req.tools.some(t=>t.function.name==='monthlyCashflow'));
+        message=call('monthlyCashflow',{currency:'USD',date:'monthEnd'});
+      }else message={content:'Получил данные месячного прогноза.'};
+    }else if(req.tool_choice==='none'){
+      assert.equal(req.tools,undefined);
+      const review=JSON.parse(req.messages.findLast(m=>m.role==='tool').content);
+      assert(review.presentation.opensOnUserClick);assert.equal(review.presentation.screenOpened,false);
+      if(question===incoming){
+        assert.equal(review.presentation.amountKnown,false);
+        message={content:last.role==='tool'?'Открыл форму демопоступления. Можно проверить сумму и реквизиты.':'Нажмите «'+review.presentation.buttonLabel+'».'};
+      }else message={content:'Нажмите «'+review.presentation.buttonLabel+'», чтобы продолжить.'};
+    }else{
+      assert.equal(req.tool_choice.function.name,'reviewDestination');
+      assert.deepEqual(req.tools.map(t=>t.function.name),['reviewDestination']);
+      if(step===0 && question===chart)message=call('monthlyCashflow',{date:'monthEnd',currency:'USD'}); // Provider ignores named tool.
+      else if(step===1 && question===chart)message={content:'Открываю его.'};
+      else if(step===0 && question===signedDoc)message=call('documents',{});
+      else message=call('reviewDestination',question===chart?{kind:'cashflow',currency:'USD',date}:
+        question===signedDoc?{kind:'document'}:{kind:'incoming'});
+    }
+    return Response.json({choices:[{message}]});
+  };
+  const demo=await start(0,{model:responder});t.after(demo.close);
+  const a=client(demo.url),chatId=(await a.ok({action:'newChat'})).chat.id;
+  const ask=message=>a.ok({action:'chat',chatId,requestId:randomUUID(),message});
+  const snapshot=await a.ok({action:'getOverview'});
+  date=snapshot.monthlyCashflow.endInclusive;chart='Открой график в USD на '+date+'.';
+  const c=await ask(chart);assert.equal(c.workspaceReview.preview.date,date);assert.equal(c.workspaceReview.preview.currency,'USD');
+  assert.deepEqual(c.actionLog,['workspace_review_ready']);assert.equal(counters.get(chart),4);
+  const doc=await ask(signedDoc);assert.equal(doc.workspaceReview.preview.id,'act');assert.deepEqual(doc.actionLog,['workspace_review_ready']);
+  const offered=await ask(incoming);assert(offered.message.startsWith('Нажмите'));assert.equal(counters.get(incoming),3);
+  const fetched=await ask(info);assert(!fetched.workspaceReview);assert.deepEqual(fetched.actionLog,['monthly_cashflow_read']);
+});

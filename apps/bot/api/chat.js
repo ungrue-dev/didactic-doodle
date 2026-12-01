@@ -1,5 +1,5 @@
 import {isDestinationChoiceReply} from '../review-destinations.js';
-import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution} from '../workspace-proposals.js';
+import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation} from '../workspace-proposals.js';
 import {workspaceReadTools,isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
 import {actionFacts,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
@@ -588,7 +588,11 @@ export function makeHandler(env=process.env, request=fetch){
  const destinationChoice=offeredDestination?.until>Date.now() && isDestinationChoiceReply(body.message,offeredDestination)
    ?{kind:offeredDestination.kind,ids:offeredDestination.ids}:undefined;
  if(offeredDestination)await remember({...session,destinationChoice:undefined});
- if(destinationChoice)messages.splice(-1,0,{role:'system',content:JSON.stringify({requestedTool:'reviewDestination',offeredChoice:destinationChoice})});
+ const reviewRoute=destinationChoice?{name:'reviewDestination',kind:destinationChoice.kind}:requestedWorkspaceReview(body.message);
+ if(reviewRoute)messages.splice(-1,0,{role:'system',content:JSON.stringify({
+   requestedTool:reviewRoute.name,kind:reviewRoute.kind,offeredChoice:destinationChoice,
+   instruction:'Пользователь явно запросил действие. Вызови указанный инструмент для проверки по данным банка. Описывай карточку только после её подготовки.'
+ })});
  let keepBatchEvidence=false;
  messages[0].content+=' '+workspaceInstructions+' '+proposalInstructions;
  const readWorkspace=workspaceReads(actions,path=>bank(path));
@@ -609,7 +613,7 @@ export function makeHandler(env=process.env, request=fetch){
  const collecting=!repeating && !body.selection && Boolean(
    (active && fragment) || standaloneName && !standaloneName.suffix && categoryForms[words(body.message)]
  );
- let expectedTool=destinationChoice?'reviewDestination':needsBatch && !batchOverLimit?'proposeBatch':collecting?'collect':undefined;
+ let expectedTool=reviewRoute?.name || (needsBatch && !batchOverLimit?'proposeBatch':collecting?'collect':undefined);
  let correctedDraftAmounts=false;
  let needsDirectory=Boolean(barePayment && body.chatId);
  let decision, retriedNarration=false;
@@ -642,7 +646,8 @@ export function makeHandler(env=process.env, request=fetch){
    const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать получателя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')}:m):messages;
    const rules=decision?.kind==='workspaceDecision'?proposalInstructions:narrationRules;
    const grounded=facts?requestMessages.map((m,i)=>i===0?{...m,content:m.content+' '+rules+' '+JSON.stringify(facts)}:m):requestMessages;
-   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages:grounded,...(toolChoice==='none'?{}:{tools}),tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
+   const availableTools=reviewRoute && requestedTool===reviewRoute.name?tools.filter(t=>t.function.name===requestedTool):tools;
+   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages:grounded,...(toolChoice==='none'?{}:{tools:availableTools}),tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
    if(!response.ok){
      category=completionCategory(response.status);
      if(response.status===429){
@@ -688,7 +693,7 @@ export function makeHandler(env=process.env, request=fetch){
    if(claimsWorkspaceExecution(m.content,workspaceReview?.preview || (decision?.kind==='workspaceDecision'?{kind:decision.reviewKind}:null))){
      if(retriedNarration || round>=4)return providerFailure('model_malformed',completionErrors.malformed);
      retriedNarration=true;sealed=true;
-     messages.push({role:'system',content:'Исправь ответ: подготовлена только карточка для самостоятельного решения пользователя, действующее состояние банка не менялось.'});
+     messages.push({role:'system',content:'Опиши готовую карточку и её кнопку. Экран открывает пользователь нажатием, банк не менял данные. Назови только сведения, указанные в результате инструмента.'});
      continue;
    }
    if(unsupportedActionClaim(m.content,facts)){
@@ -703,7 +708,7 @@ export function makeHandler(env=process.env, request=fetch){
    }
    if(expectedTool || needsDirectory){
      if(round>=3)return providerFailure('model_malformed',completionErrors.malformed);
-     messages.push({role:'system',content:JSON.stringify({requiredTool:expectedTool || 'payees',reason:'verify_current_payment_fragment'})});
+     messages.push({role:'system',content:JSON.stringify({requiredTool:expectedTool || 'payees',reason:reviewRoute?'prepare_requested_review':'verify_current_payment_fragment'})});
      continue;
    }
    if(repeating && repeatStep!=='done')return providerFailure('model_malformed',completionErrors.malformed);
@@ -744,23 +749,25 @@ export function makeHandler(env=process.env, request=fetch){
  if(needsDirectory && (calls.length!==1 || !['collect','payees'].includes(calls[0].name))){
    feedback(calls,{requiredTool:'payees',validation:'directory_required'});continue;
  }
- if(expectedTool && (calls.length!==1 || calls[0].name!==expectedTool)){
-   feedback(calls,{validation:'verify_current_payment_fragment',requiredTool:expectedTool});continue;
+ if(expectedTool && (calls.length!==1 || calls[0].name!==expectedTool ||
+     (expectedTool==='reviewDestination' && reviewRoute?.kind && calls[0].args.kind!==reviewRoute.kind))){
+   feedback(calls,{validation:reviewRoute?'prepare_requested_review':'verify_current_payment_fragment',requiredTool:expectedTool,kind:reviewRoute?.kind});continue;
  }
  if(calls.some(c=>isWorkspaceProposal(c.name))){
    if(calls.length!==1 || repeating || selectedPayee){feedback(calls,{status:'clarify',reason:'prepare_one_action_separately'});continue}
+   expectedTool=undefined;
    if(!reviewChat){feedback(calls,{status:'clarify',reason:'open_chat_to_prepare_review'});sealed=true;continue}
    const [c]=calls;
    const finish=actions.begin('workspace_review_unknown');
    try{
-     expectedTool=undefined;
      const outcome=await reviewChat.prepare(c.name,c.args,body.message,body.requestId,destinationChoice);
      if(c.name==='reviewDestination' && outcome.result.status==='clarify' && Array.isArray(outcome.result.choices)){
        const ids=outcome.result.choices.slice(0,8).map(row=>row.id);
        if(ids.length)await remember({...session,destinationChoice:{kind:c.args.kind,ids,until:Date.now()+120000}});
      }
      workspaceReview=outcome.review;finish(workspaceReview?'workspace_review_ready':'workspace_review_unavailable');
-     feedback(calls,outcome.result);sealed=true;continue;
+     const result=workspaceReview?{...outcome.result,presentation:reviewPresentation(workspaceReview.preview)}:outcome.result;
+     feedback(calls,result);sealed=true;continue;
    }catch(error){return providerFailure(error.code||'bank_read_unavailable',error.status?error.message:'Не удалось проверить предложение по данным банка. Попробуйте позже.')}
  }
  if(calls.some(c=>isWorkspaceRead(c.name) || ['promises','incomeForecast'].includes(c.name)) &&
@@ -804,6 +811,7 @@ export function makeHandler(env=process.env, request=fetch){
  if(!repeating && calls.some(c=>c.name==='registerPromise')){
    if(calls.length!==1){feedback(calls,{validation:'promise_operations_must_be_separate'});continue}
    const c=calls[0];
+   if(expectedTool==='registerPromise'){expectedTool=undefined;sealed=true}
    let result;
    const terms=verifiedPromise(c.args,promiseEvidence);
    if(!terms){result={registered:false,validation:'promise_terms_unverified',requiredFields:['payer','amountMinor','currency','date']}}
