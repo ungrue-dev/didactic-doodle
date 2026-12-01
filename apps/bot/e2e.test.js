@@ -719,6 +719,7 @@ test('every fragment reaches the provider and only model-requested reviews can b
  const redis=fixtureRedis();
  const env={...redis.env,BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'k'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
  let first=true, draftPosts=0, bankReads=0;
+ let displayName;
  const malformedCalls=new Map();
  const markup='<｜DSML｜tool_calls><｜DSML｜invoke name="accounts">';
  const turns=[];
@@ -729,7 +730,9 @@ test('every fragment reaches the provider and only model-requested reviews can b
      if(options.method==='GET')bankReads++;
      assert(!String(url).endsWith('/confirm'));
      if(String(url).endsWith('/v1/drafts')){draftPosts++;assert.deepEqual(JSON.parse(options.body),requested)}
-     return fetch(url,options);
+     const result=await fetch(url,options);
+     if(String(url).endsWith('/payees'))displayName=(await result.clone().json()).payees[0].name;
+     return result;
    }
    assert.equal(url,'https://openrouter.ai/api/v1/chat/completions');
    const {messages}=JSON.parse(options.body);
@@ -744,6 +747,15 @@ test('every fragment reaches the provider and only model-requested reviews can b
    if(user==='сбой')throw new DOMException('fixture','TimeoutError');
    const call=(name,args)=>({role:'assistant',tool_calls:[{id:'fixture',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
    const last=messages.at(-1);
+   const recovered=user.startsWith('Мастерская «') || user==='в бунах, с основы';
+   if(recovered){
+     if(last.role==='user')return Response.json({choices:[{message:{content:'Проверяю данные. '+markup.replace('accounts',user==='в бунах, с основы'?'propose':'collect')+'{"payeeId":"p7","amountMinor":1}'}}]});
+     assert(!JSON.stringify(messages).includes('DSML'));
+     if(last.role==='system')return Response.json({choices:[{message:call('collect',{mode:'update'})}]});
+     const result=JSON.parse(last.content);
+     if(result.verifiedTerms)return Response.json({choices:[{message:call('propose',result.verifiedTerms)}]});
+     return Response.json({choices:[{message:{content:'Черновик готов к проверке.'}}]});
+   }
    if(last.role==='tool' && JSON.parse(last.content).status==='pending_human_review')throw new DOMException('fixture','TimeoutError');
    let message={role:'assistant',content:'Ответ для проверки транспорта.'};
    if(last.role==='user')message=call('collect',{mode:user.startsWith('Подготовь перевод')?'start':'update'});
@@ -771,4 +783,15 @@ test('every fragment reaches the provider and only model-requested reviews can b
    if(status===503)assert.equal(data.code,'model_malformed');else assert.equal(data.message,'Ответ модели после восстановления.');
  }
  assert.equal(bankReads,readsBefore);assert.equal(draftPosts,1);
+ const intro='Подготовь перевод поставщику. Пока только черновик, не списывай деньги.';
+ for(const sequence of [[intro,'мастерской','7к','нет, пусть будет 6к','в бунах, с основы'],[intro,displayName+'. Сумма 6000 BYN, с основного счёта. Только черновик.']]){
+   cookie='';const before=draftPosts;
+   for(const [index,message] of sequence.entries()){
+     const r=await fetch(address+'/api/chat',{method:'POST',headers:{origin:address,cookie,'content-type':'application/json'},body:JSON.stringify({action:'chat',message})});
+     if(r.headers.has('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];
+     const data=await r.json();assert.equal(r.status,200);assert(!JSON.stringify(data).includes('DSML'));
+     if(index===sequence.length-1){assert.equal(data.draft?.status,'pending');assert.equal(data.draft.payeeName,displayName);assert.ok(data.ticket);assert.equal(draftPosts,before+1)}
+     else assert.equal(draftPosts,before);
+   }
+ }
 });

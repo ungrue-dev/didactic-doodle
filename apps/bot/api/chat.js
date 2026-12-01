@@ -136,16 +136,17 @@ function explicitAmountMinor(clause,currency,payee){
 // Accept only complete slot fragments. Unparsed words cannot silently change a saved payment.
 function paymentSlots(text,accounts,payees){
  let rest=text.trim().replace(/^(?:(?:нет,?\s+)?(?:лучше|пусть\s+будет)|поправка|исправление|точнее)[,:]?\s+/iu,'');
+ rest=rest.replace(/\.\s*только черновик[.!]?$/iu,'').replace(/\.\s*сумма\s+(?=\d)/iu,' ');
  const recipientSelection=/^([а-яё]+)\s+(?:хочу\s+)?(?:перевести|отправить)[.!]?$/iu.exec(rest);
  if(recipientSelection)rest=recipientSelection[1];
  else rest=rest.replace(/^переведи,?\s+пожалуйста,?\s+/iu,'').replace(/^подготовь\s+(?:чек|черновик)\s+/iu,'').replace(/(?:^|\s)(?:переведи|отправь)(?=\s)/iu,' ');
  const slots={};
  rest=rest.replace(/(?<![\p{L}\d.,+-])(\d{1,8})(?:[.,](\d{1,2}))?\s+(?=(?:usd|byn|бун|доллар(?:а|ов)?|бакс(?:а|ов)?|рублей|рубля|рубль)(?!\p{L}))/iu,(_,whole,fraction='')=>{slots.amountMinor=Number(whole)*100+Number(fraction.padEnd(2,'0'));return ' '});
  const take=(pattern,apply)=>{rest=rest.replace(pattern,(...match)=>{apply(...match);return ' '})};
- take(/(?<![\p{L}\d])(?:с|со)\s+(?:сч[её]та\s+)?(основного|резервного|валютного)(?:\s+сч[её]та)?(?!\p{L})/iu,(_,name)=>{
-   slots.accountId={основного:'main',резервного:'reserve',валютного:'usd'}[name.toLowerCase()];
+ take(/(?<![\p{L}\d])(?:с|со)\s+(?:сч[её]та\s+)?(основного|основы|резервного|валютного)(?:\s+сч[её]та)?(?!\p{L})/iu,(_,name)=>{
+   slots.accountId={основы:'main',основного:'main',резервного:'reserve',валютного:'usd'}[name.toLowerCase()];
  });
- take(/(?<![\p{L}\d])(?:usd|доллар(?:а|ов)?|бакс(?:ов|а)?|byn|бун|рубль|рубля|рублей)(?!\p{L})/iu,unit=>{
+ take(/(?<![\p{L}\d])(?:в\s+бунах|usd|доллар(?:а|ов)?|бакс(?:ов|а)?|byn|бун|рубль|рубля|рублей)(?!\p{L})/iu,unit=>{
    slots.currency=/^(?:usd|доллар|бакс)/iu.test(unit)?'USD':'BYN';
  });
  // A directory suffix belongs to its category, never to the amount.
