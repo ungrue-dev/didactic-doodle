@@ -280,7 +280,7 @@ test('demo incoming is a bank-generated event with a separate human decision and
   const preview={kind:'incoming'};
   const view=reviewPresentation(preview);
   assert.deepEqual(view.editableFields,[]);assert.equal(view.parametersSelectedBy,'bank');
-  assert.equal(view.finalButton.label,'Сгенерировать');assert.equal(view.dismissButton,'Отклонить');
+  assert.equal(view.finalButton.label,'Сгенерировать');assert.equal(view.dismissButton,'Отменить');
   assert(claimsWorkspaceExecution('После открытия укажите сумму и выберите счёт.',preview));
   assert(claimsWorkspaceExecution('Можно выбрать валюту поступления.',preview));
   assert(!claimsWorkspaceExecution('Нажмите «Сгенерировать». Банк сам выберет сумму и счёт.',preview));

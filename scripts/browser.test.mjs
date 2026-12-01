@@ -430,7 +430,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const pick=await chat('мастерская '+number)
   const pending=await evaluate('responses['+pick+'].data.draft')
   assert.deepEqual([pending.payeeName,pending.currency,pending.accountId,pending.amountMinor,pending.status],['Мастерская «Демо-'+number+'»','USD','usd',10000,'pending'])
-  await perform('[...document.querySelectorAll("aside button")].find(b=>b.checkVisibility() && !b.disabled && b.textContent==="Отклонить").click()')
+  await perform('[...document.querySelectorAll("aside button")].find(b=>b.checkVisibility() && !b.disabled && b.textContent==="Отменить").click()')
   await view('pending');await waitFor(emptyPending);await view('chat')
   const missing=await chat('слушай кинь пж 13 рублей с резервного, как обычно')
   assert.equal(await evaluate('Boolean(responses['+missing+'].data.draft)'),false)
@@ -522,7 +522,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.deepEqual(await evaluate('responses['+replay+'].data.receipt'),await evaluate('responses['+confirmed+'].data.receipt'))
   assert.equal(await balance(),first-7500)
   await chat('Перевод 75 BYN с основного получателю p0')
-  const rejected=await perform(click('Отклонить'))
+  const rejected=await perform(click('Отменить'))
   assert.equal(await evaluate('responses['+rejected+'].data.receipt.status'),'cancelled')
   assert.equal(await balance(),first-7500)
   const sizes=kind==='desktop'?[[1280,720],[1600,900],[1024,576]]:[[390,844],[320,640]]
@@ -538,7 +538,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
       return {below:yes.top>=heading.bottom,apart:no.left>=yes.right||no.top>=yes.bottom,
         fits:Math.max(yes.right,no.right)<=innerWidth,focus:document.activeElement.textContent,enter:getComputedStyle(card).animationName};
     })()`)
-    assert.deepEqual(layout,{below:true,apart:true,fits:true,focus:'Отклонить',enter:motion==='reduce'?'none':'message-arrival'})
+    assert.deepEqual(layout,{below:true,apart:true,fits:true,focus:'Отменить',enter:motion==='reduce'?'none':'message-arrival'})
     await evaluate('document.activeElement.click()')
     await waitFor('document.activeElement.id==="incoming" && !document.querySelector(".income-actions")')
   }
@@ -607,7 +607,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('!document.querySelector(".draft-editor")')
   assert.equal(await evaluate('document.activeElement.textContent'),'Изменить')
   assert.equal(await evaluate('[...document.querySelectorAll("aside button")].filter(b=>!b.disabled && b.textContent==="Подтвердить").length'),2)
-  await perform(click('Отклонить'))
+  await perform(click('Отменить'))
   await perform(click('Подтвердить'))
   await waitFor('Boolean(document.querySelector("dialog[open]"))')
   await evaluate(click('Закрыть'))
@@ -903,8 +903,15 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await evaluate('document.querySelector('+JSON.stringify(archiveButton)+').click()');
   await waitFor('document.querySelector(".pending-review [data-action=cancel]")');
   assert.ok(await evaluate('document.querySelector(".pending-review").textContent.includes("40,00")'));
+  const actionBoxes=await evaluate(`Array.from(document.querySelectorAll('.pending-review .transfer-actions>button'),b=>{
+    const r=b.getBoundingClientRect();return {label:b.textContent,x:r.x,y:r.y,w:r.width,h:r.height}
+  })`);
+  assert.deepEqual(actionBoxes.map(b=>b.label),['Изменить','Подтвердить','Отменить']);
+  const firstAction=actionBoxes[0];
+  assert.ok(actionBoxes.every(b=>Math.abs(b.w-firstAction.w)<1 && b.h===firstAction.h && b.h>=44));
+  assert.ok(actionBoxes.every(b=>b.y===firstAction.y) || actionBoxes.every(b=>b.x===firstAction.x));
   await evaluate('document.querySelector(".pending-review [data-action=cancel]").click()');
-  await waitFor('document.querySelector(".pending-review").textContent.includes("Перевод отклонён")');
+  await waitFor('document.querySelector(".pending-review").textContent.includes("Перевод отменён")');
   await key('Escape','Escape');
   assert.equal((await receipts()).length,receiptCount+1);
   const closedStatus=await evaluate('fetch("/api/activity?view=draft&id='+ids[1]+'").then(r=>r.status)');

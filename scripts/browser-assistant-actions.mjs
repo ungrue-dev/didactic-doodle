@@ -75,7 +75,7 @@ export async function checkAssistantActions({evaluate,waitFor,view,press,api,key
   last=await ask(incomeRequest);await openReview(last);
   const prompt='#income-prompt[open]';await waitFor(element(prompt));
   assert.deepEqual(balances(await api({action:'getOverview'})),balances(before));
-  await press(`[...${element(prompt)}.querySelectorAll('button')].find(b=>b.textContent==='Отклонить')`);
+  await press(`[...${element(prompt)}.querySelectorAll('button')].find(b=>b.textContent==='Отменить')`);
   await waitFor('!'+element(prompt));assert.deepEqual(balances(await api({action:'getOverview'})),balances(before));
 
   await openReview(last);await press(element(prompt+' [data-action=generate]'));

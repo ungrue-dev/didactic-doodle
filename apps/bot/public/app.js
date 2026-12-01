@@ -45,7 +45,7 @@ async function sendRequest(body){
 }
 const fields={totalMinor:'Всего к списанию',expiresAt:'Действителен до',accountName:'Название счёта',payeeName:'Получатель',balanceAfterMinor:'Остаток',transaction:'Операция',draftId:'Черновик',at:'Время',direction:'Направление',eventKey:'Номер события',id:'Номер',accountId:'Счёт',payeeId:'Код получателя',amountMinor:'Сумма',currency:'Валюта',status:'Статус',feeMinor:'Комиссия'};
 function show(parent,obj){
- const states={pending:'На проверке',cancelled:'Отклонён',confirmed:'Подтверждён',incoming:'Поступление',outgoing:'Списание'};
+ const states={pending:'На проверке',cancelled:'Отменён',confirmed:'Подтверждён',incoming:'Поступление',outgoing:'Списание'};
  for(const [k,v] of Object.entries(obj)){
    const row=add(parent,'div','');
    if(v && typeof v==='object'){add(row,'strong',fields[k]||k);show(row,v);continue}
@@ -173,16 +173,18 @@ function card(d,el=add(log,'aside',''),heading='Учебный перевод'){
  add(el,'strong',heading);
  const {balanceWarning,...terms}=d.draft;
  show(el,terms);showFloorWarning(el,balanceWarning);
- const edit=add(el,'button','Изменить');
- for(const [action,label] of [['confirm',decisionLabels.draft],['cancel',decisionLabels.rejectDraft]]){
-   const b=add(el,'button',label);
+ el.classList.add('transfer-card');
+ const actions=add(el,'div','');actions.className='transfer-actions';
+ const edit=add(actions,'button','Изменить');
+ for(const [action,label] of [['confirm',decisionLabels.draft],['cancel',decisionLabels.cancelAction]]){
+   const b=add(actions,'button',label);
    b.dataset.action=action;
    b.onclick=async()=>{
      const buttons=[...el.querySelectorAll('button')];
      buttons.forEach(x=>x.disabled=true);
      try{
        const r=await post({action,ticket:d.ticket});
-       const message=action==='confirm'?'Перевод выполнен':'Перевод отклонён';
+       const message=action==='confirm'?'Перевод выполнен':'Перевод отменён';
        for(const item of new Set([el,document.getElementById('draft-'+d.draft.id)])){
          if(!item)continue;
          item.replaceChildren();add(item,'strong',message);
@@ -362,7 +364,7 @@ function renderPromiseReview(line,review,chatId){
  }
  const status=add(section,'p','Запись появится в списке обещаний после подтверждения.');status.setAttribute('role','status');
  const buttons=add(section,'div','');buttons.className='promise-actions';
- for(const [action,label] of [['acceptPromise',decisionLabels.promise],['declinePromise',decisionLabels.rejectPromise]]){
+ for(const [action,label] of [['acceptPromise',decisionLabels.promise],['declinePromise',decisionLabels.cancelAction]]){
    const button=add(buttons,'button',label);button.type='button';button.dataset.promiseDecision=action;
    button.onclick=async()=>{
      if(historyUI.id!==chatId || navigating || !section.isConnected || button.disabled)return;
@@ -476,7 +478,7 @@ function prepareIncoming(trigger,reviewTicket){
  box.id='income-prompt';box.className='income-card';box.setAttribute('aria-labelledby','income-question');
  add(box,'strong','Сгенерировать учебное поступление?').id='income-question';
  const actions=add(box,'div','');actions.className='income-actions';
- const yes=add(actions,'button',decisionLabels.incoming),no=add(actions,'button','Отклонить');
+ const yes=add(actions,'button',decisionLabels.incoming),no=add(actions,'button',decisionLabels.cancelAction);
  yes.dataset.action='generate';yes.disabled=true;
  const status=add(box,'div',reviewTicket?'':'Подготавливаю…');status.setAttribute('role','status');
  let ticket=reviewTicket;

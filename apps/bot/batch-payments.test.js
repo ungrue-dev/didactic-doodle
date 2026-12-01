@@ -30,7 +30,7 @@ test('batch proposals preserve source order and independent human decisions acro
       toolResult=JSON.parse(last.content);
       if(wrongButton && toolResult.reviewedDrafts){
         buttonNarrations++;
-        assert.ok(messages[0].content.includes('"actions":["Подтвердить","Отклонить"]'));
+        assert.ok(messages[0].content.includes('"actions":["Подтвердить","Отменить"]'));
         assert.ok(!messages[0].content.includes('Отказаться'));
         return Response.json({choices:[{message:{content:wrongLabels}}]});
       }
@@ -89,7 +89,7 @@ test('batch proposals preserve source order and independent human decisions acro
   wrongButton=false;
   assert.equal(buttonNarrations,1);
   assert.equal(prepared.source,'model');
-  assert.equal(prepared.message,'Для первого и второго черновика доступны «Подтвердить» и «Отклонить». Чтобы отказаться, нажмите "Отклонить" в нужной карточке.');
+  assert.equal(prepared.message,'Для первого и второго черновика доступны «Подтвердить» и «Отменить». Чтобы отказаться, нажмите "Отменить" в нужной карточке.');
   assert.deepEqual((await activity('pending')).map(d=>d.id).sort(),prepared.drafts.map(c=>c.draft.id).sort());
   assert.deepEqual(prepared.drafts.map(c=>[c.draft.payeeId,c.draft.amountMinor,c.draft.currency,c.draft.accountId]),
     [['p0',2500,'BYN','main'],['p1',4050,'USD','usd']]);

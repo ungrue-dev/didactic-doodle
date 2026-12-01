@@ -315,6 +315,10 @@ header nav svg{display:none}
 .pending-review{max-inline-size:min(34rem,92vw);max-block-size:85vh;overflow:auto}
 .pending-review aside>strong{display:block;margin-bottom:.6rem}
 .pending-review button,#activity .pending-source{margin:.4rem .3rem .1rem 0}
+.transfer-card{container-type:inline-size}
+.transfer-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.transfer-actions>button{margin:0;min-height:44px;padding:8px 4px;font-size:14px;line-height:1.25}
+@container (max-width:18rem){.transfer-actions{grid-template-columns:1fr}}
 
 .cashflow-stage:focus-visible {outline:2px solid #126843;outline-offset:3px}
 .monthly-cashflow {margin:14px 0 0}
