@@ -8,6 +8,142 @@ const active=cards+':not([inert])'
 const previousButton='[data-account-prev]',nextButton='[data-account-next]'
 const element=selector=>'document.querySelector('+JSON.stringify(selector)+')'
 
+// Called inside Chromium for either the top-level page or the embedded document.
+function readCard(doc){
+  const card=doc.querySelector('#dashboard .account-forecast:not([inert])')
+  const view=doc.defaultView,root=doc.documentElement
+  const current=card.querySelector('.account-balance-panel'),projection=card.querySelector('.account-projection-panel')
+  const viewport=doc.querySelector('.account-carousel-viewport').getBoundingClientRect()
+  const metrics=node=>{
+    const rect=node.getBoundingClientRect(),style=view.getComputedStyle(node)
+    return {left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,background:style.backgroundColor}
+  }
+  const amount=current.querySelector('.account-current .amount'),estimate=projection.querySelector('.cashflow-value .large-value')
+  return {
+    id:card.dataset.accountId, width:root.clientWidth,scrollWidth:root.scrollWidth,x:view.scrollX,
+    mainWidth:doc.querySelector('main').clientWidth,mainScrollWidth:doc.querySelector('main').scrollWidth,
+    viewport:{left:viewport.left,right:viewport.right},card:metrics(card),current:metrics(current),projection:metrics(projection),
+    currentText:amount.textContent,forecastText:estimate.textContent,
+    currentSize:parseFloat(view.getComputedStyle(amount).fontSize),forecastSize:parseFloat(view.getComputedStyle(estimate).fontSize),
+    currency:current.querySelector('.account-currency').textContent,name:current.querySelector('h2').textContent,
+    chartInside:!!projection.querySelector('svg.cashflow-plot'),amounts:[metrics(amount),metrics(estimate)]
+  }
+}
+
+function checkCard(state,account,series,width){
+  assert.equal(state.id,account.id)
+  assert.equal(state.name,account.name)
+  assert.equal(state.currency,account.currency)
+  assert.equal(compact(state.currentText),money(account.balanceMinor)+account.currency,account.name+' current bank balance')
+  assert.equal(compact(state.forecastText),money(series.days.at(-1).projectedCloseMinor)+account.currency,account.name+' closing forecast')
+  assert.ok(state.currentSize>state.forecastSize,account.name+' current balance must be more prominent')
+  assert.ok(state.current.bottom<=state.projection.top+1 && state.chartInside,account.name+' separate panels')
+  if(width!==undefined)assert.equal(state.width,width,account.name+' layout viewport')
+  assert.ok(state.scrollWidth<=state.width+1 && state.mainScrollWidth<=state.mainWidth+1,account.name+' horizontal page overflow')
+  assert.equal(state.x,0)
+  for(const panel of [state.current,state.projection])assert.equal(panel.background,'rgb(255, 255, 255)')
+  for(const rect of [state.card,state.current,state.projection,...state.amounts]){
+    assert.ok(rect.right>rect.left && rect.left>=Math.max(-1,state.viewport.left-1) &&
+      rect.right<=Math.min(state.width+1,state.viewport.right+1),account.name+' content outside active slide')
+  }
+}
+
+async function touchDrag(command,evaluate,point,offsets,onMove){
+  await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
+  try{
+    for(const delta of offsets){
+      await command('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:point.x+delta.x,y:point.y+delta.y}]})
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))')
+      if(onMove)await onMove()
+    }
+  }finally{await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}
+}
+
+// Drag to the physical edges, beyond the chart's padding. Inspect the document
+// while the finger is down as well as after each slide has settled.
+async function checkCompactSlides({command,evaluate,waitFor,open,model,width,embedded=false}){
+  const doc=embedded?'document.querySelector("iframe").contentDocument':'document'
+  const inPage=code=>'((doc)=>{'+code+'})('+doc+')'
+  const view=inPage("const c=doc.querySelector('#dashboard .account-forecast:not([inert])'), v=doc.querySelector('.account-carousel-viewport'); return c && v && Math.abs(c.getBoundingClientRect().left-v.getBoundingClientRect().left)<1 && c.dataset.accountId")
+  const frameLeft=embedded?await evaluate('document.querySelector("iframe").getBoundingClientRect().left'):0
+  async function check(index){
+    await waitFor(view+'==='+JSON.stringify(open[index].id))
+    const series=model.accounts.find(row=>row.accountId===open[index].id)
+    const snapshot=await evaluate('('+readCard+')('+doc+')')
+    checkCard(snapshot,open[index],series,width)
+  }
+  async function drag(direction){
+    const point=await evaluate(inPage(`
+      const v=doc.querySelector('.account-carousel-viewport'), plot=v.querySelector('.account-forecast:not([inert]) .cashflow-plot')
+      plot.scrollIntoView({block:'center',behavior:'instant'})
+      const r=plot.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2
+      if(!v.contains(doc.elementFromPoint(x,y)))throw Error('Chart cannot receive an edge swipe')
+      const host=doc.defaultView.frameElement?.getBoundingClientRect()
+      return {x:x+(host?.left||0),y:y+(host?.top||0)}
+    `))
+    const end=frameLeft+(direction<0?2:width-2)
+    const offsets=[0.35,0.7,1].map(factor=>({x:(end-point.x)*factor,y:0}))
+    await touchDrag(command,evaluate,point,offsets,async()=>{
+      const widthState=await evaluate(inPage(`const root=doc.documentElement, win=doc.defaultView;
+        return [root.clientWidth,root.scrollWidth,win.scrollX,win.visualViewport.width,win.visualViewport.offsetLeft]`))
+      assert.equal(widthState[0],width,'layout viewport during swipe')
+      assert.ok(widthState[1]<=width+1 && widthState[2]===0 && widthState[3]<=width+1 && widthState[4]===0,
+        'viewport shifted during swipe: '+JSON.stringify(widthState))
+    })
+  }
+  await check(0)
+  const scroll=await evaluate(inPage(`const root=doc.scrollingElement, main=doc.querySelector('main');
+    const before=main.scrollTop;
+    main.scrollTo({top:main.scrollHeight,behavior:'instant'});
+    const result={height:root.clientHeight,scrollHeight:root.scrollHeight,outerScroll:root.scrollTop,
+      mainScrolled:main.scrollTop>0,mainEnd:main.scrollTop+main.clientHeight,mainHeight:main.scrollHeight};
+    main.scrollTo({top:before,behavior:'instant'});
+    return result`))
+  assert.ok(scroll.scrollHeight<=scroll.height+1 && scroll.outerScroll===0,'extra scrollable space outside mobile main: '+JSON.stringify(scroll))
+  assert.ok(scroll.mainScrolled && Math.abs(scroll.mainEnd-scroll.mainHeight)<=1,'last dashboard row must be reachable inside main')
+  await drag(1);await check(0)
+  for(let i=1;i<open.length;i++){await drag(-1);await check(i)}
+  await drag(-1);await check(open.length-1)
+  for(let i=open.length-2;i>=0;i--){await drag(1);await check(i)}
+}
+
+// Serve just the test host through CDP. The iframe, its security policy, static
+// assets and bank traffic all come from the normal /embed HTTP route.
+export async function checkEmbeddedForecast({evaluate,waitFor,command,ws,url,width}){
+  const host=url+'/browser-test-forecast-host'
+  const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Forecast host</title><style>*{box-sizing:border-box}body{margin:0}iframe{display:block;width:100%;height:100dvh;border:0}</style><iframe src="/embed" title="Бизнес-банк"></iframe>'
+  await command('Fetch.enable',{patterns:[{urlPattern:host,resourceType:'Document'}]})
+  let listener
+  try{
+    const fulfilled=new Promise((resolve,reject)=>{
+      listener=event=>{
+        const packet=JSON.parse(event.data)
+        if(packet.method!=='Fetch.requestPaused' || packet.params.request.url!==host)return
+        command('Fetch.fulfillRequest',{requestId:packet.params.requestId,responseCode:200,
+          responseHeaders:[{name:'Content-Type',value:'text/html; charset=utf-8'}],body:Buffer.from(html).toString('base64')}).then(resolve,reject)
+      }
+      ws.addEventListener('message',listener)
+    })
+    await Promise.all([fulfilled,command('Page.navigate',{url:host})])
+  }finally{
+    ws.removeEventListener('message',listener)
+    await command('Fetch.disable',{})
+  }
+  const frame='document.querySelector("iframe")'
+  await waitFor(frame+'?.contentDocument?.querySelector(".account-forecast .cashflow-plot")')
+  assert.equal(await evaluate(frame+'.contentWindow.location.pathname'),'/embed')
+  const overview=await evaluate(frame+`.contentWindow.fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'getOverview'})}).then(r=>r.json())`)
+  const open=overview.accounts.filter(account=>account.status!=='closed')
+  assert.equal(open.length,3)
+  await checkCompactSlides({evaluate,waitFor,command,width,open,model:overview.monthlyCashflow,embedded:true})
+  // A banking host can allocate less space than the phone's physical screen.
+  await evaluate(frame+'.style.width="320px"')
+  await waitFor(frame+'.contentDocument.documentElement.clientWidth===320')
+  await checkCompactSlides({evaluate,waitFor,command,width:320,open,model:overview.monthlyCashflow,embedded:true})
+  const hostWidth=await evaluate('[innerWidth,document.documentElement.scrollWidth,scrollX]')
+  assert.deepEqual(hostWidth,[width,width,0])
+}
+
 // Compare the rendered accounts, selected dates and money with the bank in this browser session.
 export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,capture,press}){
   const overview=await api({action:'getOverview'})
@@ -38,13 +174,8 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
   async function swipe(dx,dy,returnToStart=false){
     const point=await evaluate(`(()=>{const stage=document.querySelector('${active} .cashflow-plot');stage.scrollIntoView({block:'center',behavior:'instant'});
       const r=stage.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
-    await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
     const positions=returnToStart?[1,2,3,4,5,4,3,2,1,0]:[1,2,3,4,5]
-    for(const i of positions){
-      await command('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:point.x+dx*i/5,y:point.y+dy*i/5}]})
-      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))')
-    }
-    await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await touchDrag(command,evaluate,point,positions.map(i=>({x:dx*i/5,y:dy*i/5})))
   }
   async function revisit(){
     await evaluate("window.previousForecast=document.querySelector('#dashboard').firstElementChild")
@@ -105,10 +236,8 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
   if(kind==='mobile'){
     try{
       await command('Emulation.setDeviceMetricsOverride',{width:320,height:640,deviceScaleFactor:1,mobile:true})
-      await checkGeometry()
       await captureAtTop('account-forecasts-320')
-      await swipe(-72,0);await showing(1);await checkGeometry()
-      await swipe(72,0);await showing(0)
+      await checkCompactSlides({command,evaluate,waitFor,open,model,width:320})
     }finally{
       await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
     }
@@ -126,8 +255,7 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     assert.equal(await content('h2'),account.name)
     assert.equal(await content('.account-currency'),currency)
     assert.equal(await evaluate(slider+'.getAttribute("aria-label")'),'День месяца · '+account.name)
-    assert.equal(compact(await content('.account-current .amount')),money(account.balanceMinor)+currency)
-    assert.equal(compact(await content('.large-value')),money(days.at(-1).projectedCloseMinor)+currency)
+    checkCard(await evaluate('('+readCard+')(document)'),account,model.accounts.find(row=>row.accountId===accountId),kind==='mobile'?390:undefined)
     assert.equal(await evaluate(`Boolean(${node('.cashflow-actual')} && ${node('.cashflow-forecast')})`),true)
     if(days.some(day=>[day.actualCloseMinor,day.projectedCloseMinor].some(value=>Number.isSafeInteger(value) && value<0))){
       assert.match(await content('.cashflow-scale'),/[−-]/u,account.name+' negative balance scale')
