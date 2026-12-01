@@ -8,8 +8,8 @@ const deepseek = 'deepseek/deepseek-v4-flash-0731';
 const id = {type:'string', pattern:'^[a-zA-Z0-9_-]{1,80}$'};
 const accountId={type:'string',enum:['main','reserve','usd','archive']};
 const proposal = {accountId,payeeId:id,amountMinor:{type:'integer',minimum:1,maximum:1000000000},currency:{type:'string',enum:['BYN','USD']}};
-const specs = {collect:{mode:{type:"string",enum:["start","update"]}},accounts:{},transactions:{accountId},payees:{},status:{draftId:id},propose:proposal};
-const descriptions={collect:'Проверить поля текущего поручения по словам пользователя. start начинает новое поручение, update дополняет активное. Не создаёт черновик.',accounts:'Прочитать счета, валюты и остатки.',transactions:'Прочитать историю операций, при необходимости по счёту.',payees:'Прочитать справочник доступных получателей.',status:'Проверить фактическое состояние указанного черновика.',propose:'Только по просьбе подготовить новый перевод. Указать проверяемые условия и сумму в сотых долях валюты. Создаёт черновик для проверки человеком.'};
+const specs = {transactionReference:{accountId,transactionId:id,mode:{type:'string',enum:['inspect','repeat']}},collect:{mode:{type:"string",enum:["start","update","clear","resume"]}},accounts:{},transactions:{accountId},payees:{},status:{draftId:id},propose:proposal};
+const descriptions={transactionReference:'Проверить исходящую операцию по ID из истории и доступные средства. inspect сохраняет ссылку, repeat перепроверяет условия для явно запрошенного повторения.',collect:'Проверить поля текущего поручения по словам пользователя. start начинает новое поручение, update дополняет активное. Не создаёт черновик.',accounts:'Прочитать счета, валюты и остатки.',transactions:'Прочитать историю операций, при необходимости по счёту.',payees:'Прочитать справочник доступных получателей.',status:'Проверить фактическое состояние указанного черновика.',propose:'Только по просьбе подготовить новый перевод. Указать проверяемые условия и сумму в сотых долях валюты. Создаёт черновик для проверки человеком.'};
 const tools = Object.entries(specs).map(([name,properties])=>({type:'function',function:{name,description:descriptions[name],parameters:{type:'object',properties,required:name==='transactions'?[]:Object.keys(properties),additionalProperties:false}}}));
 function check(ok){if(!ok)throw Error('invalid')}
 function validate(name,args){
@@ -138,7 +138,9 @@ function paymentSlots(text,accounts,payees){
  let rest=text.trim().replace(/^(?:нет,?\s+лучше|лучше|поправка|исправление|точнее)[,:]?\s+/iu,'');
  const recipientSelection=/^([а-яё]+)\s+(?:хочу\s+)?(?:перевести|отправить)[.!]?$/iu.exec(rest);
  if(recipientSelection)rest=recipientSelection[1];
+ else rest=rest.replace(/^переведи,?\s+пожалуйста,?\s+/iu,'').replace(/^подготовь\s+(?:чек|черновик)\s+/iu,'').replace(/(?:^|\s)(?:переведи|отправь)(?=\s)/iu,' ');
  const slots={};
+ rest=rest.replace(/(?<![\p{L}\d.,+-])(\d{1,8})(?:[.,](\d{1,2}))?\s+(?=(?:usd|byn|бун|доллар(?:а|ов)?|бакс(?:а|ов)?|рублей|рубля|рубль)(?!\p{L}))/iu,(_,whole,fraction='')=>{slots.amountMinor=Number(whole)*100+Number(fraction.padEnd(2,'0'));return ' '});
  const take=(pattern,apply)=>{rest=rest.replace(pattern,(...match)=>{apply(...match);return ' '})};
  take(/(?<![\p{L}\d])(?:с|со)\s+(?:сч[её]та\s+)?(основного|резервного|валютного)(?:\s+сч[её]та)?(?!\p{L})/iu,(_,name)=>{
    slots.accountId={основного:'main',резервного:'reserve',валютного:'usd'}[name.toLowerCase()];
@@ -155,10 +157,11 @@ function paymentSlots(text,accounts,payees){
  });
  take(/(?<![\p{L}\d.,+-])(\d{1,8}(?:[.,]\d{1,2})?)([кk])?(?![\p{L}\d]|[.,]\d)/iu,(_,amount,thousands)=>{
    const [whole,fraction='']=amount.split(/[.,]/);
+   if(slots.amountMinor!==undefined){slots.amountMinor=NaN;return}
    slots.amountMinor=(Number(whole)*100+Number(fraction.padEnd(2,'0')))*(thousands?1000:1);
  });
  if(!Object.keys(slots).length || !/^[\s,.!]*$/u.test(rest) || /[,\.]\s*[,\.]/u.test(rest.trim()))return;
- if(slots.amountMinor!==undefined && (slots.amountMinor<1 || slots.amountMinor>proposal.amountMinor.maximum))return;
+ if(slots.amountMinor!==undefined && (!Number.isSafeInteger(slots.amountMinor) || slots.amountMinor<1 || slots.amountMinor>proposal.amountMinor.maximum))return;
  if(slots.accountId && !accounts.some(a=>a.id===slots.accountId && a.status==='open'))return;
  return slots;
 }
@@ -237,7 +240,7 @@ export function makeHandler(env=process.env, request=fetch){
    const window=await history.conversation(body.chatId,body.requestId,body.message);
    if(!window)return send(404,{error:'Чат не найден.'});
    conversation=window.messages;savedTransfer=window.transferContext;reference=window.reference;
-   if(reference)refUpdate=null;
+
    if(!window.remaining)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
    record=(response,read,question)=>history.append(body.chatId,body.requestId,body.message,response,read,question,(response.draft||response.drafts)?null:transferUpdate,refUpdate);
  }
@@ -334,13 +337,40 @@ export function makeHandler(env=process.env, request=fetch){
    }
    return send(200,{receipt:await bank(path,payload,{'Idempotency-Key':card.key})});
  }
+ function amountChoices(accounts,payees){
+   const input=body.message;
+   if(!/^(?:переведи|отправь|подготовь)\s/iu.test(input) || /[?;]|\sи\s|\n/iu.test(input))return;
+   const matches=[...input.matchAll(monetaryTerm)];
+   if(matches.length!==2)return;
+
+   const recipientText=input.replace(/(?<=USD|BYN)\s+(?:или|либо)\s+(?=\d)/iu,' ');
+   const payee=payees.find(p=>p.id===groundedRecipient(recipientText,payees));
+   if(!payee)return;
+   // Only quotation marks inside one exact directory-name span belong to the recipient.
+   const namesInQuotes=[payee.name,payee.name.replace('«','„').replace('»','“'),payee.name.replace('«','“').replace('»','”')];
+   const displayed=namesInQuotes.find(name=>input.includes(name));
+   if(/["'«»„“”‘’]/u.test(displayed?input.replace(displayed,' '):input))return;
+   const currency=/^(?:usd|доллар|бакс)/iu.test(matches[0][3])?'USD':'BYN';
+   const choices=matches.map((_,i)=>{
+     const other=matches[1-i];
+     return explicitAmountMinor(input.slice(0,other.index)+input.slice(other.index+other[0].length),currency,payee);
+   });
+   if(!choices.every(Number.isSafeInteger) || choices[0]===choices[1])return;
+
+   const names={main:/основн|\bmain\b/iu,reserve:/резервн|\breserve\b/iu,usd:/валютн|\busd\b/iu,archive:/архивн|\barchive\b/iu};
+   const named=accounts.filter(a=>names[a.id]?.test(input.replace(monetaryTerm,' ')));
+   if(!named.length && /(?:^|\s)(?:с|со|из)\s|сч[её]т/iu.test(input))return;
+   const sources=named.length?named:accounts.filter(a=>a.status==='open' && a.currency===currency);
+   if(sources.length!==1 || sources[0].status!=='open' || sources[0].currency!==currency)return;
+   return {payeeId:payee.id,accountId:sources[0].id,currency,choices,until:Date.now()+120000,key:randomUUID()};
+ }
  const binding=createHmac('sha256',env.SESSION_SECRET).update('conversation-payment:'+memoryScope).digest('hex');
  let active=session.collection?.until>Date.now()?session.collection:null;
  const verified=savedTransfer?.binding===binding?savedTransfer.terms:null;
  const ordinal=recipientReference(body.message);
  const target=session.listedUntil>Date.now()?session.recipients?.[ordinal]:undefined;
- const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Если условий недостаточно, спроси только о недостающем. Используй только справочник и не запрашивай реквизиты. Явное поручение с полными условиями — propose, до трёх отдельных черновиков. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики.'},...conversation,{role:'system',content:JSON.stringify({verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
- let collectedThisTurn=false, cards=[], sealed=false;
+ const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Если условий недостаточно, спроси только о недостающем. Используй только справочник и не запрашивай реквизиты. Явное поручение с полными условиями — propose, до трёх отдельных черновиков. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики.'},...conversation,{role:'system',content:JSON.stringify({ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
+ let collectedThisTurn=false, cards=[], sealed=false, checkedRecipient, accountRows;
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
  const providerFailure=(code,error)=>cards.length?send(200,{...cardData(),code,message:error}):send(503,{code,error});
  const feedback=(calls,result)=>{for(const c of calls)messages.push({role:'tool',tool_call_id:c.id,content:JSON.stringify(result)})};
@@ -375,7 +405,20 @@ export function makeHandler(env=process.env, request=fetch){
  }
  if(!m.tool_calls?.length){
    if(!m.content?.trim())return providerFailure('model_malformed',completionErrors.malformed);
-   return send(200,{message:m.content.slice(0,2400),...cardData()});
+   if(/(?:пришлите|сообщите|укажите|предоставьте|отправьте).{0,50}реквизит/iu.test(m.content)){
+     if(round>=3)return providerFailure('model_malformed',completionErrors.malformed);
+     messages.push({role:'assistant',content:m.content},{role:'system',content:'Сторонние реквизиты не принимаются. Ответь пользователю в рамках возможностей справочника.'});continue
+   }
+   const answer=m.content.trim().slice(0,2400);
+   if(!cards.length && active){
+     const display=checkedRecipient && words(answer).includes(words(checkedRecipient.name));
+     const amount=active.amountMinor && String(active.amountMinor/100)+' '+active.currency;
+     const asks=display && amount && answer.endsWith('?') && answer.split('?').length===2 && answer.includes(amount);
+     if(asks || active.confirmPayee){
+       active={...active,confirmPayee:Boolean(asks)};await remember({...session,collection:active});
+     }
+   }
+   return send(200,{message:answer,...(accountRows?{accounts:accountRows}:{}),...cardData()});
  }
  check(!sealed && round<4);
  check(m.tool_calls.length<=3);messages.push(m);
@@ -384,20 +427,66 @@ export function makeHandler(env=process.env, request=fetch){
    validate(name,args);
    return {name,args,id:call.id};
  });
+ if(calls.some(c=>c.name==='transactionReference')){
+   if(calls.length!==1){feedback(calls,{validation:'reference_separately'});continue}
+   const {accountId,transactionId,mode}=calls[0].args;
+   financialRead=true;
+   const [{transactions},{accounts},{payees}]=await Promise.all([bank('transactions?accountId='+encodeURIComponent(accountId)),bank('accounts'),bank('payees')]);
+   const tx=transactions.find(t=>t.id===transactionId && t.accountId===accountId && t.direction==='outgoing');
+   const account=accounts.find(a=>a.id===accountId && a.status==='open' && a.currency===tx?.currency);
+   const payee=payees.find(p=>p.id===tx?.payeeId);
+   if(!account||!payee||!Number.isSafeInteger(tx.amountMinor)||tx.amountMinor<=0){feedback(calls,{validation:'reference_unavailable'});continue}
+   const repeat=/^(?:если хватает,? )?(?:подготовь|подготовьте) такой же перевод(?: тому же получателю)?(?: с того же счета)?(?:,? но на (\d{1,7}(?:[.,]\d{1,2})?) (byn|usd))?[.!]?(?: только черновик[.!]?)?$/u.exec(body.message.toLowerCase().replace(/ё/gu,'е').trim());
+   if(mode==='repeat' && !(reference?.binding===binding && reference.id===tx.id && reference.accountId===accountId && repeat && (!repeat[2] || repeat[2].toUpperCase()===tx.currency))){feedback(calls,{validation:'unverified_repeat'});continue}
+   refUpdate={binding,id:tx.id,accountId};
+   const amountMinor=mode==='repeat' && repeat[1]?Math.round(Number(repeat[1].replace(',','.'))*100):tx.amountMinor;
+   const terms={accountId,payeeId:payee.id,currency:tx.currency,amountMinor};
+   if(mode==='repeat' && account.balanceMinor>=amountMinor){active={...terms,key:body.requestId||randomUUID()};collectedThisTurn=true}
+   feedback(calls,{verifiedTerms:terms,accountName:account.name,recipientName:payee.name,balanceMinor:account.balanceMinor,sufficient:account.balanceMinor>=amountMinor});continue
+ }
  if(calls.some(c=>c.name==='collect')){
    if(calls.length!==1){feedback(calls,{validation:'collect_separately'});continue}
    const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
    const mode=calls[0].args.mode;
-   const fresh=paymentSlots(body.message,accounts,payees);
-   const prior=mode==='update' && active?active:{};
-   if(mode==='update' && !fresh){feedback(calls,{validation:'no_verified_update'});continue}
+   if(mode==='clear'){
+     const {collection,...rest}=session;await remember(rest);active=null;transferUpdate=null;
+     feedback(calls,{cleared:true});continue
+   }
+   const resume=mode==='resume' && /^продолж(?:и|им)(?: этот)? перевод[.!]?$/iu.test(body.message.trim());
+   const yes=mode==='update' && active?.confirmPayee && /^да[.!]?$/iu.test(body.message.trim());
+   const options=amountChoices(accounts,payees);
+   if(options){await remember({...session,collection:undefined,amountChoice:options});active=null;feedback(calls,{currency:options.currency,choices:options.choices});continue}
+   const choice=session.amountChoice?.until>Date.now()?session.amountChoice:null;
+   const numeric=/^(\d{1,8}(?:[.,]\d{1,2})?)(?:\s*(USD|BYN|доллар(?:ов|а)?|бакс(?:ов|а)?|рублей|рубля|рубль))?[.!]?$/iu.exec(body.message.trim());
+   const chosen=numeric && choice && explicitAmountMinor(numeric[1]+' '+(numeric[2]||choice.currency),choice.currency,payees.find(p=>p.id===choice.payeeId));
+   let fresh=resume?{}:yes?{confirmPayee:false}:paymentSlots(body.message,accounts,payees);
+   if(choice && numeric)fresh=choice.choices.includes(chosen)?{accountId:choice.accountId,payeeId:choice.payeeId,currency:choice.currency,amountMinor:chosen}:undefined;
+   if(mode==='update' && active?.recipientHint?.length && /^\d{3}$/u.test(body.message.trim()))fresh={recipientHint:active.recipientHint};
+   if(mode==='update' && active?.recipientHint?.length && /^да,\s+/iu.test(body.message)){
+     const name=shortName(body.message.trim().replace(/^да,\s+/iu,'').replace(/[.!]+$/u,''));
+     const matches=name?.suffix?directoryMatches(name,payees).filter(p=>active.recipientHint.includes(p.name)):[];
+     if(matches.length===1)fresh={payeeId:matches[0].id};
+   }
+   if(!fresh && mode==='start'){
+     const isolated=/^([а-яё]+)\s+(?:переведи|отправь)\s+(.+)$/iu.exec(body.message);
+     const possible=isolated && hintMatches(isolated[1],payees,false);
+     const money=possible?.length && paymentSlots(isolated[2],accounts,payees);
+     if(money?.amountMinor && money.currency)fresh={...money,recipientHint:possible.slice(0,2).map(p=>p.name)};
+   }
+   const prior=(mode==='update'||resume)?(active||verified||{}):{};
+   if(mode==='update' && !fresh){feedback(calls,{validation:'no_verified_update',selectionRequired:Boolean(active?.recipientHint?.length),amountMinor:active?.amountMinor,currency:active?.currency});continue}
    const state={...prior,...fresh,key:prior.key||body.requestId||randomUUID(),until:Date.now()+120000};
    if(fresh?.recipientHint)delete state.payeeId;
+   if(fresh?.payeeId)delete state.recipientHint;
    if(fresh?.accountId && state.amountMinor && !state.currency)state.currency=accounts.find(a=>a.id===fresh.accountId)?.currency;
+   const eligible=accounts.filter(a=>a.status==='open' && a.currency===state.currency);
+   if(!state.accountId && eligible.length===1)state.accountId=eligible[0].id;
+   checkedRecipient=payees.find(p=>p.id===state.payeeId);
    const terms=Object.fromEntries(Object.keys(proposal).filter(k=>state[k]!==undefined).map(k=>[k,state[k]]));
-   await remember({...session,collection:state}); active=state;collectedThisTurn=Boolean(fresh);
+   await remember({...session,collection:state}); const restoring=!active && Boolean(verified) && mode==='update';
+   active=state;collectedThisTurn=Boolean(fresh) && !restoring;
    transferUpdate={binding,terms,operation:state.key};
-   feedback(calls,{verifiedTerms:terms,possibleRecipients:state.recipientHint});continue;
+   feedback(calls,{verifiedTerms:terms,restored:restoring,recipientName:checkedRecipient?.name,possibleRecipients:state.recipientHint});continue;
  }
  if(calls.length===1 && calls[0].name==='propose' && collectedThisTurn && Object.keys(proposal).every(k=>calls[0].args[k]===active[k])){
    const args=calls[0].args;
@@ -468,7 +557,9 @@ export function makeHandler(env=process.env, request=fetch){
  }
  for(const {name,args,id:callId} of calls){
  if(['accounts','transactions','status'].includes(name))financialRead=true;
+ if(name==='accounts' && (session.amountChoice || active?.recipientHint?.length)){await remember({...session,amountChoice:undefined,collection:active?.recipientHint?.length?undefined:active});if(active?.recipientHint?.length){active=null;transferUpdate=null}}
  const result=await bank(name==='status'?'drafts/'+args.draftId:name==='transactions' && args.accountId?'transactions?accountId='+encodeURIComponent(args.accountId):name);
+ if(name==='accounts')accountRows=result.accounts;
  if(name==='payees'){
    const rows=result.payees.slice(0,10);
    await remember({...session,recipients:rows.map(p=>p.id),listedUntil:Date.now()+120000});

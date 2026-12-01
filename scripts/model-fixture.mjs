@@ -6,10 +6,35 @@ export function fixtureModel(url, options) {
   const {messages}=JSON.parse(options.body);
   const last=messages.at(-1);
   const current=messages.findLast(m=>m.role==='user').content;
-  if(/^(?:Если хватает, подготовь|Подготовь) такой же перевод/iu.test(current) && messages[0].content.includes('Выбран получатель')){
-    const match=/Выбран получатель (p\d+) и счёт (\w+)/u.exec(messages[0].content);
-    const terms=/Условия из предыдущего запроса пользователя: ([\d.]+) (BYN|USD)/u.exec(messages[0].content);
-    return Response.json({choices:[{message:{tool_calls:[{id:'verified-repeat',type:'function',function:{name:'propose',arguments:JSON.stringify({payeeId:match[1],accountId:match[2],currency:terms[2],amountMinor:Math.round(Number(terms[1])*100)})}}]}}]});
+  const say=content=>Response.json({choices:[{message:{content}}]});
+  const call=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:name,type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
+  const result=last.role==='tool'?JSON.parse(last.content):null;
+  if(result?.status==='pending_human_review')return say('Черновик ожидает подтверждения.');
+  if(result?.validation)return say(result.validation);
+  if(current==='кому ты можешь перевести деньги?')return result?say(result.payees.map((p,i)=>(i+1)+'. '+p.name).join('\n')):call('payees');
+  if(current==='мастерской переведи 100 долларов' || /^мастерская \d{3}$/iu.test(current)){
+    if(!result)return call('collect',{mode:current.includes('переведи')?'start':'update'});
+    if(result.possibleRecipients?.length)return say(result.possibleRecipients.join(' или ')+' — '+result.verifiedTerms.amountMinor/100+' '+result.verifiedTerms.currency+'?');
+    return call('propose',result.verifiedTerms);
+  }
+  const lookup=current.startsWith('Найди последнюю исходящую');
+  const fundsCheck=current.startsWith('Хватит ли на основном');
+  const repeatRequest=/^(?:Если хватает, подготовь|Подготовь) такой же перевод/iu.test(current) && !current.endsWith('на другую сумму.');
+  if(lookup || fundsCheck || repeatRequest){
+    const ref=JSON.parse(messages.findLast(m=>m.role==='system').content).transactionReference;
+    if(!result){
+      if(lookup)return call('transactions',{accountId:'main'});
+      return ref?call('transactionReference',{mode:fundsCheck?'inspect':'repeat',accountId:ref.accountId,transactionId:ref.id}):say('Уточните операцию.');
+    }
+    if(result.transactions){
+      const tx=result.transactions.filter(t=>t.direction==='outgoing').sort((a,b)=>b.at.localeCompare(a.at))[0];
+      return call('transactionReference',{mode:'inspect',transactionId:tx.id,accountId:tx.accountId});
+    }
+    const terms=result.verifiedTerms, money=n=>(n/100).toFixed(2)+' '+terms.currency;
+    if(lookup)return say(result.recipientName+' · '+money(terms.amountMinor));
+    if(!result.sufficient)return say('Недостаточно средств.');
+    if(fundsCheck)return say('Средств хватает. '+result.accountName+': '+money(result.balanceMinor)+'. Разница: '+money(result.balanceMinor-terms.amountMinor)+'.');
+    return call('propose',terms);
   }
   const named=/^Найди самое раннее списание с основного счёта в пользу (.+)\.$/u;
   const chainPayee=messages.filter(m=>m.role==='user').map(m=>named.exec(m.content)?.[1]).filter(Boolean).at(-1);

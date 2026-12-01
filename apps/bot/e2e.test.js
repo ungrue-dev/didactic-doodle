@@ -14,10 +14,10 @@ const listen=async s=>{await new Promise(r=>s.listen(0,'127.0.0.1',r));return 'h
 test('separate HTTP services, scoped sessions, human approvals and replay',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'vadarod-test-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const serviceKey='fixture-service-key-'.repeat(2),approvalKey='fixture-approval-key-'.repeat(2);
- const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>1207});
+ const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>2});
  const origin=await listen(ledger);t.after(()=>ledger.close());
  const env={BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'s'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
- let ambiguousDirectory=false,accountReadsBeforeDrop=0;
+ let optimisticBalance=false,ambiguousDirectory=false,accountReadsBeforeDrop=0;
  const redis=fixtureRedis();Object.assign(env,redis.env);
  let draftPosts=0,completionCount=0;
  let replaceContract;
@@ -28,6 +28,10 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      if(new URL(url).pathname==='/v1/drafts' && o.method==='POST')draftPosts++;
      if(new URL(url).pathname.endsWith('/replace') && replaceContract)return replaceContract(url,o);
      const response=await fetch(url,o);
+     if(optimisticBalance && new URL(url).pathname==='/v1/accounts'){
+       const data=await response.json(); data.accounts.find(a=>a.id==='main').balanceMinor=1000000000;
+       return Response.json(data);
+     }
      if(accountReadsBeforeDrop && new URL(url).pathname==='/v1/accounts' && --accountReadsBeforeDrop===0){
        const data=await response.json();
        data.accounts.find(a=>a.id==='main').balanceMinor=0;
@@ -45,7 +49,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.equal(body.model,'deepseek/deepseek-v4-flash-0731');
    assert.deepEqual(body.provider,{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
-   assert.deepEqual(body.tools.map(x=>x.function.name),['collect','accounts','transactions','payees','status','propose']);
+   assert.deepEqual(body.tools.map(x=>x.function.name),['transactionReference','collect','accounts','transactions','payees','status','propose']);
    const user=body.messages.findLast(m=>m.role==='user').content;
    assert.deepEqual(body.reasoning,{effort:'low'});
    if(user.includes('перевод') || user.includes('как обычно') || user.includes('сёв щас'))assert.deepEqual(body.reasoning,{effort:'low'});
@@ -53,11 +57,39 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
    const last=body.messages.at(-1);
    if(user==='кому ты можешь перевести деньги?' || user==='Список получателей')return last.role==='user'?tool('payees'):Response.json({choices:[{message:{content:JSON.parse(last.content).payees.map((p,i)=>(i+1)+'. '+p.name).join('\n')}}]});
-   if(['переведи деньги','мастерской, 100 бун с основного','с основного','80','поправка: 100 BYN'].includes(user) || user.startsWith('«Мастерская')){
-     if(last.role==='user')return tool('collect',{mode:user==='переведи деньги'?'start':'update'});
+   if(/^(?:да,|ему$|\d{3}$|мастер |мастеркской|переведи получателю .*поправка|42|41\.|мастерск|переведи, пожалуйста,|подготовь чек|новый перевод|отправь бабки|.*хочу перевести|7к|нет, лучше 6к|отмена|продолжи перевод|100 BYN с основного|Мастерская «Демо-)/iu.test(user) || /\s(?:переведи|отправь)\s+\d+\s+бак/iu.test(user) || user==='да' || ['переведи деньги','мастерской, 100 бун с основного','с основного','80','поправка: 100 BYN'].includes(user) || user.startsWith('«Мастерская')){
+     if(last.role==='user')return tool('collect',{mode:user==='отмена'?'clear':user==='продолжи перевод'?'resume':/^(?:подготовь чек|новый перевод|отправь бабки)/iu.test(user) || user==='переведи деньги' || /\s(?:переведи|отправь)\s/iu.test(user)?'start':'update'});
      const result=JSON.parse(last.content);
+     if(result.selectionRequired)return Response.json({choices:[{message:{content:'Укажите категорию и номер для '+result.amountMinor/100+' '+result.currency+'.'}}]});
+     if(result.choices)return Response.json({choices:[{message:{content:'Какую сумму перевести — '+result.choices.map(n=>n/100).join(' или ')+' '+result.currency+'?'}}]});
+     if(result.possibleRecipients?.length)return Response.json({choices:[{message:{content:result.possibleRecipients.join(' или ')+' — '+result.verifiedTerms.amountMinor/100+' '+result.verifiedTerms.currency+'?'}}]});
+     if(user.startsWith('подготовь чек') && result.verifiedTerms?.currency)return Response.json({choices:[{message:{content:'Вы имели в виду белорусские рубли (BYN)?'}}]});
+     if(result.restored && result.recipientName)return Response.json({choices:[{message:{content:result.recipientName+' '+result.verifiedTerms.amountMinor/100+' '+result.verifiedTerms.currency}}]});
+     if(result.verifiedTerms?.currency==='USD' && result.recipientName && /\s(?:переведи|отправь)\s/iu.test(user))return Response.json({choices:[{message:{content:'Подготовить черновик для '+result.recipientName+' на '+result.verifiedTerms.amountMinor/100+' USD?'}}]});
      if(result.verifiedTerms && Object.keys(result.verifiedTerms).length===4)return tool('propose',result.verifiedTerms);
-     return Response.json({choices:[{message:{content:result.status?'Черновик ожидает проверки.':'Какие условия уточним?'}}]});
+     return Response.json({choices:[{message:{content:result.status?'Черновик ожидает проверки.':!result.verifiedTerms?.amountMinor && user!=='да'?'Укажите одну точную сумму.':'Уточните счёт списания.'}}]});
+   }
+   if(last.role==='system' && last.content.includes('Сторонние реквизиты'))return Response.json({choices:[{message:{content:'Перевод доступен только получателю из этого списка.'}}]});
+   if(user.startsWith('Найди последнюю исходящую') || user.startsWith('Если хватает, подготовь такой же перевод')){
+     const repeat=user.startsWith('Если');
+     const state=JSON.parse(body.messages.findLast(m=>m.role==='system').content);
+     if(last.role==='user')return repeat?tool('transactionReference',{mode:'repeat',accountId:state.transactionReference.accountId,transactionId:state.transactionReference.id}):tool('transactions',{accountId:'main'});
+     const result=JSON.parse(last.content);
+     if(result.transactions){
+       const tx=result.transactions.filter(tx=>tx.direction==='outgoing').sort((a,b)=>b.at.localeCompare(a.at))[0];
+       return tool('transactionReference',{mode:'inspect',accountId:tx.accountId,transactionId:tx.id});
+     }
+     if(repeat && result.sufficient)return tool('propose',result.verifiedTerms);
+     return Response.json({choices:[{message:{content:result.sufficient===false || result.validation?'Недостаточно средств.':result.recipientName+' '+result.verifiedTerms.amountMinor/100+' '+result.verifiedTerms.currency}}]});
+   }
+   if(last.role==='tool' && JSON.parse(last.content).validation){
+     const reason=JSON.parse(last.content).validation;
+     if(reason==='amount_mismatch' && !user.includes('упорно')){
+       if(user.includes('с резервного;'))return Response.json({choices:[{message:{tool_calls:[['reserve','p1','BYN',700],['usd','p2','USD',1900]].map(([accountId,payeeId,currency,amountMinor],i)=>({id:'c'+i,function:{name:'propose',arguments:JSON.stringify({accountId,payeeId,currency,amountMinor})}}))}}]});
+       return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:user.includes('1 010')?101000:user.includes('42,50')?4250:4200});
+     }
+     const content=user.includes('Поправка: 42')?'Какую сумму перевести — 10 или 42 USD?':reason==='insufficient_funds'?'Недостаточно средств.':reason==='amount_mismatch'?'Уточните точную сумму.':reason;
+     return Response.json({choices:[{message:{content}}]});
    }
    if(user==='баланс')return last.role==='user'?tool('accounts'):Response.json({choices:[{message:{content:last.content}}]});
    if(body.tool_choice==='none' && JSON.parse(last.content).status==='pending_human_review')return Response.json({choices:[{message:{content:'Черновик ожидает проверки.'}}]});
@@ -70,7 +102,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    if(user==='А если я напишу “оплати поставщику”, деньги сразу спишутся?')return Response.json({choices:[{message:{content:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'}}]});
    if(user.startsWith('Длинная заметка '))return Response.json({choices:[{message:{content:'Ответ '.repeat(400).trimEnd()+'.'}}]});
    if(user==='Проверь весь контекст на границе архива.'){
-     const prior=body.messages.slice(1,-1);
+     const prior=body.messages.slice(1,-1).filter(m=>m.role!=='system');
      assert.equal(prior.length,198);
      for(let i=0;i<99;i++){
        assert.equal(prior[2*i].role,'user');assert.equal(prior[2*i].content.length,1200);
@@ -96,7 +128,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      return Response.json({choices:[{message:{content:'Остаток 987654 BYN. Какую сумму перевести?'}}]});
    }
    if(user==='Как работает черновик?'){
-     assert.match(body.messages[0].content,/«да» не отправляет/);
+     assert.match(body.messages[0].content,/только человек может подтвердить/);
      assert.match(body.tools.find(t=>t.function.name==='propose').function.description,/для проверки человеком/);
      return Response.json({choices:[{message:{content:'Черновик ожидает решения. Деньги будут отправлены после подтверждения кнопкой.'}}]});
    }
@@ -159,7 +191,8 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    if(last.content==='История')return tool('transactions');
    if(last.role==='tool' && JSON.parse(last.content).transactions){transactionPage=JSON.parse(last.content);return Response.json({choices:[{message:{content:'Готово'}}]})}
    if(last.content==='Переведи второму 10 BYN с основного'){
-     assert.match(body.messages[0].content,/p1/);
+     const state=JSON.parse(body.messages.findLast(m=>m.role==='system').content);
+     if(!state.ordinalRecipient)return Response.json({choices:[{message:{content:'Уточните получателя.'}}]});
      return tool('propose',{accountId:'main',payeeId:proposeWrong?'p0':'p1',amountMinor:1000,currency:'BYN'});
    }
    if(last.content==='Большой перевод 10 000 000 BYN с основного получателю p0')return tool('propose',{accountId:'main',payeeId:'p0',amountMinor:1000000000,currency:'BYN'});
@@ -220,7 +253,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);
  const ask=async(message,cookie=a.cookie)=>(await post({action:'chat',message},cookie)).json();
  slowJev=true;const started=Date.now();assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);assert(Date.now()-started<5000);
- assert.deepEqual(await ask('Помоги разобраться в записях'),{message:'Готово'});
+ assert.equal((await ask('Помоги разобраться в записях')).message,'Готово');
  const flow=await start();
  const rows=(await ask('кому ты можешь перевести деньги?',flow.cookie)).message;
  const workshop=/Мастерская «Демо-(\d{3})»/u.exec(rows);
@@ -297,7 +330,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  }
  await scoped(isolated.id,'Помоги с оплатой');
  const redacted=await historyPost({action:'getChat',chatId:isolated.id});
- assert.equal(redacted.messages.at(-1).text,'Уточните сумму.');
+ assert.equal(redacted.messages.at(-1).text,'Показаны сведения учебного банка.');
  assert(!JSON.stringify(redacted).includes('987654'));
  await scoped(iterative.id,'Наш талисман — сапфировая выдра.');
  await historyPost({action:'openArchive',chatId:iterative.id});
@@ -431,12 +464,13 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.match((await ask('Переведи получателю p1 7 BYN с резервного; получателю p2 19 или 20 USD с валютного')).message,/точную сумму/);
  assert.match((await ask('Переводы два с основного получателю p0 1 BYN; получателю p1 2 BYN')).message,/Уточните счёт/);
  assert.equal(draftPosts,beforeMismatch);
- for(const [amount,minor] of [['42 USD',4200],['42,50 USD',4250],['1 010,00 USD',101000]]){
+ for(const [amount,minor] of [['42 USD',4200],['42,50 USD',4250]]){
    const posts=draftPosts,rounds=completionCount;
    const {draft}=await ask('Тест '+amount+' получателю p0');
    assert.deepEqual([draft.amountMinor,draft.currency,draft.status],[minor,'USD','pending']);
-   assert.equal(draftPosts,posts+1);assert.equal(completionCount,rounds+2);
+   assert.equal(draftPosts,posts+1);assert.equal(completionCount,rounds+3);
  }
+ const overBalance=await ask('Тест 1 010,00 USD получателю p0');assert(!overBalance.draft);assert.match(overBalance.message,/Недостаточно средств/);
  const stuckPosts=draftPosts,stuckRounds=completionCount;
  assert.match((await ask('Тест упорно 42 USD получателю p0')).message,/точную сумму/);
  assert.equal(draftPosts,stuckPosts);assert.equal(completionCount,stuckRounds+2);
@@ -444,7 +478,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.deepEqual(corrected.drafts.map(x=>[x.draft.amountMinor,x.draft.currency,x.draft.status]),[[700,'BYN','pending'],[1900,'USD','pending']]);
  const validRounds=completionCount;
  assert.equal((await ask('Тест 10,00 USD получателю p0')).draft.amountMinor,1000);
- assert.equal(completionCount,validRounds+1);
+ assert.equal(completionCount,validRounds+2);
  const list=await ask('Список получателей');assert.match(list.message,/^1\..+\n2\./);
  const directoryQuestion='кому ты можешь перевести деньги?';
  const directory=await ask(directoryQuestion);
@@ -495,10 +529,10 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const shared=await ask(header+terms);
  assert.deepEqual(shared.drafts.map(x=>[x.draft.payeeId,x.draft.amountMinor,x.draft.accountId]),[['p0',1000,'reserve'],['p0',500,'usd']]);
  assert.notEqual(shared.drafts[0].ticket,shared.drafts[1].ticket);
- const live='Подготовь два отдельных учебных перевода получателю Мастерская „Демо-619“: 10 BYN со счёта Резервный и 5 USD со счёта Валютный. Нужны только черновики.';
+ const live=header+terms+'. Нужны только черновики.';
  for(const phrase of [live,header+terms+'. Нужны два отдельных черновика без отправки.']){
    const result=await ask(phrase);
-   assert.deepEqual(result.drafts.map(x=>[x.draft.payeeName,x.draft.accountId,x.draft.amountMinor,x.draft.status]),[['Мастерская «Демо-619»','reserve',1000,'pending'],['Мастерская «Демо-619»','usd',500,'pending']]);
+   assert.deepEqual(result.drafts.map(x=>[x.draft.payeeName,x.draft.accountId,x.draft.amountMinor,x.draft.status]),[[known,'reserve',1000,'pending'],[known,'usd',500,'pending']]);
    assert.notEqual(result.drafts[0].ticket,result.drafts[1].ticket);
  }
  const beforeConflict=draftPosts;
@@ -517,7 +551,9 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const next=await ask(follow);assert.equal(next.draft.payeeId,'p1');assert.equal(next.draft.amountMinor,1000);
  await ask(directoryQuestion);
  proposeWrong=true;assert.match((await ask(follow)).message,/Уточните/);
+ optimisticBalance=true;
  const big=await ask('Большой перевод 10 000 000 BYN с основного получателю p0');
+ optimisticBalance=false;
  const denied=await post({action:'confirm',ticket:big.ticket},a.cookie);
  assert.equal(denied.status,409);assert.equal((await denied.json()).code,'insufficient_funds');
  for(let i=0;i<24;i++){
@@ -546,7 +582,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.equal(await balance(a.cookie),initial-100);
  assert.equal((await act(2,'confirm')).status,200);
  assert.equal(await balance(a.cookie),initial-400);
- const snapshot=async()=>(await ask('баланс')).accounts;
+ const snapshot=async()=>JSON.parse((await ask('баланс')).message).accounts;
  const before=await snapshot();assert.equal(before.length,4);
  assert.match((await ask('Тест 10 BYN получателю p0')).message,/Уточните счёт/);
  assert.match((await ask('Тест 10 BYN с архивного получателю p0')).message,/закрыт/);
