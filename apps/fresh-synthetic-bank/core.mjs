@@ -1,3 +1,4 @@
+import {accountCatalog} from './forecast-accounts.mjs'
 import {monthlyCashflow} from './monthly-cashflow.mjs'
 import {businessData} from './demo-data.mjs'
 import {listFloors,setFloor,reviewFloor,paymentCost} from './balance-floor.mjs'
@@ -16,12 +17,6 @@ export function signature(secret, sessionId, action, key, expires) {
 function number(seed, index) {
   return parseInt(digest(seed + ':' + index).slice(0,8),16)
 }
-const accountCatalog = [
-  {id:'main',name:'Основной',currency:'BYN',status:'open'},
-  {id:'reserve',name:'Резервный',currency:'BYN',status:'open'},
-  {id:'usd',name:'Валютный',currency:'USD',status:'open'},
-  {id:'archive',name:'Архивный',currency:'BYN',status:'closed'}
-]
 function accountsFor(state) {
   // Keep the original main balance as its single source of truth during rollout.
   state.otherBalances ??= {reserve:20000+number(state.seed,8)%100000,usd:10000+number(state.seed,9)%50000,archive:0}

@@ -1,3 +1,4 @@
+import {resolvePromiseAccount, taxPaymentAccount} from './forecast-accounts.mjs'
 import {cashFlowTax, taxSnapshot} from './taxes.mjs'
 
 const zone = 'Europe/Minsk'
@@ -5,7 +6,7 @@ const calendar = new Intl.DateTimeFormat('sv-SE', {timeZone: zone, year:'numeric
 const dayMs = 86_400_000
 const dayNumber = iso => Date.parse(iso + 'T00:00:00Z') / dayMs
 const dateString = day => new Date(day * dayMs).toISOString().slice(0, 10)
-const method = 'Поступления в прогнозе взяты из открытых обещаний на дату оплаты. Расходы оценены по повторяющимся проведённым платежам за последние 180 дней. Отдельно учтён налог с известным сроком по выбранному регистру.'
+const method = 'Поступления в прогнозе взяты из открытых обещаний на дату оплаты. Расходы оценены по повторяющимся проведённым платежам за последние 180 дней. Налог по регистру учитывается на основном счёте BYN в дату срока уплаты. Суммы обещаний без определённого счёта показаны отдельно.'
 
 function median(values) {
   const sorted = values.slice().sort((a, b) => a - b)
@@ -51,21 +52,24 @@ export function monthlyCashflow(state, accounts, now) {
   const [year, monthNumber] = month.split('-').map(Number)
   const end = Date.UTC(year, monthNumber, 1) / dayMs - 1
   const tax = taxSnapshot(state, now)
-  const byCurrency = new Map(), byAccount = new Map()
-  for (const account of accounts.filter(account => account.status === 'open')) {
-    const {currency} = account
-    if (!byCurrency.has(currency)) {
-      const days = Array.from({length: end - first + 1}, (_, index) => {
-        const day = first + index, date = dateString(day)
-        return {date, actualIncomingMinor: day <= current ? 0 : null, actualOutgoingMinor: day <= current ? 0 : null,
-          actualCloseMinor: null, expectedIncomingMinor: day >= current ? 0 : null, estimatedOutgoingMinor: day >= current ? 0 : null,
-          taxDueMinor: day >= current ? cashFlowTax(tax, currency, date, dateString(day + 1)) : null, projectedCloseMinor: null}
-      })
-      byCurrency.set(currency, {currency, currentBalanceMinor: 0, taxKnown: currency !== tax.currency || tax.supported, days, history: new Map()})
-    }
-    const series = byCurrency.get(currency)
-    series.currentBalanceMinor += account.balanceMinor
-    byAccount.set(account.id, series)
+  const open = accounts.filter(account => account.status === 'open')
+  const taxAccountId = taxPaymentAccount(open, tax.currency)
+  function series(currency, currentBalanceMinor, paysTax) {
+    const days = Array.from({length: end - first + 1}, (_, index) => {
+      const day = first + index, date = dateString(day)
+      return {date, actualIncomingMinor: day <= current ? 0 : null, actualOutgoingMinor: day <= current ? 0 : null,
+        actualCloseMinor: null, expectedIncomingMinor: day >= current ? 0 : null, estimatedOutgoingMinor: day >= current ? 0 : null,
+        taxDueMinor: day < current ? null : paysTax ? cashFlowTax(tax, currency, date, dateString(day + 1)) : 0, projectedCloseMinor: null}
+    })
+    return {currency, currentBalanceMinor, taxKnown: !paysTax || tax.supported, days}
+  }
+  const byAccount = new Map(), byCurrency = new Map(), histories = new Map()
+  for (const account of open) {
+    const {id, currency} = account
+    byAccount.set(id, {accountId:id, accountName:account.name ?? id, ...series(currency, account.balanceMinor, id === taxAccountId)})
+    histories.set(id, new Map())
+    if (!byCurrency.has(currency)) byCurrency.set(currency, series(currency, 0, currency === tax.currency))
+    byCurrency.get(currency).currentBalanceMinor += account.balanceMinor
   }
   const debited = new Map(Object.values(state.receipts || {}).filter(r => r.transaction?.id && Number.isSafeInteger(r.totalMinor))
     .map(r => [r.transaction.id, r.totalMinor]))
@@ -82,33 +86,55 @@ export function monthlyCashflow(state, accounts, now) {
       else row.actualIncomingMinor += amount
     }
     if (outgoing && tx.payeeId) {
-      const key = JSON.stringify([tx.accountId, tx.payeeId, tx.purpose ?? ''])
-      if (!series.history.has(key)) series.history.set(key, new Map())
-      const amounts = series.history.get(key)
+      const history = histories.get(tx.accountId)
+      const key = JSON.stringify([tx.payeeId, tx.purpose ?? ''])
+      if (!history.has(key)) history.set(key, new Map())
+      const amounts = history.get(key)
       amounts.set(day, (amounts.get(day) || 0) + amount)
     }
   }
+  const unassignedByCurrency = new Map()
   for (const promise of Object.values(state.promises || {})) {
-    const series = byCurrency.get(promise.currency)
-    if (!series || promise.status !== 'open' || promise.transactionId) continue
+    if (promise.status !== 'open' || promise.transactionId) continue
     const day = dayNumber(promise.dueDate)
-    if (day >= current && day <= end) series.days[day - first].expectedIncomingMinor += promise.amountMinor
+    if (!(day >= current && day <= end)) continue
+    const account = byAccount.get(resolvePromiseAccount(promise, open))
+    if (account) account.days[day - first].expectedIncomingMinor += promise.amountMinor
+    else {
+      if (!unassignedByCurrency.has(promise.currency)) unassignedByCurrency.set(promise.currency, new Map())
+      const dates = unassignedByCurrency.get(promise.currency)
+      dates.set(promise.dueDate, (dates.get(promise.dueDate) ?? 0) + promise.amountMinor)
+      const aggregate = byCurrency.get(promise.currency)
+      if (aggregate) aggregate.days[day - first].expectedIncomingMinor += promise.amountMinor
+    }
   }
-  const currencies = []
-  for (const {currency, currentBalanceMinor, taxKnown, days, history} of byCurrency.values()) {
+  // Currency compatibility totals pool the account movements and include any
+  // outstanding unassigned income. Only the account series power new forecasts.
+  for (const account of byAccount.values()) {
+    estimatePayments(histories.get(account.accountId), current, end, account.days, first)
+    const aggregate = byCurrency.get(account.currency)
+    for (const [index,row] of account.days.entries()) {
+      for (const key of ['actualIncomingMinor','actualOutgoingMinor','expectedIncomingMinor','estimatedOutgoingMinor']) {
+        if (row[key] !== null) aggregate.days[index][key] += row[key]
+      }
+    }
+  }
+  for (const {currentBalanceMinor, days} of [...byAccount.values(), ...byCurrency.values()]) {
     let close = currentBalanceMinor
     for (let i = current - first; i >= 0; i--) {
       days[i].actualCloseMinor = close
       close -= days[i].actualIncomingMinor - days[i].actualOutgoingMinor
     }
-    estimatePayments(history, current, end, days, first)
     let projected = currentBalanceMinor
     for (let i = current - first; i < days.length; i++) {
       const row = days[i]
       projected += row.expectedIncomingMinor - row.estimatedOutgoingMinor - (row.taxDueMinor ?? 0)
       row.projectedCloseMinor = projected
     }
-    currencies.push({currency, currentBalanceMinor, taxKnown, days})
   }
-  return {month, start, endInclusive: dateString(end), today, zone, method, currencies}
+  const unassigned = [...unassignedByCurrency].map(([currency, dates]) => ({currency,
+    expectedIncomingMinor:[...dates.values()].reduce((sum,value) => sum + value, 0),
+    days:[...dates.keys()].sort().map(date => ({date, expectedIncomingMinor:dates.get(date)}))}))
+  return {month, start, endInclusive: dateString(end), today, zone, method, taxAccountId,
+    accounts:[...byAccount.values()], unassigned, currencies:[...byCurrency.values()]}
 }
