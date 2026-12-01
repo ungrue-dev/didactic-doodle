@@ -293,3 +293,21 @@ body[data-page=overview] main { grid-template-columns:minmax(0,1fr) minmax(292px
 nav[aria-label=Разделы] button svg,.ledger-avatar svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
 .wide-rail nav button{display:flex;align-items:center;gap:10px}
 header nav svg{display:none}
+.projection-note small {display:block;color:#cadbd0;font-size:11px;letter-spacing:0;font-weight:400}
+.tax-panel {border:1px solid var(--line);border-radius:14px;background:white;padding:16px 18px;font-size:14px}
+.tax-panel h2,.tax-dialog h2 {margin:0 0 7px;font-size:18px;letter-spacing:-.03em}
+.tax-panel p,.tax-dialog p {font-size:13px;color:var(--muted);margin:7px 0}
+.tax-panel dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:12px 0}
+.tax-panel dt {font-size:12px;color:var(--muted)}
+.tax-panel dd {margin:0;font-weight:600}
+.tax-panel details {padding:8px 0;border-top:1px solid var(--line);font-size:13px}
+.tax-panel summary {cursor:pointer}
+.tax-panel a {display:block;color:#1a7052;overflow-wrap:anywhere;width:fit-content}
+.tax-panel button,.tax-actions button {color:#18553d;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px}
+.tax-dialog {overflow:auto}
+.tax-dialog form {display:grid;gap:8px;border:0;padding:0}
+.tax-dialog form label {position:static;clip-path:none;display:grid;gap:3px;font-size:13px}
+.tax-dialog :is(input,select) {border:1px solid var(--line);border-radius:7px;background:white;font:inherit;padding:8px}
+.tax-actions {display:flex;flex-wrap:wrap;gap:8px}
+.tax-actions button {background:white}
+.tax-actions button[type=submit] {background:var(--green);color:white}

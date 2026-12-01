@@ -1,3 +1,4 @@
+import {renderTaxes} from './tax-ui.js';
 const number = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
 const money = minor => number.format(minor / 100);
 const dateLabel = iso => new Date(iso+'T12:00:00Z').toLocaleDateString('ru-RU',{day:'numeric',month:'short',timeZone:'UTC'});
@@ -25,12 +26,15 @@ function chart(parent,start,end,balance,promised,currency) {
   for(const record of promised)sums.set(record.dueDate,(sums.get(record.dueDate)||0)+record.amountMinor);
   const target=balance+promised.reduce((sum,r)=>sum+r.amountMinor,0);
   svg.setAttribute('aria-label','Остаток от '+money(balance)+' до '+money(target)+' '+currency);
-  const peak=Math.max(1,target,balance),low=Math.min(0,balance);
+  const points=[...sums].sort(([a],[b])=>a.localeCompare(b));
+  const levels=[balance];
+  for(const [,value] of points)levels.push(levels.at(-1)+value);
+  const peak=Math.max(1,...levels),low=Math.min(0,...levels);
   const y=value=>72-60*(value-low)/(peak-low);
   const x=day=>9+281*(Date.parse(day)-Date.parse(start))/Math.max(86400000,Date.parse(end)-Date.parse(start));
   for (const pos of [16,44,72])shape('path',{d:'M6 '+pos+'H294',stroke:'#507366','stroke-dasharray':'2 4'});
   let sum=balance,path='M8 '+y(sum);
-  for(const [day,value] of [...sums].sort(([a],[b])=>a.localeCompare(b))) {
+  for(const [day,value] of points) {
     sum+=value;path+=' H'+x(day)+' V'+y(sum);
   }
   path+=' H293';
@@ -48,20 +52,32 @@ export function installDashboard(post) {
     root.replaceChildren();
     document.querySelector('#business-caption').textContent=data.customer;
     const currencies=[...new Set(data.accounts.map(a=>a.currency))];
-    if(!currencies.length){node(root,'p','Открытых счетов нет.');return;}
+    if(!currencies.length){node(root,'p','Открытых счетов нет.');renderTaxes(root,data.taxes,post,refresh);return;}
     if(!currencies.includes(chosen))chosen=currencies[0];
     const balance=data.accounts.filter(a=>a.currency===chosen).reduce((sum,a)=>sum+a.balanceMinor,0);
     const records=data.expected.filter(r=>r.currency===chosen);
     const expected=records.reduce((sum,r)=>sum+r.amountMinor,0);
+    const tax=data.taxes;
+    const relevant=!tax || tax.currency===chosen;
+    const known=!relevant || tax?.supported===true && Number.isSafeInteger(tax.dueMinor) && typeof tax.dueDate==='string';
+    const dueInMonth=known && relevant && tax.dueDate>=data.today && tax.dueDate<=data.through;
+    const taxDue=dueInMonth ? tax.dueMinor : 0;
+    const net=balance+expected-taxDue;
     const hero=node(root,'article',undefined,'overview-hero');
     const head=node(hero,'div',undefined,'dashboard-head');
     node(head,'h2','Прогноз остатка');node(head,'small','До '+dateLabel(data.through));
     const middle=node(hero,'div',undefined,'projection');
-    const left=node(middle,'div');const val=node(left,'strong',money(balance+expected),'large-value');
+    const left=node(middle,'div');const val=node(left,'strong',known?money(net):'—','large-value');
     node(val,'small',' '+chosen);
-    node(left,'p','С учётом обещанных поступлений');
-    chart(node(middle,'div',undefined,'projection-chart'),data.today,data.through,balance,records,chosen);
-    node(hero,'div','Если обещания исполнены и других операций не будет','projection-note');
+    node(left,'p',known?'После обещанных поступлений и налогов по сроку':'Недостаточно данных для прогноза после налогов');
+    if(known){
+      const movements=dueInMonth?[...records,{dueDate:tax.dueDate,amountMinor:-taxDue}]:records;
+      chart(node(middle,'div',undefined,'projection-chart'),data.today,data.through,balance,movements,chosen);
+    }
+    const taxLine=node(hero,'div',undefined,'projection-note');
+    const taxLabel=!known?'Сумма налога пока неизвестна':relevant?'Налог ИП к уплате до '+dateLabel(data.through)+' · '+money(taxDue)+' '+chosen:'Налог ИП рассчитывается в '+tax.currency;
+    node(taxLine,'span',taxLabel);
+    node(taxLine,'small','При исполнении обещаний и без других операций.');
     const totals=node(root,'section',undefined,'summary-metrics');
     for(const [label,value] of [['Баланс счетов',balance],['Обещано к поступлению',expected]]) {
       const cell=node(totals,'div');node(cell,'small',label);
@@ -86,8 +102,9 @@ export function installDashboard(post) {
       node(row,'b',(incoming?'+':'−')+money(tx.amountMinor)+' '+tx.currency,incoming?'credit':'debit');
     }
     if(!data.transactions.length)node(panel,'p','Операций пока нет.');
+    renderTaxes(root,tax,post,refresh);
   }
-  return async function refresh(){
+  async function refresh(){
     if(document.body.dataset.page!=='overview')return;
     const own=++version;
     try{const data=await post({action:'getOverview'});if(own===version)show(data);}
@@ -97,5 +114,6 @@ export function installDashboard(post) {
       const p=node(root,'p','Не удалось загрузить данные банка.');p.setAttribute('role','status');
       node(root,'button','Повторить').onclick=refresh;
     }
-  };
+  }
+  return refresh;
 }

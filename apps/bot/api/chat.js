@@ -214,10 +214,13 @@ export function makeHandler(env=process.env, request=fetch){
  // Archive, conversation memory, model and bank share the request deadline.
  const scopedRequest=(url,options={})=>request(url,{...options,signal:options.signal?AbortSignal.any([signal,options.signal]):signal});
  const overview=body.action==='getOverview';
+ const taxRead=body.action==='getTaxes',taxWrite=body.action==='setTaxes';
  const floorAction=body.action==='getFloors'||body.action==='setFloor';
  const historyAction=['listChats','newChat','getChat','openArchive'].includes(body.action);
  if(isChat)check(Object.keys(body).every(k=>['action','message','requestId','chatId','selection'].includes(k)) && (!Object.hasOwn(body,'selection') || (threadId(body.chatId) && body.selection && exactFields(body.selection,['listId','id']) && threadId(body.selection.listId) && typeof body.selection.id==='string' && new RegExp(id.pattern).test(body.selection.id))) && (!Object.hasOwn(body,'chatId') || threadId(body.chatId)) && (!Object.hasOwn(body,'requestId') || (typeof body.requestId==='string' && /^[a-f0-9-]{36}$/i.test(body.requestId)))&&typeof body.message==='string'&&body.message.trim()&&body.message.length<=1200);
- else if(overview)check(exactFields(body,['action']));
+ else if(overview||taxRead)check(exactFields(body,['action']));
+ else if(taxWrite)check(exactFields(body,['action','version','inputs']) && Number.isSafeInteger(body.version)
+   && exactFields(body.inputs,['regime','year','quarter','incomeMinor','thresholdIncomeMinor','expensesMinor','deductionsMinor','paidMinor','priorAccruedMinor']));
  else if(historyAction){
    const withThread=body.action==='getChat'||(body.action==='openArchive' && Object.hasOwn(body,'chatId'));
    const fields=withThread?['action','chatId']:['action'];
@@ -280,7 +283,7 @@ export function makeHandler(env=process.env, request=fetch){
  let identity;
  if(cookie)try{identity=tokens.open(cookie,'session')}catch(error){if(!(isChat && body.chatId))throw error}
  let sid=identity?.sid,until=identity?.until??Date.now()+86400000;
- const card=documentAction(body.action)||isChat||prepare||historyAction||overview||floorAction||promiseAction(body.action)?undefined:tokens.open(body.ticket,body.action==='incoming'?'incoming':'draft');
+ const card=documentAction(body.action)||isChat||prepare||historyAction||overview||taxRead||taxWrite||floorAction||promiseAction(body.action)?undefined:tokens.open(body.ticket,body.action==='incoming'?'incoming':'draft');
  if(card)check(card.sid===sid);
  function upstream(url,headers,body,deadline=signal){return request(url,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:deadline,redirect:'error'})}
  const base=new URL(env.BANK_URL);check(base.protocol==='https:'||(base.protocol==='http:'&&base.hostname==='127.0.0.1'));
@@ -308,11 +311,12 @@ export function makeHandler(env=process.env, request=fetch){
      if(detail.error==='insufficient_funds')throw new InsufficientFunds();
      throw Error();
    }
+   if(taxWrite && [400,409,422].includes(response.status))throw Object.assign(new Error(),{taxStatus:response.status});
    return boundedJson(response,(path==='transactions'||path.startsWith('transactions?'))?512000:path==='promises'?256000:64000);
  };
  if(!session){
    until=Date.now()+86400000;
-   check(['listDocuments','chat','prepareIncoming','newChat','getFloors','getOverview','listPromises','addPromise'].includes(body.action));check(env.BANK_SERVICE_KEY?.length>=32);
+   check(['listDocuments','chat','prepareIncoming','newChat','getFloors','getOverview','getTaxes','listPromises','addPromise'].includes(body.action));check(env.BANK_SERVICE_KEY?.length>=32);
    sid=randomUUID();await db.reserve?.(sid);
    session=await bankRequest('sessions',env.BANK_SERVICE_KEY,{});
    check(session.sessionId && session.sessionToken && session.proposalToken);
@@ -324,14 +328,22 @@ export function makeHandler(env=process.env, request=fetch){
    try{return send(200,await humanDocumentAction({body,bank,tokens,sid,bankSessionId:session.sessionId,approvalKey:env.BANK_APPROVAL_KEY}))}
    catch{return send(409,{error:'Не удалось получить или подтвердить эту версию документа. Откройте документ заново, чтобы проверить статус.'})}
  }
+ if(taxRead||taxWrite){
+   try{return send(200,await bank('taxes',taxWrite?{version:body.version,inputs:body.inputs}:undefined))}
+   catch(error){
+     const status=error.taxStatus||503;
+     const message=status===409?'Данные изменились. Откройте расчёт снова.':status===503?'Налоговый сервис временно недоступен.':'Проверьте режим, период и суммы.';
+     return send(status,{error:message});
+   }
+ }
  if(overview){
-   const [accountData,promises,ledger,directory]=await Promise.all(
-     ['accounts','promises','transactions','payees'].map(path=>bank(path)));
+   const [accountData,promises,ledger,directory,taxes]=await Promise.all(
+     [...['accounts','promises','transactions','payees'].map(path=>bank(path)),bank('taxes').catch(()=>null)]);
    const names=new Map(directory.payees.map(p=>[p.id,p.name]));
    const transactions=[...ledger.transactions].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,4)
      .map(tx=>({...tx,payeeName:names.get(tx.payeeId)||tx.payeeId}));
    const month=promises.periods.find(p=>p.kind==='month');
-   return send(200,{customer:accountData.customer,accounts:accountData.accounts.filter(a=>a.status==='open'),
+   return send(200,{customer:accountData.customer,taxes,accounts:accountData.accounts.filter(a=>a.status==='open'),
      transactions,today:promises.today,zone:promises.zone,through:month.endInclusive,
      expected:promises.records.filter(r=>r.status==='open' && r.dueDate>=promises.today && r.dueDate<=month.endInclusive)});
  }

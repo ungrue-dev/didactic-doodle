@@ -13,8 +13,13 @@ export async function renderPromises(panel){
   root.replaceChildren();
   el(root,'h2','Обещано · не поступило');
   for(const period of data.periods){
-    el(root,'h3',(period.kind==='week'?'Календарная неделя':'Календарный месяц')+' · '+period.start+' — '+period.endInclusive+' · Europe/Minsk');
-    for(const c of period.currencies)el(root,'p','Поступило '+money(c.actualMinor,c.currency)+' · Обещано '+money(c.promisedMinor,c.currency)+' · Итого '+money(c.totalMinor,c.currency));
+    el(root,'h3',(period.kind==='week'?'Календарная неделя':'Календарный месяц')+' · '+period.start+' — '+period.endInclusive+' · '+data.zone);
+    for(const c of period.currencies){
+      el(root,'p','Поступило '+money(c.actualMinor,c.currency)+' · Обещано '+money(c.promisedMinor,c.currency)+' · Итого '+money(c.totalMinor,c.currency));
+      if(Number.isSafeInteger(c.taxDueMinor) && Number.isSafeInteger(c.netMinor)){
+        el(root,'p','Налог ИП к сроку '+money(c.taxDueMinor,c.currency)+' · После налога '+money(c.netMinor,c.currency));
+      }else el(root,'p','Налог к сроку неизвестен. Итог после налога пока недоступен.');
+    }
   }
   el(root,'p','Просроченные и отменённые обещания исключены из прогноза.');
   const notice=el(root,'p');notice.setAttribute('role','status');
