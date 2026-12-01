@@ -16,7 +16,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>1207});
  const origin=await listen(ledger);t.after(()=>ledger.close());
  const env={BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'s'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
- let ambiguousDirectory=false;
+ let ambiguousDirectory=false,accountReadsBeforeDrop=0;
  const redis=fixtureRedis();Object.assign(env,redis.env);
  let draftPosts=0,completionCount=0;
  let replaceContract;
@@ -27,6 +27,11 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      if(new URL(url).pathname==='/v1/drafts' && o.method==='POST')draftPosts++;
      if(new URL(url).pathname.endsWith('/replace') && replaceContract)return replaceContract(url,o);
      const response=await fetch(url,o);
+     if(accountReadsBeforeDrop && new URL(url).pathname==='/v1/accounts' && --accountReadsBeforeDrop===0){
+       const data=await response.json();
+       data.accounts.find(a=>a.id==='main').balanceMinor=0;
+       return Response.json(data);
+     }
      if(ambiguousDirectory && new URL(url).pathname==='/v1/payees'){const data=await response.json();data.payees.push({id:'extra',name:'Мастерская «Демо-777»'});return Response.json(data)}
      if(lostConfirmation && new URL(url).pathname.endsWith('/confirm')){lostConfirmation=false;throw Error('fixture lost reply')}
      return response;
@@ -63,6 +68,11 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
        assert.equal(prior[2*i+1].role,'assistant');assert.equal(prior[2*i+1].content.length,600);
      }
      return Response.json({choices:[{message:{content:'Граница проверена.'}}]});
+   }
+   if(user.startsWith('Если хватает, подготовь такой же перевод') && body.messages[0].content.includes('Выбран получатель')){
+     const who=/Выбран получатель (p\d+) и счёт (\w+)/u.exec(body.messages[0].content);
+     const terms=/Условия из предыдущего запроса пользователя: ([\d.]+) (BYN|USD)/u.exec(body.messages[0].content);
+     return tool('propose',{payeeId:who[1],accountId:who[2],currency:terms[2],amountMinor:Math.round(Number(terms[1])*100)});
    }
    if(user==='Наш талисман — сапфировая выдра.')return Response.json({choices:[{message:{content:'Запомнил название.'}}]});
    if(user==='Какой у нас талисман?'){
@@ -310,6 +320,14 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  for(const msg of ['отправь бабки','мастерской хочу перевести','7к или 6к','отмена','продолжи перевод'])assert(!(await scoped(cancelFlow.id,msg)).draft);
  assert(!(await scoped(isolated.id,'продолжи перевод')).draft);
  assert.equal(draftPosts,writes);
+ const changing=(await historyPost({action:'newChat'})).chat;
+ const found=await scoped(changing.id,'Найди последнюю исходящую операцию с основного счёта.');
+ assert.match(found.message,/BYN/);
+ const repeatWrites=draftPosts;
+ accountReadsBeforeDrop=2;
+ const noFunds=await scoped(changing.id,'Если хватает, подготовь такой же перевод тому же получателю с того же счёта. Только черновик.');
+ assert(!noFunds.draft);assert.equal(accountReadsBeforeDrop,0);
+ assert.match(noFunds.message,/недостаточно средств/iu);assert.equal(draftPosts,repeatWrites);
  const beforeThreadDrafts=draftPosts;
  const setup=await scoped(firstThread.id,'переведи деньги');
  assert.match(setup.message,/сумму/);
