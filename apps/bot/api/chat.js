@@ -465,6 +465,10 @@ export function makeHandler(env=process.env, request=fetch){
        draft_expired:'Срок черновика истёк.',draft_cancelled:'Черновик уже отменён.'};
      throw Object.assign(new Error(),{decisionError:Object.hasOwn(bankReason,detail?.error)?bankReason[detail.error]: 'Банк отклонил запрос. Проверьте текущее состояние в истории операций.'});
    }
+   if(path==='documents' && payload && !response.ok){
+     const detail=await boundedJson(new Response(response.body),2048).catch(()=>({}));
+     throw Object.assign(Error('Document creation failed'),{bankStatus:response.status,documentCode:detail?.error});
+   }
    if(!response.ok){await response.body?.cancel();throw Object.assign(Error('Bank request failed'),{bankStatus:response.status})}
    if(path==='documents')return boundedJson(response,256*1024);
    if(path.startsWith('documents/') && path.endsWith('/attachment'))return boundedJson(response,documentEnvelopeBytes);
@@ -517,7 +521,12 @@ export function makeHandler(env=process.env, request=fetch){
    catch(error){
      if(body.action==='createDocument' || body.action==='readDocumentFile'){
        const status=[400,403,404,409,413,422].includes(error.bankStatus)?error.bankStatus:503;
-       const messages={400:'Проверьте реквизиты документа и формат PDF.',403:'Действие с документом недоступно.',404:'Файл не найден в этой сессии.',409:'Банк отклонил сохранение. Проверьте номер и список документов.',413:'Недостаточно места для этого PDF.',422:'Проверьте реквизиты документа и формат PDF.'};
+       const reasons={document_file_quota:'С этим PDF вложения превысят 4 МиБ на демосессию. Выберите меньший файл или добавьте текст.',
+         document_limit:'В этой демосессии уже добавлено 50 документов.',session_storage_limit:'Для документа не хватает места в этой демосессии.',
+         key_conflict:'С этой попыткой сохранения уже связан другой документ. Откройте список и проверьте запись.',
+         invalid_pdf:'Банк не смог прочитать PDF. Проверьте файл.',invalid_filename:'Выберите PDF с обычным именем файла до 120 символов.'};
+       if(Object.hasOwn(reasons,error.documentCode))return send(status,{error:reasons[error.documentCode]});
+       const messages={400:'Проверьте реквизиты документа и формат PDF.',403:'Действие с документом недоступно.',404:'Файл не найден в этой сессии.',409:'Список документов изменился. Откройте его и проверьте запись.',413:'Выберите PDF размером до 2 МиБ.',422:'Проверьте реквизиты документа и формат PDF.'};
        return send(status,{error:messages[status]||'Банк временно недоступен. Попробуйте позже.'});
      }
      return send(409,{error:'Не удалось получить или подтвердить эту версию документа. Откройте документ заново, чтобы проверить статус.'});
