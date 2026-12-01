@@ -1024,3 +1024,16 @@ test('the 101st dashboard chat and later pages keep the first archived conversat
  assert.equal(archive.nextCursor,100);assert.equal(archive.chat.id,oldest.id);
  assert.equal(archive.messages[1].text,'Первый реальный ответ.');
 });
+
+test('income forecast exposes dated tax, reserve, source and signed net in major currency units',async()=>{
+ const {promiseRead}=await import('./promised-incoming.js');
+ const currencies=[{currency:'BYN',actualMinor:1234,promisedMinor:500,totalMinor:1734,taxDueMinor:2000,netMinor:-266},
+   {currency:'USD',actualMinor:0,promisedMinor:0,totalMinor:0,taxDueMinor:null,netMinor:null}];
+ const taxes={supported:true,inputs:{regime:'income-tax',year:2026,quarter:2},currency:'BYN',dueDate:'2026-07-22',
+   reserveMinor:3500,dueMinor:2000,sources:[{title:'Проверенный источник',url:'https://example.test/tax'}]};
+ const forecast=promiseRead({today:'2026-07-20',zone:'Europe/Minsk',periods:[{kind:'week',currencies}]},'incomeForecast',taxes);
+ assert.equal(forecast.tax.reserve,'35.00 BYN');assert.equal(forecast.tax.due,'20.00 BYN');
+ assert.equal(forecast.tax.dueDate,'2026-07-22');assert.deepEqual(forecast.tax.sources,taxes.sources);
+ assert.equal(forecast.periods[0].currencies[0].netAfterTax,'-2.66 BYN');
+ assert.equal(forecast.periods[0].currencies[1].netAfterTax,null);
+});

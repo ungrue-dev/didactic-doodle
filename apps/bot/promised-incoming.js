@@ -34,13 +34,25 @@ export function verifiedPromise(args,messages){
   if(minor!==args.amountMinor || (/USD|доллар/iu.test(code)?'USD':'BYN')!==args.currency)return null;
   return {payer:args.payer,amountMinor:minor,currency:args.currency,date:args.date};
 }
-export function promiseRead(snapshot,kind){
-  const money=(minor,currency)=>(minor/100).toFixed(2)+' '+currency;
+function money(minor,currency){
+  return Number.isSafeInteger(minor)?(minor/100).toFixed(2)+' '+currency:null;
+}
+export function promiseRead(snapshot,kind,taxes){
   if(kind==='incomeForecast'){
-    return {today:snapshot.today,timezone:snapshot.zone,periods:snapshot.periods.map(p=>({...p,
+    const tax=taxes?{
+      supported:taxes.supported,source:taxes.source,regime:taxes.inputs?.regime,
+      year:taxes.inputs?.year,quarter:taxes.inputs?.quarter,ratePercent:taxes.ratePercent,
+      asOf:taxes.asOf,dueDate:taxes.dueDate,filingDate:taxes.filingDate,basis:taxes.basis,
+      assumptions:taxes.assumptions,sources:taxes.sources
+    }:{supported:false,reason:'Сведения налогового профиля отсутствуют в этой версии банка.'};
+    if(taxes)for(const key of ['taxBase','accrued','remaining','reserve','priorOutstanding','due']){
+      tax[key]=money(taxes[key+'Minor'],taxes.currency);
+    }
+    return {today:snapshot.today,timezone:snapshot.zone,tax,periods:snapshot.periods.map(p=>({...p,
       currencies:p.currencies.map(c=>({currency:c.currency,received:money(c.actualMinor,c.currency),
-        promised:money(c.promisedMinor,c.currency),expectedTotal:money(c.totalMinor,c.currency)}))})),
-      assumption:'Обещания поступят вовремя. Просроченные, сверенные и отменённые исключены; обещания не входят в доступный остаток.'};
+        promised:money(c.promisedMinor,c.currency),expectedTotal:money(c.totalMinor,c.currency),
+        taxDueInPeriod:money(c.taxDueMinor,c.currency),netAfterTax:money(c.netMinor,c.currency)}))})),
+      assumption:'Обещания поступят вовремя. Просроченные, сверенные и отменённые исключены; обещания не входят в доступный остаток. Налог к уплате учитывается в периоде его срока; резерв отдельно, null означает отсутствие расчёта.'};
   }
   return {today:snapshot.today,timezone:snapshot.zone,records:snapshot.records.map(r=>({
     payer:r.payer,amount:money(r.amountMinor,r.currency),dueDate:r.dueDate,status:r.status
