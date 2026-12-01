@@ -135,7 +135,7 @@ function explicitAmountMinor(clause,currency,payee){
 }
 // Accept only complete slot fragments. Unparsed words cannot silently change a saved payment.
 function paymentSlots(text,accounts,payees){
- let rest=text.trim().replace(/^(?:нет,?\s+лучше|лучше|поправка|исправление|точнее)[,:]?\s+/iu,'');
+ let rest=text.trim().replace(/^(?:(?:нет,?\s+)?(?:лучше|пусть\s+будет)|поправка|исправление|точнее)[,:]?\s+/iu,'');
  const recipientSelection=/^([а-яё]+)\s+(?:хочу\s+)?(?:перевести|отправить)[.!]?$/iu.exec(rest);
  if(recipientSelection)rest=recipientSelection[1];
  else rest=rest.replace(/^переведи,?\s+пожалуйста,?\s+/iu,'').replace(/^подготовь\s+(?:чек|черновик)\s+/iu,'').replace(/(?:^|\s)(?:переведи|отправь)(?=\s)/iu,' ');
@@ -369,12 +369,13 @@ export function makeHandler(env=process.env, request=fetch){
  const verified=savedTransfer?.binding===binding?savedTransfer.terms:null;
  const ordinal=recipientReference(body.message);
  const target=session.listedUntil>Date.now()?session.recipients?.[ordinal]:undefined;
- const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Если условий недостаточно, спроси только о недостающем. Используй только справочник и не запрашивай реквизиты. Явное поручение с полными условиями — propose, до трёх отдельных черновиков. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики.'},...conversation,{role:'system',content:JSON.stringify({ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
+ const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. Используй только справочник и не запрашивай реквизиты. Явное поручение с полными условиями — propose, до трёх отдельных черновиков. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики.'},...conversation,{role:'system',content:JSON.stringify({ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
  let collectedThisTurn=false, cards=[], sealed=false, checkedRecipient, accountRows;
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
  const providerFailure=(code,error)=>cards.length?send(200,{...cardData(),code,message:error}):send(503,{code,error});
  const feedback=(calls,result)=>{for(const c of calls)messages.push({role:'tool',tool_call_id:c.id,content:JSON.stringify(result)})};
  const clarifyTerms=async(calls,validation)=>feedback(calls,{draftCreated:false,validation});
+ let retriedToolFormat=false;
  modelLoop: for(let round=0;round<5;round++){
  let m,category='network';
  try{
@@ -402,6 +403,14 @@ export function makeHandler(env=process.env, request=fetch){
    if(signal.aborted || error?.name==='TimeoutError')category='timeout';
    else if(category==='malformed' && error instanceof TypeError)category='network';
    return providerFailure('model_'+category,completionErrors[category]);
+ }
+ // DeepSeek may emit its internal tool format in visible content. Never replay or dispatch it.
+ const visible=typeof m.content==='string'?m.content.normalize('NFKC').replace(/&lt;/gi,'<'):'';
+ if(/<\s*\/?\s*(?:\|\s*(?:DSML|tool▁calls?)[^>]*|(?:tool_calls?|function_calls?|invoke)(?=[\s>]))/iu.test(visible)){
+   if(retriedToolFormat || round>=4)return providerFailure('model_malformed',completionErrors.malformed);
+   retriedToolFormat=true;
+   messages.push({role:'system',content:'Предыдущий ответ нарушил формат API. Ответь обычным текстом либо вызови доступный инструмент только через структурированное поле tool_calls.'});
+   continue;
  }
  if(!m.tool_calls?.length){
    if(!m.content?.trim())return providerFailure('model_malformed',completionErrors.malformed);
@@ -472,6 +481,14 @@ export function makeHandler(env=process.env, request=fetch){
      const possible=isolated && hintMatches(isolated[1],payees,false);
      const money=possible?.length && paymentSlots(isolated[2],accounts,payees);
      if(money?.amountMinor && money.currency)fresh={...money,recipientHint:possible.slice(0,2).map(p=>p.name)};
+   }
+   // A complete category reply inside an active transfer can identify exactly one directory entry.
+   if(mode==='update' && active && fresh?.recipientHint?.length===1){
+     const name=shortName(body.message);
+     if(name?.category && !name.suffix){
+       const matches=directoryMatches(name,payees);
+       if(matches.length===1)fresh={payeeId:matches[0].id};
+     }
    }
    const prior=(mode==='update'||resume)?(active||verified||{}):{};
    if(mode==='update' && !fresh){feedback(calls,{validation:'no_verified_update',selectionRequired:Boolean(active?.recipientHint?.length),amountMinor:active?.amountMinor,currency:active?.currency});continue}
