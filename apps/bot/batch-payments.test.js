@@ -239,3 +239,50 @@ test('two drafts for one verified payee bind shared terms and each monetary occu
   assert.deepEqual(await ledger(),initial);
   assert.deepEqual((await action({action:'getOverview'})).accounts,balance);
 });
+
+test('a complete single payment uses its named account and exact directory recipient',async t=>{
+  const terms={payeeId:'p3',accountId:'main',currency:'BYN',amountMinor:20000};
+  let checked=0;
+  const model=(_url,options)=>{
+    const {messages,tool_choice}=JSON.parse(options.body);
+    let response={content:'Уточните условия.'};
+    if(tool_choice?.function?.name==='propose'){
+      const context=messages.filter(m=>m.role==='system' && m.content.startsWith('{')).map(m=>JSON.parse(m.content)).find(m=>m.verifiedTerms);
+      assert.deepEqual(context.verifiedTerms,terms);
+      checked++;
+      response={tool_calls:[{id:'one',type:'function',function:{name:'propose',arguments:JSON.stringify(terms)}}]};
+    }else if(tool_choice==='none')response={content:'Черновик на 200 BYN готов для проверки.'};
+    return Response.json({choices:[{message:response}]});
+  };
+  const demo=await start(0,{model,seed:()=>42});
+  t.after(demo.close);
+  const jar=new Map();
+  async function query(path,data){
+    const headers={Cookie:[...jar.values()].join('; '),Origin:demo.url,'Content-Type':'application/json'};
+    const res=await fetch(demo.url+path,{headers,method:data?'POST':'GET',body:JSON.stringify(data)});
+    for(const entry of res.headers.getSetCookie()){const cookie=entry.split(';')[0];jar.set(cookie.split('=')[0],cookie)}
+    const result=await res.json();
+    assert.equal(res.status,200,result.error);
+    return result;
+  }
+  const action=data=>query('/api/chat',data);
+  const {chat}=await action({action:'newChat'});
+  const before=await action({action:'getOverview'});
+  const ledger=()=>query('/api/activity?view=transactions');
+  const initial=await ledger();
+  const post=message=>action({action:'chat',chatId:chat.id,requestId:randomUUID(),message});
+  const sentence='Подготовь платёж на 200 BYN с основного счёта получателю Бумага «Крапинка»';
+  for(const ambiguous of [sentence+' или с резервного.',sentence+' при условии поступления.',sentence.replace('200 BYN','200 USD')]){
+    assert.equal((await post(ambiguous)).draft,undefined);
+    assert.equal(checked,0);
+  }
+  const result=await post(sentence+'.');
+  assert.equal(checked,1);
+  assert.equal(result.source,'model');
+  assert.equal(result.draft.payeeId,terms.payeeId);
+  assert.equal(result.draft.accountId,terms.accountId);
+  assert.equal(result.draft.amountMinor,terms.amountMinor);
+  assert.deepEqual((await query('/api/activity?view=pending')).pending.map(p=>p.id),[result.draft.id]);
+  assert.deepEqual((await action({action:'getOverview'})).accounts,before.accounts);
+  assert.deepEqual(await ledger(),initial);
+});

@@ -163,6 +163,22 @@ function explicitAmountMinor(clause,currency,payee){
     amount<proposal.amountMinor.minimum || amount>proposal.amountMinor.maximum)return undefined;
  return amount;
 }
+const paymentOrder=/^(?:подготовь(?:те)?|создай(?:те)?|оформи(?:те)?)\s+(?:один\s+)?(?:плат[её]ж(?:ное\s+поручение)?|перевод|черновик(?:\s+(?:перевода|плат[её]жа))?)\s+/iu;
+function fullPaymentTerms(message,accounts,payees){
+ const payeeId=groundedRecipient(message,payees);
+ const payee=payees.find(row=>row.id===payeeId);
+ if(!payee)return;
+ const normalized=value=>value.normalize('NFKC').toLowerCase().replace(/ё/gu,'е').replace(/[«»„“”"]/gu,'"').replace(/\s+/gu,' ').trim();
+ // Remove only the bank's full, explicitly addressed name. All remaining words
+ // must be valid payment fields, so a condition or second amount stays unresolved.
+ const body=normalized(message).replace(paymentOrder,'');
+ const addressed='получателю '+normalized(payee.name);
+ if(!body.includes(addressed))return;
+ const fields=paymentSlots(body.replace(addressed,' ').replace(/(?:^|\s)на(?: сумму)? (?=\d)/u,' '),accounts,[]);
+ if(!fields?.amountMinor || !fields.currency || !fields.accountId)return;
+ const source=accounts.find(a=>a.id===fields.accountId && a.currency===fields.currency && a.status==='open');
+ if(source)return {payeeId,accountId:source.id,amountMinor:fields.amountMinor,currency:source.currency};
+}
 // Accept only complete slot fragments. Unparsed words cannot silently change a saved payment.
 function paymentSlots(text,accounts,payees){
  let rest=text.trim().replace(/^(?:(?:нет,?\s+)?(?:лучше|пусть\s+будет)|поправка|исправление|точнее)[,:]?\s+/iu,'');
@@ -586,6 +602,12 @@ export function makeHandler(env=process.env, request=fetch){
    ]);
    return {result:repeatSelection(transactions,payees,selector,choice,body.message),payees};
  }
+ let writtenTerms;
+ if(!repeating && !body.selection && paymentOrder.test(body.message.trim()) && /получателю\s/iu.test(body.message) && [...body.message.matchAll(monetaryTerm)].length===1){
+   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   writtenTerms=fullPaymentTerms(body.message,accounts,payees);
+   if(writtenTerms)active={...writtenTerms,key:body.requestId||randomUUID()};
+ }
  const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. При просьбе об оплате без получателя вызови payees с offerSelection:true и попроси выбрать из показанного справочника. После выбора используй точный ID. Используй только справочник и не запрашивай реквизиты. Для одного платежа с полными условиями используй propose. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики. Для списка обещанных поступлений вызови promises. Для прогноза поступлений за неделю или месяц вызови incomeForecast. По заявлению об обещании поступления уточни отсутствующие сведения, после чего вызови registerPromise для подготовки карточки. Обещание регистрирует только человек отдельным нажатием «Записать обещание». Даже после слова «да» в чате не заявляй о регистрации и не записывай обещание. Дата регистрации берётся из слов пользователя. При вопросах о данных не изменяй их. Формулируй итог по фактическим результатам своими словами. Коды validation и статусы объясняй по-русски. draft_status_unknown означает, что результат не удалось проверить; not_submitted означает, что запрос не отправлялся.'},...conversation,{role:'system',content:JSON.stringify({selectedPayee:selectedPayee?{id:selectedPayee.id,name:selectedPayee.name}:undefined,ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
  const unresolvedBatch=session.batchEvidence;
  const savedBatch=unresolvedBatch && (!unresolvedBatch.answered || unresolvedBatch.answered===body.requestId)?unresolvedBatch:null;
@@ -635,7 +657,7 @@ export function makeHandler(env=process.env, request=fetch){
  });
  messages[0].content+=' Для нескольких отдельных платежей используй proposeBatch одним вызовом со всеми строками. Для каждой укажи quote из requestedRows или её дословный фрагмент с суммой. Общие реквизиты могут быть названы один раз. Сверь ID по справочнику. Сумма после «по» относится ко всем только при явном общем условии. При неизвестных полях опусти их и вызови proposeBatch со всеми строками. По результату проверки уточни номер строки и недостающие сведения. Для короткого уточнения по batchAwaitingDetails повтори все исходные quote и добавь к аргументам строки уточнённые поля. Каждый черновик подтверждается отдельно.';
  if(repeating)messages.splice(-1,0,{role:'system',content:'Пользователь повторяет проведённый исходящий платёж. Вызови transactions без фильтра. Для selected вызови transactionReference в режиме repeat с указанными ID, затем при sufficient вызови propose с точными verifiedTerms. При clarify_once задай один вопрос и перечисли варианты по порядку с номерами и ID. При unresolved, no_matching_payment, history_changed или недоступных условиях объясни результат без нового вопроса. Сообщай о черновике только после pending_human_review. Формулируй ответ своими словами.'});
- let collectedThisTurn=false, cards=[], sealed=batchOverLimit, checkedRecipient, accountRows;
+ let collectedThisTurn=Boolean(writtenTerms), cards=[], sealed=batchOverLimit, checkedRecipient, accountRows;
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
  let paymentReport;
  let paymentIssue=batchOverLimit?localPaymentIssue({validation:'batch_limit'}):null;
@@ -660,7 +682,7 @@ export function makeHandler(env=process.env, request=fetch){
  const collecting=!repeating && !body.selection && Boolean(
    (active && fragment) || standaloneName && !standaloneName.suffix && categoryForms[words(body.message)]
  );
- let expectedTool=reviewRoute?.name || (needsBatch && !batchOverLimit?'proposeBatch':collecting?'collect':undefined);
+ let expectedTool=reviewRoute?.name || (needsBatch && !batchOverLimit?'proposeBatch':writtenTerms?'propose':collecting?'collect':undefined);
  let correctedDraftAmounts=false, rejectedPaymentNarration;
  let needsDirectory=Boolean(barePayment && body.chatId);
  let decision, retriedNarration=false;
