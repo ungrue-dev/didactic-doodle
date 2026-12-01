@@ -215,5 +215,9 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     await revisit()
     await waitFor(`document.querySelectorAll('${cards}').length===${ids.length}`)
   }
-  await evaluate('window.scrollTo(0,0)')
+  await evaluate(`new Promise(resolve=>{
+    document.documentElement.scrollTo({top:0,behavior:'instant'})
+    document.querySelector('main').scrollTo({top:0,behavior:'instant'})
+    requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))
+  })`)
 }

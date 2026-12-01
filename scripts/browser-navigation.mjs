@@ -22,7 +22,11 @@ export function navigation({command,evaluate,waitFor}){
   }
   async function view(name){
     const target='[data-view="'+name+'"]'
-    if(await evaluate('Boolean('+element(target)+'.closest("dialog:not([open])"))'))await press(element('#more-sections'))
+    if(await evaluate('Boolean('+element(target)+'.closest("dialog:not([open])"))')){
+      await press(element('#more-sections'))
+      await waitFor('Boolean('+element(target)+'.closest("dialog:modal"))')
+      await evaluate(`Promise.all(document.querySelector('#section-sheet').getAnimations().map(animation=>animation.finished)).then(()=>true)`)
+    }
     await press(element(target))
     await waitFor(element(target)+'.hasAttribute("aria-current") && !document.querySelector("#section-sheet[open]")')
   }
