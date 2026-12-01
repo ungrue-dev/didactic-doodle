@@ -6,9 +6,12 @@ import {start} from '../../scripts/loopback.mjs';
 test('batch proposals preserve source order and independent human decisions across retries',async t=>{
   let proposed=[],toolResult;
   const model=(_url,options)=>{
-    const {messages,tools}=JSON.parse(options.body), last=messages.at(-1);
-    assert(tools.find(t=>t.function.name==='proposeBatch'));
-    assert(!tools.some(t=>/confirm|approve|sign/i.test(t.function.name)));
+    const {messages,tools,tool_choice}=JSON.parse(options.body), last=messages.at(-1);
+    if(tool_choice==='none')assert.equal(tools,undefined);
+    else{
+      assert(tools.some(t=>t.function.name==='proposeBatch'));
+      assert(!tools.some(t=>/confirm|approve|sign/i.test(t.function.name)));
+    }
     if(last.role==='tool'){
       toolResult=JSON.parse(last.content);
       return Response.json({choices:[{message:{content:toolResult.validation?'Уточните данные строки '+toolResult.item+'.':'Проверьте каждый черновик.'}}]});
