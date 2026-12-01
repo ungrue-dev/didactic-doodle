@@ -16,6 +16,13 @@ async function request(payload) {
   return data;
 }
 const date=value=>new Date(value.length===10 ? value+'T12:00:00Z' : value).toLocaleDateString('ru-RU',{timeZone:'Europe/Minsk'});
+// Opening a record always starts at the read-only review. Signing remains the
+// separate explicit action inside that dialog, including when opened from chat.
+export async function openDocument(id,trigger,refresh=()=>trigger?.focus()){
+  const response=await request({action:'readDocument',id});
+  if(trigger && (!trigger.isConnected || !trigger.getClientRects().length))return;
+  showDocument(response,trigger,refresh);
+}
 export async function renderDocuments(panel) {
   const root=element(panel,'section',undefined,'document-list');
   const title=element(root,'h1','Документы');
@@ -33,8 +40,7 @@ export async function renderDocuments(panel) {
         const open=button(row,doc.title,async()=>{
           open.disabled=true;
           try {
-            const response=await request({action:'readDocument',id:doc.id});
-            if(root.isConnected)showDocument(response,open,load);
+            await openDocument(doc.id,open,load);
           } catch(error){status.textContent=error.message}
           finally{open.disabled=false}
         });
@@ -97,6 +103,6 @@ function showDocument({document:doc,ticket},trigger,refresh) {
     const cancel=button(row,'Отмена',close);
   }
   if(doc.status==='signed')signed();else review();
-  dialog.addEventListener('close',()=>{dialog.remove();if(dirty)refresh(doc.id);else trigger.focus()},{once:true});
+  dialog.addEventListener('close',()=>{dialog.remove();if(dirty)refresh(doc.id);else trigger?.focus()},{once:true});
   dialog.showModal();
 }
