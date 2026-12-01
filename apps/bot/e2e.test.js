@@ -51,7 +51,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.equal(body.model,'deepseek/deepseek-v4-flash-0731');
    assert.deepEqual(body.provider,{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
-   assert.deepEqual(body.tools.map(x=>x.function.name),['transactionReference','collect','accounts','transactions','payees','status','propose','promises','incomeForecast','registerPromise']);
+   assert.deepEqual(body.tools.map(x=>x.function.name),['transactionReference','collect','accounts','transactions','payees','status','propose','promises','incomeForecast','registerPromise','proposeBatch']);
    const user=body.messages.findLast(m=>m.role==='user').content;
    assert.deepEqual(body.reasoning,{effort:'low'});
    if(user.includes('перевод') || user.includes('как обычно') || user.includes('сёв щас'))assert.deepEqual(body.reasoning,{effort:'low'});

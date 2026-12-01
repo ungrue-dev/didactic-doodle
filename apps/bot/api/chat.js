@@ -1,3 +1,4 @@
+import {batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
 import {documentAction,validDocumentRequest,humanDocumentAction} from '../business-documents.js';
 import {promiseAction,promiseRequest,verifiedPromise,promiseRead} from '../promised-incoming.js';
@@ -18,13 +19,22 @@ const proposal = {accountId,payeeId:id,amountMinor:{type:'integer',minimum:1,max
 const specs = {transactionReference:{accountId,transactionId:id,mode:{type:'string',enum:['inspect','repeat']}},collect:{mode:{type:"string",enum:["start","update","clear","resume"]}},accounts:{},transactions:{accountId,payeeId:id,direction:{type:'string',enum:['incoming','outgoing']},order:{type:'string',enum:['newest','oldest']}},payees:{offerSelection:{type:"boolean"}},status:{draftId:id},propose:proposal,promises:{},incomeForecast:{},registerPromise:{payer:{type:"string",maxLength:80},amountMinor:proposal.amountMinor,currency:proposal.currency,date:{type:"string",maxLength:80}}};
 const descriptions={promises:'Прочитать обещанные поступления, плательщиков, сроки и статусы из банка.',incomeForecast:'Прогноз на календарные неделю и месяц с налогом ИП, резервом, сроками и источниками. Банк считает по каждой валюте фактические/обещанные поступления и сумму после налога.',registerPromise:'Только по сообщению о конкретном обещании: подготовить карточку для проверки человеком. Запись обещания этим инструментом невозможна. Если не хватает имени, даты или суммы с валютой, спроси. Передай дату так, как её написал пользователь; сумму — в сотых долях.',transactionReference:'Проверить исходящую операцию по ID из истории и доступные средства. inspect сохраняет ссылку, repeat перепроверяет условия для явно запрошенного повторения.',collect:'Проверить поля текущего поручения по словам пользователя. start начинает новое поручение, update дополняет активное. Не создаёт черновик.',accounts:'Прочитать счета, валюты и остатки.',transactions:'Прочитать выписку с фильтрами по счёту, получателю и направлению; для самых ранних операций укажи order=oldest.',payees:'Прочитать справочник доступных получателей.',status:'Проверить фактическое состояние указанного черновика.',propose:'Только по просьбе подготовить новый перевод. Указать проверяемые условия и сумму в сотых долях валюты. Создаёт черновик для проверки человеком.'};
 const tools = Object.entries(specs).map(([name,properties])=>({type:'function',function:{name,description:descriptions[name],parameters:{type:'object',properties,required:['transactions','payees'].includes(name)?[]:Object.keys(properties),additionalProperties:false}}}));
+tools.push(batchTool(proposal));
 function check(ok){if(!ok)throw Error('invalid')}
-function validate(name,args){
+function validate(name,args,partial=false){
+ if(name==='proposeBatch'){
+   check(exactFields(args,['items']) && Array.isArray(args.items) && args.items.length>=2 && args.items.length<=8);
+   for(const item of args.items){
+     check(item && typeof item.quote==='string' && item.quote.trim() && item.quote.length<=1200);
+     const {quote,...terms}=item;validate('propose',terms,true);
+   }
+   return;
+ }
  check(Object.hasOwn(specs,name)&&args&&typeof args==='object'&&!Array.isArray(args));
  if(name==='payees'){check(!Object.keys(args).length || (exactFields(args,['offerSelection']) && typeof args.offerSelection==='boolean'));return}
  const fields=specs[name];
  const keys=Object.keys(args);
- check(keys.every(k=>Object.hasOwn(fields,k)) && (name==='transactions' || keys.length===Object.keys(fields).length));
+ check(keys.every(k=>Object.hasOwn(fields,k)) && (partial || name==='transactions' || keys.length===Object.keys(fields).length));
  for(const k of keys){const r=fields[k],x=args[k];check(r.pattern?typeof x==='string'&&new RegExp(r.pattern).test(x):r.enum?r.enum.includes(x):r.type==='string'?typeof x==='string' && x.length>0 && x.length<=r.maxLength:Number.isSafeInteger(x)&&x>=r.minimum&&x<=r.maximum)}
 }
 const completionErrors={
@@ -304,6 +314,10 @@ export function makeHandler(env=process.env, request=fetch){
      headers['x-vercel-trusted-oidc-idp-token']=identity;
    }
    const response=await upstream(url,headers,payload);
+   if(path==='drafts' && extra['X-Check-Draft-Funds']==='1' && response.status===409){
+     const {error}=await boundedJson(new Response(response.body),2048);
+     throw Object.assign(new Error(),{draftCode:['insufficient_funds','draft_expired','key_conflict','session_draft_limit'].includes(error)?error:'draft_unavailable'});
+   }
    if(path.startsWith('promise-reviews/') && response.status===409){
      await response.body?.cancel();
      throw Object.assign(new Error(),{editCode:'promise_decided'});
@@ -379,10 +393,14 @@ export function makeHandler(env=process.env, request=fetch){
    await saveMemory(data);
    session=data;
  }
- async function review(args,account,payee,requestId,i){
+ async function review(args,account,payee,requestId,i,includeClosed=false){
        const draftKey=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify(['draft',memoryScope,requestId,i])).digest('hex');
        const finish=actions.begin('draft_unknown');
-       const draft=await bank('drafts',args,{'Idempotency-Key':draftKey,...(body.chatId?{'X-Source-Chat':body.chatId}:{})});
+       const draft=await bank('drafts',args,{'Idempotency-Key':draftKey,...(includeClosed?{'X-Check-Draft-Funds':'1'}:{}),...(body.chatId?{'X-Source-Chat':body.chatId}:{})});
+       if(includeClosed && ['confirmed','cancelled'].includes(draft.status)){
+         check(Object.keys(proposal).every(k=>draft[k]===args[k]));
+         finish('status_read');return {closed:{id:draft.id,status:draft.status}};
+       }
        const card=reviewCard(draft,args,account,payee);
        finish('draft_created');actions.events.push('awaiting_confirmation');
        return card;
@@ -483,6 +501,11 @@ export function makeHandler(env=process.env, request=fetch){
    return {result:repeatSelection(transactions,payees,selector,choice,body.message),payees};
  }
  const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. При просьбе об оплате без получателя вызови payees с offerSelection:true и попроси выбрать из показанного справочника. После выбора используй точный ID. Используй только справочник и не запрашивай реквизиты. Явное поручение с полными условиями — propose, до трёх отдельных черновиков. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики. Для списка обещанных поступлений вызови promises. Для прогноза поступлений за неделю или месяц и вопросов о налоге ИП вызови incomeForecast. Объясняй налоговые суммы как оценку по профилю; если данных нет, укажи это. Различай резерв и сумму к сроку. По заявлению об обещании поступления уточни отсутствующие сведения, после чего вызови registerPromise для подготовки карточки. Обещание регистрирует только человек отдельным нажатием «Записать обещание». Даже после слова «да» в чате не заявляй о регистрации и не записывай обещание. Дата регистрации берётся из слов пользователя. При вопросах о данных не изменяй их. Формулируй итог по фактическим результатам своими словами. Коды validation и статусы объясняй по-русски. draft_status_unknown означает, что результат не удалось проверить; not_submitted означает, что запрос не отправлялся.'},...conversation,{role:'system',content:JSON.stringify({selectedPayee:selectedPayee?{id:selectedPayee.id,name:selectedPayee.name}:undefined,ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
+ const unresolvedBatch=session.batchEvidence;
+ const savedBatch=unresolvedBatch && (!unresolvedBatch.answered || unresolvedBatch.answered===body.requestId)?unresolvedBatch:null;
+ if(savedBatch)messages.splice(-1,0,{role:'system',content:JSON.stringify({batchAwaitingDetails:{item:savedBatch.item,quotes:savedBatch.spans.map(([start,length])=>savedBatch.text.slice(start,start+length))}})});
+ let keepBatchEvidence=false;
+ messages[0].content+=' Для нескольких отдельных платежей используй proposeBatch одним вызовом со всеми строками. Для каждой укажи quote — её полный дословный фрагмент с реквизитами (без общей преамбулы). Сверь ID по справочнику. Сумма после «по» относится ко всем только при явном общем условии. При неизвестных полях опусти их и вызови proposeBatch со всеми строками. По результату проверки уточни номер строки и недостающие сведения. Для короткого уточнения по batchAwaitingDetails повтори все исходные quote и добавь к аргументам строки уточнённые поля. Каждый черновик подтверждается отдельно.';
  if(repeating)messages.splice(-1,0,{role:'system',content:'Пользователь повторяет проведённый исходящий платёж. Вызови transactions без фильтра. Для selected вызови transactionReference в режиме repeat с указанными ID, затем при sufficient вызови propose с точными verifiedTerms. При clarify_once задай один вопрос и перечисли варианты по порядку с номерами и ID. При unresolved, no_matching_payment, history_changed или недоступных условиях объясни результат без нового вопроса. Сообщай о черновике только после pending_human_review. Формулируй ответ своими словами.'});
  let collectedThisTurn=false, cards=[], sealed=false, checkedRecipient, accountRows;
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
@@ -541,6 +564,7 @@ export function makeHandler(env=process.env, request=fetch){
    }
    if(repeating && repeatStep!=='done')return providerFailure('model_malformed',completionErrors.malformed);
    if(repeating && !cards.length && !choice && (pending || nextChoice))await remember({...session,repeatChoice:nextChoice});
+   if(unresolvedBatch && !keepBatchEvidence)await remember({...session,batchEvidence:undefined});
    const answer=m.content.trim().slice(0,2400);
    if(!body.chatId && (session.promiseInputs || /обещ/iu.test(body.message))){
      await remember({...session,promiseInputs:promiseReview?undefined:promiseEvidence.map(s=>archiveText(s,'user').slice(0,240)).slice(-4)});
@@ -573,6 +597,39 @@ export function makeHandler(env=process.env, request=fetch){
      return {name,args,id:call.id};
    });
  }catch{return providerFailure('model_malformed',completionErrors.malformed)}
+ if(calls.some(c=>c.name==='proposeBatch')){
+   if(calls.length!==1 || repeating || selectedPayee){feedback(calls,{validation:'batch_requires_separate_request'});continue}
+   const finish=actions.begin('terms_unknown');
+   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   const rawItems=calls[0].args.items;
+   const slotReply=savedBatch && (paymentSlots(body.message,accounts,payees) || payees.some(p=>[p.id,p.name].includes(body.message.trim())));
+   const evidence=completeBatchEvidence(body.message,rawItems,savedBatch,slotReply);
+   const result=verifyBatch(evidence.text,evidence.items,accounts,payees,groundedRecipient,explicitAmountMinor);
+   if(!result.rows){
+     finish('terms_incomplete');
+     const missing=clarificationEvidence(evidence.text,evidence.items,result);
+     if(missing && body.chatId){
+       await remember({...session,batchEvidence:missing});keepBatchEvidence=true;
+     }
+     feedback(calls,result);continue;
+   }
+   if(evidence.continued && body.requestId){
+     await remember({...session,batchEvidence:{...savedBatch,answered:body.requestId}});keepBatchEvidence=true;
+   }
+   finish('terms_ready');
+   const requestId=body.requestId||randomUUID(),outcomes=[];
+   for(const [index,row] of result.rows.entries()){
+     try{
+       const item=await review(row.args,row.account,row.payee,requestId,index,true);
+       if(item.closed){outcomes.push(item.closed);continue}
+       cards.push(item);outcomes.push({id:item.draft.id,status:item.draft.status});
+     }catch(error){
+       outcomes.push({index:index+1,status:error.draftCode||'bank_unavailable'});if(signal.aborted)break;
+     }
+   }
+   feedback(calls,{transfers:outcomes,requested:result.rows.length,requiresIndividualHumanConfirmation:true});
+   sealed=true;continue;
+ }
  if(!repeating && calls.some(c=>['promises','incomeForecast','registerPromise'].includes(c.name))){
    if(calls.some(c=>!['promises','incomeForecast','registerPromise'].includes(c.name)) || (calls.length>1 && calls.some(c=>c.name==='registerPromise'))){
      feedback(calls,{validation:'promise_operations_must_be_separate'});continue;
