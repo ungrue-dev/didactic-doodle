@@ -3,3 +3,5 @@ bank.test.mjs
 *.sqlite*
 README.md
 migration.sql
+test-fixtures/
+blob-sqlite.test.mjs

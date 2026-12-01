@@ -1,0 +1,120 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createHash,randomUUID} from 'node:crypto'
+import {BlobPreconditionFailedError} from '@vercel/blob'
+import {blobSqliteStore} from './blob-sqlite.mjs'
+import {fixtures,handler,signature} from './core.mjs'
+import {sqliteStore} from './sqlite-store.mjs'
+import {fakeBlob} from './test-fixtures/blob.mjs'
+
+const serviceKey = 's'.repeat(32), approvalKey = 'h'.repeat(32)
+const now = Date.parse('2026-07-14T11:00:00Z')
+function worker(blobs) {
+  const handle = handler({store:blobSqliteStore(blobs),serviceKey,approvalKey,clock:()=>now,seed:()=>42})
+  return async (token, path, body, key) => {
+    const headers = {authorization:'Bearer '+token}
+    if (key) headers['Idempotency-Key'] = key
+    const response = await handle(new Request('https://bank.test/v1/'+path,{
+      headers,...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),
+    }))
+    return [response.status,await response.json()]
+  }
+}
+
+test('hosted SQLite balances, visible fees, threshold, receipts, pending activity and credential isolation', async()=>{
+  const blobs=fakeBlob(), a=worker(blobs), b=worker(blobs)
+  const [,first]=await a(serviceKey,'sessions',{})
+  const [,other]=await b(serviceKey,'sessions',{})
+  const {sessionToken:read,proposalToken:write,sessionId:id}=first
+  const original=(await a(read,'accounts'))[1].accounts[0]
+  const terms={accountId:original.id,currency:original.currency,payeeId:'p1',amountMinor:875}
+  const floor={accountId:terms.accountId,currency:terms.currency,floorMinor:original.balanceMinor-terms.amountMinor}
+  assert.equal((await a(write,'balance-floors',floor))[0],200)
+  const [status,draft]=await b(write,'drafts',terms,'floor-draft')
+  assert.equal(status,201)
+  assert.equal(draft.feeMinor,0)
+  assert.equal(draft.totalMinor,terms.amountMinor+draft.feeMinor)
+  assert.equal(draft.balanceWarning,undefined) // Equality is allowed.
+  await a(write,'balance-floors',{...floor,floorMinor:floor.floorMinor+1})
+  const [,review]=await b(read,'drafts/'+draft.id)
+  assert.deepEqual(review.balanceWarning,{currency:terms.currency,feeMinor:0,projectedMinor:floor.floorMinor,floorMinor:floor.floorMinor+1})
+  assert.equal((await b(other.sessionToken,'pending-drafts'))[1].pending.length,0)
+  assert.equal((await b(other.sessionToken,'drafts/'+draft.id))[0],404)
+  const invalidLocator=other.sessionId+'.'+write.split('.')[1]
+  assert.equal((await b(invalidLocator,'drafts/'+draft.id))[0],401)
+  const expires=now+60000, key='payment-retry', path='drafts/'+draft.id+'/confirm'
+  const approval={approval:{expires,signature:signature(approvalKey,id,'confirm:'+draft.id,key,expires)}}
+  const firstCall=a(write,path,approval,key), secondCall=b(write,path,approval,key)
+  const [left,right]=await Promise.all([firstCall,secondCall])
+  assert.equal(left[0],200)
+  assert.deepEqual(right,left)
+  assert.equal(left[1].balanceAfterMinor,original.balanceMinor-draft.totalMinor)
+  assert.equal(left[1].feeMinor,draft.feeMinor)
+  assert.equal(left[1].totalMinor,draft.totalMinor)
+  assert.equal((await b(read,'receipts'))[1].receipts.length,1)
+  assert.equal((await b(read,'pending-drafts'))[1].pending.length,0)
+  assert.ok(blobs.conflicts>0)
+})
+
+test('SQLite promise reconciliation is session-bound and reserves the actual transaction once across workers',async()=>{
+  const blobs=fakeBlob(), a=worker(blobs), b=worker(blobs)
+  const [,session]=await a(serviceKey,'sessions',{}), [,other]=await b(serviceKey,'sessions',{})
+  const {sessionToken:read,proposalToken:write}=session
+  const [,snapshot]=await a(read,'promises')
+  const [tx]=snapshot.incoming
+  const kind=snapshot.periods.find(p=>p.kind==='month')
+  const currencyTotals=period=>period.currencies.find(line=>line.currency===tx.currency)
+  const actualBefore=currencyTotals(kind).actualMinor
+  const terms={payer:'Плательщик',amountMinor:tx.amountMinor,currency:tx.currency,date:snapshot.today}
+  const firstRequest={...terms,requestId:randomUUID()}
+  const [created,p1]=await a(write,'promises',firstRequest)
+  assert.equal(created,201)
+  assert.deepEqual(await b(write,'promises',firstRequest),[200,p1])
+  const [,p2]=await a(write,'promises',{...terms,requestId:randomUUID()})
+  assert.equal((await b(other.proposalToken,'promises/'+p1.id+'/match',{version:1,transactionId:tx.id}))[0],404)
+  const [,before]=await b(read,'promises')
+  assert.equal(currencyTotals(before.periods.find(p=>p.kind==='month')).promisedMinor,2*tx.amountMinor)
+  const results=await Promise.all([a(write,'promises/'+p1.id+'/match',{version:1,transactionId:tx.id}),
+                                  b(write,'promises/'+p2.id+'/match',{version:1,transactionId:tx.id})])
+  assert.deepEqual(results.map(r=>r[0]).sort(),[200,409])
+  const [,after]=await b(read,'promises')
+  const totals=currencyTotals(after.periods.find(p=>p.kind==='month'))
+  assert.equal(totals.actualMinor,actualBefore)
+  assert.equal(totals.promisedMinor,tx.amountMinor)
+  assert.equal(after.incoming.some(t=>t.id===tx.id),false)
+  assert.equal(after.records.filter(r=>r.status==='matched').length,1)
+})
+
+test('storage failure and exhaustion of conditional writes leave the original SQLite snapshot intact',async()=>{
+  const blobs=fakeBlob(), request=worker(blobs)
+  const [,s]=await request(serviceKey,'sessions',{})
+  const write=blobs.put
+  blobs.put=async()=>{throw new BlobPreconditionFailedError()}
+  const pay={accountId:'main',currency:'BYN',payeeId:'p0',amountMinor:50}
+  assert.deepEqual(await request(s.proposalToken,'drafts',pay),[409,{error:'session_conflict'}])
+  assert.equal((await request(s.sessionToken,'pending-drafts'))[1].pending.length,0)
+  blobs.put=async()=>{throw Error('Provider metadata')}
+  assert.deepEqual(await request(s.proposalToken,'drafts',pay),[503,{error:'bank_storage_unavailable'}])
+  blobs.put=write
+  const [record]=blobs.objects.values()
+  record.bytes=Buffer.from('corrupt')
+  assert.deepEqual(await request(s.sessionToken,'accounts'),[503,{error:'bank_storage_unavailable'}])
+})
+
+test('list retains a pre-expiry-schema pending draft without inventing its creation date',async()=>{
+  const sqlite=sqliteStore(':memory:')
+  try {
+    const hash=secret=>createHash('sha256').update(secret).digest('hex')
+    const state=fixtures(1,now), id=randomUUID()
+    state.drafts[id]={id,status:'pending',accountId:'main',currency:'BYN',payeeId:'p0',amountMinor:5}
+    sqlite.create(randomUUID(),hash('read'),hash('write'),now,state)
+    const handle=handler({store:sqlite,serviceKey,approvalKey,clock:()=>now+1000})
+    const response=await handle(new Request('https://bank.test/v1/pending-drafts',{headers:{authorization:'Bearer read'}}))
+    assert.equal(response.status,200)
+    const {pending,refreshAfterMs}=await response.json()
+    assert.equal(pending.length,1)
+    assert.equal(pending[0].id,id)
+    assert.equal(pending[0].at,null)
+    assert.equal(refreshAfterMs,86400000-1000)
+  } finally { sqlite.close() }
+})

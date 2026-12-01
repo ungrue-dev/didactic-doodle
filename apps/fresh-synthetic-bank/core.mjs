@@ -43,7 +43,7 @@ function validateTerms(state,accounts,terms) {
 const draftLifetimeMs=300000
 function createDraft(state,{accountId,payeeId,currency,amountMinor},now) {
   check(Object.keys(state.drafts).length<100,409,'session_draft_limit')
-  const draft={id:randomUUID(),accountId,payeeId,currency,amountMinor,status:'pending',expiresAt:now+draftLifetimeMs}
+  const draft={id:randomUUID(),accountId,payeeId,currency,amountMinor,...paymentCost(amountMinor),status:'pending',expiresAt:now+draftLifetimeMs}
   state.drafts[draft.id]=draft
   return draft
 }
@@ -72,7 +72,9 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
       const token=/^Bearer ([!-~]+)$/.exec(headers.get('authorization')||'')?.[1]
       if(method==='POST' && pathname==='/v1/sessions'){
         check(equal(token,serviceKey),401,'service_auth_required')
-        const id=randomUUID(), sessionToken=randomBytes(32).toString('hex'), proposalToken=randomBytes(32).toString('hex'), now=clock()
+        const id=randomUUID(), now=clock()
+        const prefix=store.sessionRouted?id+'.':''
+        const sessionToken=prefix+randomBytes(32).toString('hex'), proposalToken=prefix+randomBytes(32).toString('hex')
         const state=fixtures(seed(),now)
         await store.create(id,digest(sessionToken),digest(proposalToken),now,state)
         return send(201,{sessionId:id,sessionToken,proposalToken,customer:state.customer})
@@ -116,17 +118,18 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           result={transactions:s.tx.filter(t=>(accountId===null || t.accountId===accountId) && (!direction || t.direction===direction) && (!q.has('payeeId') || t.payeeId===q.get('payeeId')))}
         } else if(method==='GET' && pathname==='/v1/pending-drafts'){
           const now=clock()
-          const pending=Object.values(s.drafts)
-            .filter(d=>d.status==='pending' && !d.replacedBy && Number.isSafeInteger(d.expiresAt) && d.expiresAt>now)
-            .reverse().sort((a,b)=>b.expiresAt-a.expiresAt)
-            .map(d=>({
-              id:d.id,amountMinor:d.amountMinor,currency:d.currency,
-              accountName:accounts.find(a=>a.id===d.accountId)?.name || d.accountId,
-              payeeName:s.payees.find(p=>p.id===d.payeeId)?.name || d.payeeId,
-              at:new Date(d.expiresAt-draftLifetimeMs).toISOString(),
-              ...(s.draftChats?.[d.id] ? {chatId:s.draftChats[d.id]} : {})
-            }))
-          result={pending,refreshAfterMs:pending.length ? s.drafts[pending.at(-1).id].expiresAt-now : null}
+          // Legacy drafts have no per-draft expiration and live until the session expires.
+          const deadline=d=>Math.min(d.expiresAt??Number(row.expires),Number(row.expires))
+          const active=Object.values(s.drafts).filter(d=>d.status==='pending' && !d.replacedBy && deadline(d)>now)
+            .reverse().sort((a,b)=>(b.expiresAt??0)-(a.expiresAt??0))
+          const pending=active.map(d=>({
+            id:d.id,amountMinor:d.amountMinor,currency:d.currency,
+            accountName:accounts.find(a=>a.id===d.accountId)?.name || d.accountId,
+            payeeName:s.payees.find(p=>p.id===d.payeeId)?.name || d.payeeId,
+            at:Number.isSafeInteger(d.expiresAt)?new Date(d.expiresAt-draftLifetimeMs).toISOString():null,
+            ...(s.draftChats?.[d.id] ? {chatId:s.draftChats[d.id]} : {})
+          }))
+          result={pending,refreshAfterMs:active.length ? Math.min(...active.map(deadline))-now : null}
         } else if(method==='POST' && resource==='drafts' && !id){
           validateTerms(s,accounts,b)
           if(key!==null){
@@ -177,7 +180,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
               check(d.status==='pending',409,'draft_cancelled')
               check(d.expiresAt===undefined || clock()<d.expiresAt,409,'draft_expired')
               const source=sourceAccount(accounts,d.accountId,d.currency)
-              const {totalMinor}=paymentCost(d.amountMinor)
+              const {totalMinor,feeMinor}=paymentCost(d.amountMinor)
               check(source.balanceMinor>=totalMinor,409,'insufficient_funds')
               const balanceAfterMinor=source.balanceMinor-totalMinor
               if(source.id==='main') s.balance=balanceAfterMinor
@@ -185,7 +188,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
               d.status='confirmed'; d.key=key
               const tx={id:randomUUID(),direction:'outgoing',at:new Date(clock()).toISOString(),accountId:d.accountId,payeeId:d.payeeId,currency:d.currency,amountMinor:d.amountMinor}
               s.tx.unshift(tx); d.receiptId=randomUUID()
-              s.receipts[d.receiptId]={id:d.receiptId,draftId:id,transaction:tx,balanceAfterMinor}
+              s.receipts[d.receiptId]={id:d.receiptId,draftId:id,transaction:tx,balanceAfterMinor,feeMinor,totalMinor}
             }
             result=s.receipts[d.receiptId]
           } else check(false,404,'route_missing')
@@ -204,7 +207,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
         } else check(false,404,'route_missing')
         if(resource==='drafts' && result.status==='pending')result=reviewFloor(s,accounts,result)
         return {status,result}
-      })
+      }, store.sessionRouted ? token.split('.',1)[0] : undefined)
       return send(outcome.status,outcome.result)
     } catch(error){return send(error.status||500,{error:error.status?error.message:'internal_error'})}
   }

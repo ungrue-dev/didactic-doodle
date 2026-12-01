@@ -4,29 +4,28 @@ import {mkdtempSync,rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {once} from 'node:events'
-import {bank,signature,fixtures} from './bank.mjs'
+import {bank,signature,fixtures,httpServer} from './bank.mjs'
+import {handler} from './core.mjs'
+import {blobSqliteStore} from './blob-sqlite.mjs'
+import {fakeBlob} from './test-fixtures/blob.mjs'
 import http from 'node:http'
 import {randomBytes} from 'node:crypto'
-for(const engine of ['sqlite','postgres']) test(engine+' isolated HTTP payment, replay, approval, incoming and cancellation',{skip:engine==='postgres' && !process.env.BANK_TEST_LOOPBACK_URL},async t=>{
+for(const engine of ['sqlite','sqlite-blob','postgres']) test(engine+' isolated HTTP payment, replay, approval, incoming and cancellation',{skip:engine==='postgres' && !process.env.BANK_TEST_LOOPBACK_URL},async t=>{
   const svc=randomBytes(32).toString('hex'), human=randomBytes(32).toString('hex')
   const dir=mkdtempSync(join(tmpdir(),'synthetic-bank-'))
   let now=Date.now()
   const options={clock:()=>now,filename:join(dir,'ledger.sqlite'),serviceKey:svc,approvalKey:human,seed:()=>55}
+  const blobs=fakeBlob()
   async function makeServer(instance){
     if(engine==='sqlite') return bank(options)
+    if(engine==='sqlite-blob') return httpServer(handler({...options,store:blobSqliteStore(blobs)}))
     const url=new URL(process.env.BANK_TEST_LOOPBACK_URL)
     assert.equal(url.hostname,'127.0.0.1')
-    process.env.BANK_DATABASE_URL=url.href
-    process.env.BANK_SERVICE_KEY=svc
-    process.env.BANK_APPROVAL_KEY=human
-    const {default:entry}=await import('./api/bank.mjs?instance='+instance)
-    return http.createServer(async(req,res)=>{
-      const request=new Request(new URL(req.url,'http://demo.invalid'),{method:req.method,headers:req.headers,
-        ...(req.method==='POST'?{body:req,duplex:'half'}:{})})
-      const response=await entry.fetch(request)
-      res.writeHead(response.status,Object.fromEntries(response.headers))
-      res.end(Buffer.from(await response.arrayBuffer()))
-    })
+    const {postgresStore}=await import('./postgres.mjs')
+    const store=postgresStore(url.href)
+    const server=httpServer(handler({...options,store}))
+    server.on('close',()=>store.close())
+    return server
   }
   const server=await makeServer(1), replica=await makeServer(2)
   replica.listen(0,'127.0.0.1'); await once(replica,'listening')
@@ -155,7 +154,7 @@ for(const engine of ['sqlite','postgres']) test(engine+' isolated HTTP payment, 
     }
   }
   const afterRace=await balances()
-  if(engine==='sqlite'){
+  if(engine!=='postgres'){
     const [,stale]=await req('drafts',pay)
     assert((await list()).some(row=>row.id===stale.id))
     now=stale.expiresAt
