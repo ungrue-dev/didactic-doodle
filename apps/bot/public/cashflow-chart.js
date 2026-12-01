@@ -32,6 +32,31 @@ function balanceScale(values) {
   return Array.from({length:upper-lower+1},(_,i)=>(upper-i)*step);
 }
 
+// Monotone cubic interpolation through the daily balances. Flat days stay
+// flat, and the curve cannot introduce a higher peak or a lower trough.
+function balancePath(points) {
+  const slopes=points.slice(1).map(([x,y],i)=>{
+    const [prevX,prevY]=points[i];
+    return x===prevX?0:(y-prevY)/(x-prevX);
+  });
+  const tangents=points.map((_,i)=>{
+    const before=slopes[i-1],after=slopes[i];
+    if(i===0)return after;
+    if(i===points.length-1)return before;
+    return before*after>0?2*before*after/(before+after):0;
+  });
+  const path=['M'+points[0].join(' ')];
+  for(let i=1;i<points.length;i++){
+    const [x0,y0]=points[i-1],[x1,y1]=points[i];
+    const dx=(x1-x0)/3;
+    // Today can have both a posted balance and a different projected close.
+    if(dx===0)path.push('L'+x1+' '+y1);
+    else path.push('C'+[x0+dx,y0+dx*tangents[i-1],x1-dx,y1-dx*tangents[i],x1,y1].join(' '));
+  }
+  if(points.length===1)path.push('l0 0');
+  return path.join(' ');
+}
+
 export function renderCashflow(parent,model,today,selectedDate,onDayChange) {
   const {days,currency,accountName}=model;
   const current=days.findIndex(day=>day.date===today);
@@ -93,16 +118,10 @@ export function renderCashflow(parent,model,today,selectedDate,onDayChange) {
     bar(totals[i].outgoing,day.actualOutgoingMinor,false);
   }
 
-  function line(points,cls,pointClass) {
+  function line(points,cls) {
     if(!points.length)return;
-    const steps=['M'+x(points[0][0])+' '+y(points[0][1])];
-    for(const [i,value] of points.slice(1))steps.push('H'+x(i)+'V'+y(value));
-    shape(svg,'path',{d:steps.join(' '),class:cls,fill:'none','vector-effect':'non-scaling-stroke'});
-    // Round-capped zero-length strokes remain round at every viewport width.
-    points.forEach(([i,value],j)=>{
-      if(j && j!==points.length-1 && value===points[j-1][1])return;
-      shape(svg,'line',{x1:x(i),x2:x(i),y1:y(value),y2:y(value),class:pointClass,'stroke-linecap':'round','vector-effect':'non-scaling-stroke'});
-    });
+    const path=balancePath(points.map(([i,value])=>[x(i),y(value)]));
+    shape(svg,'path',{d:path,class:cls,fill:'none','stroke-linecap':'round','stroke-linejoin':'round','vector-effect':'non-scaling-stroke'});
   }
   const actual=[],forecast=[];
   days.forEach((day,i)=>{
@@ -111,8 +130,8 @@ export function renderCashflow(parent,model,today,selectedDate,onDayChange) {
   });
   const last=actual.at(-1),first=forecast[0];
   if(last && first && last[0]===first[0] && last[1]!==first[1])forecast.unshift(last);
-  line(forecast,'cashflow-forecast','cashflow-point forecast-point');
-  line(actual,'cashflow-actual projection-line','cashflow-point');
+  line(forecast,'cashflow-forecast');
+  line(actual,'cashflow-actual');
   if(current>=0){
     shape(svg,'line',{x1:x(current),x2:x(current),y1:9,y2:188,class:'cashflow-today'});
     const marker=element(stage,'span','cashflow-today-label','Сегодня');
