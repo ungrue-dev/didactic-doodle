@@ -196,3 +196,37 @@ test('Live assistant prepares actions for human review and accepts no decisions 
   assert.deepEqual(await activity('transactions'), ledger)
   assert.deepEqual((await action('getOverview')).accounts, overview.accounts)
 })
+
+test('Live assistant prepares the stated single and grouped payments for the same recipient', async () => {
+  const overview = await action('getOverview')
+  const ledger = await activity('transactions')
+  const initialPending = await activity('pending')
+  const payee = 'Бумага «Крапинка»'
+  const created = new Set(initialPending.map(row => row.id))
+  const cases = [
+    {message: 'Подготовь платёж на 200 BYN с основного счёта получателю ' + payee + '.', amounts: [20000]},
+    {message: 'Подготовь два отдельных платежа получателю ' + payee + ' с основного счёта: 200 и 400 BYN.', amounts: [20000, 40000]},
+  ]
+  for (const {message, amounts} of cases) {
+    const chatId = await newChat()
+    const requestId = randomUUID()
+    const result = await action('chat', {chatId, message, requestId})
+    assert.equal(result.source, 'model')
+    const cards = result.draft ? [result] : result.drafts
+    assert.deepEqual(cards?.map(c => [c.draft.payeeName, c.draft.accountId, c.draft.currency, c.draft.amountMinor]),
+      amounts.map(amount => [payee, 'main', 'BYN', amount]), result.message)
+    assert.equal(new Set(cards.map(c => c.ticket)).size, amounts.length)
+    for (const card of cards) {
+      assert.ok(card.ticket && !created.has(card.draft.id))
+      created.add(card.draft.id)
+    }
+    const ids = async () => new Set((await activity('pending')).map(row => row.id))
+    assert.deepEqual(await ids(), created)
+    if (cards.length > 1) {
+      await action('chat', {chatId, message, requestId})
+      assert.deepEqual(await ids(), created)
+    }
+  }
+  assert.deepEqual((await action('getOverview')).accounts, overview.accounts)
+  assert.deepEqual(await activity('transactions'), ledger)
+})
