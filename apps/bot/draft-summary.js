@@ -1,12 +1,15 @@
 // Final assistant prose sees the bank's formatted amounts. Tool-input integers
 // belong to the authoring step and can be 100 times the display amount.
-export function draftSummaryMessages(messages,cards) {
-  const assistant=messages.findLast(m=>m.role==='assistant' && m.tool_calls?.length);
-  if(!assistant)return messages;
+export function draftSummaryMessages(messages,cards,serverResult) {
   const reviewedDrafts=cards.map(({draft})=>({
     recipient:draft.payeeName,sourceAccount:draft.accountName,
     amount:(draft.amountMinor/100).toFixed(2)+' '+draft.currency,status:draft.status
   }));
+  if(serverResult)return [messages[0],messages.findLast(m=>m.role==='user'),{role:'system',content:JSON.stringify({
+    verifiedBankResult:serverResult,reviewedDrafts,confirmation:'explicit_user_click_on_each_card'
+  })}];
+  const assistant=messages.findLast(m=>m.role==='assistant' && m.tool_calls?.length);
+  if(!assistant)return messages;
   const ids=new Set(assistant.tool_calls.map(c=>c.id));
   const results=messages.filter(m=>m.role==='tool' && ids.has(m.tool_call_id)).slice(-ids.size);
   return [messages[0], messages.findLast(m=>m.role==='user'),

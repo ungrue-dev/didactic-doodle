@@ -268,6 +268,14 @@ test('only an explicit counterparty save reaches the bank and retries do not dup
   assert.deepEqual(first,{status:200,data:{counterparty:{name:action.name}}});
   assert.deepEqual(await post(action),first);
   assert.equal((await post({...action,name:'ИП Звон'})).status,409);
+  const numbered={...action,requestId:randomUUID(),name:'001234567'};
+  const identity={name:'УНП 001234567',unp:'001234567'};
+  assert.deepEqual(await post(numbered),{status:200,data:{counterparty:identity}});
+  assert.deepEqual(await post({...numbered,name:identity.name}),{status:200,data:{counterparty:identity}});
+  const people=await post({action:'listPromisePayers'});
+  assert.equal(people.status,200);
+  assert.deepEqual(people.data.payers.filter(p=>p.unp===identity.unp),[identity]);
+  assert.equal((await post({...numbered,name:'УНП 1234'})).status,400);
   const after=await post({action:'getOverview'});
   assert.deepEqual(after.data.accounts,before.data.accounts);
 });
@@ -364,7 +372,7 @@ test('misclassified incoming typos, negative money and invented save claims stay
   const result=await ask(second,corrected);
   assert.equal(result.code,'promise_review_status');
   assert.deepEqual(result.promiseReview.terms,{payer:'Ромашка',amountMinor:12000,currency:'BYN',date:'2026-12-12'});
-  assert.match(result.error,/Записать обещание/iu);
+  assert.match(result.error,/Записать план-поступление/iu);
   assert.doesNotMatch(result.error,/обещание добавлено|запись готова|создал/iu);
   assert.ok(result.actionLog.includes('promise_preview'));
   const third=(await action('newChat')).chat.id;
@@ -447,6 +455,7 @@ test('chat counterparty requests prepare a human form and only its explicit save
     assert.deepEqual(otherEntry.counterpartyForm,{mode:'standalone',name:''},entry);
     await ask(other,'не надо');
   }
+  assert.deepEqual((await ask(other,'Создай контрагента УНП ab1234567')).counterpartyForm,{mode:'standalone',name:'УНП AB1234567'});
   const empty=await ask(chat,'Создай контрагента');
   assert.deepEqual(empty.counterpartyForm,{mode:'standalone',name:''});
   assert.equal(empty.source,'model');assert(!empty.message.includes('уже добавил'));
@@ -482,7 +491,7 @@ test('false promise confirmations preserve the actionable counterparty form and 
     const ui=contexts.find(m=>m.counterpartyForm);
     if(ui){
       assert.equal(ui.promiseRegisteredByThisRequest,false);assert.equal(ui.counterpartySavedByThisRequest,false);
-      assert.equal(ui.editableNameField,'Имя или название контрагента');assert.equal(ui.promiseReviewAvailable,false);
+      assert.equal(ui.editableNameField,'УНП или наименование контрагента');assert.equal(ui.promiseReviewAvailable,false);
       assert.equal(input.tool_choice,'none');assert.equal(input.tools,undefined);
       requests.push(input.messages.findLast(m=>m.role==='user').content);
       return say(wrong);

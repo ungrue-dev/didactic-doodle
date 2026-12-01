@@ -186,20 +186,20 @@ export function installDashboard(post) {
     const unassigned=flow?.unassigned?.filter(row=>Number.isSafeInteger(row.expectedIncomingMinor) && row.expectedIncomingMinor>0)||[];
     if(unassigned.length){
       const box=node(root,'section',undefined,'unassigned-promises');
-      node(box,'h2','Обещания без счёта');
+      node(box,'h2','План-поступления без счёта');
       const values=node(box,'div',undefined,'unassigned-values');
       for(const row of unassigned){
         const amount=node(values,'strong',money(row.expectedIncomingMinor)+' '+row.currency,'unassigned-amount');
         amount.dataset.currency=row.currency;
       }
-      node(box,'p','До конца месяца. Выберите счёт в разделе «Обещания», чтобы включить эти поступления в его прогноз.');
+      node(box,'p','До конца месяца. Выберите счёт в разделе «План-поступления», чтобы включить эти поступления в его прогноз.');
       const dates=unassigned.flatMap(row=>(row.days||[]).map(day=>({...day,currency:row.currency}))).sort((a,b)=>a.date.localeCompare(b.date));
       if(dates.length){
         const details=node(box,'details');node(details,'summary','По датам');
         const list=node(details,'ul');
         for(const day of dates)node(list,'li',dateLabel(day.date)+' · '+money(day.expectedIncomingMinor)+' '+day.currency);
       }
-      node(box,'button','Открыть обещания').onclick=()=>document.querySelector('[data-view=promises]').click();
+      node(box,'button','Открыть план-поступления').onclick=()=>document.querySelector('[data-view=promises]').click();
     }
     const panel=node(root,'section',undefined,'ledger-preview'),top=node(panel,'div',undefined,'dashboard-head');
     node(top,'h2','Последние операции');

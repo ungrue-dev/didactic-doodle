@@ -1,4 +1,4 @@
-import {counterpartyKey} from './counterparties.mjs';
+import {counterpartyKey,payerIdentity,resolvePayer} from './counterparties.mjs';
 import {accountCatalog, resolvePromiseAccount} from './forecast-accounts.mjs';
 import {randomUUID} from 'node:crypto';
 const formatter=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Minsk',year:'numeric',month:'2-digit',day:'2-digit'});
@@ -35,20 +35,24 @@ export function dueDate(input,now){
 // incoming payment or a recorded promise, without disclosing their transactions.
 export function knownPromisePayers(state,now){
   const payees=new Map(state.payees.map(row=>[row.id,row.name]));
-  const names=new Map();
-  function add(raw){
+  const names=new Map(),numbers=new Set();
+  function add(raw,unp){
     if(typeof raw!=='string')return;
     const name=raw.trim();
     if(!name || name.length>80 || /[\p{Cc}]/u.test(name))return;
-    const key=counterpartyKey(name);
-    if(!names.has(key))names.set(key,name);
+    const identity=payerIdentity(name)??{name};
+    if(/^(?:\d{9}|[A-Z]{2}\d{7})$/u.test(unp??''))identity.unp=unp;
+    const key=counterpartyKey(identity.name);
+    if(names.has(key) || (identity.unp && numbers.has(identity.unp)))return;
+    names.set(key,identity);
+    if(identity.unp)numbers.add(identity.unp);
   }
-  for(const row of state.counterparties||[])add(row.name);
+  for(const row of state.counterparties||[])add(row.name,row.unp);
   for(const tx of state.tx){
     if(tx.direction==='incoming' && (!tx.status || tx.status==='posted') && Date.parse(tx.at)<=Number(now))add(payees.get(tx.payeeId));
   }
   for(const promise of Object.values(state.promises||{}))add(promise.payer);
-  return {payers:[...names.values()].sort((a,b)=>a.localeCompare(b,'ru')).map(name=>({name}))};
+  return {payers:[...names.values()].sort((a,b)=>a.name.localeCompare(b.name,'ru'))};
 }
 export function promiseSnapshot(state,now,accounts=accountCatalog){
   const today=formatter.format(now),mid=epoch(today),d=new Date(mid);
@@ -107,7 +111,10 @@ export function promiseRoute(state,method,id,action,b,now,accounts=[]){
     const date=dueDate(b.date,now);
     requireValue(date && typeof b.payer==='string'&&b.payer.trim()===b.payer&&b.payer.length>=1&&b.payer.length<=80&&!/[\u0000-\u001f]/u.test(b.payer)&&
       Number.isSafeInteger(b.amountMinor)&&b.amountMinor>0&&b.amountMinor<=1e9&&['BYN','USD'].includes(b.currency),400,'promise_fields');
-    const terms={payer:b.payer,amountMinor:b.amountMinor,currency:b.currency,dueDate:date,...(hasAccount?{accountId}: {})};
+    const identity=payerIdentity(b.payer);
+    requireValue(identity || old?.payer===b.payer,400,'invalid_payer_name');
+    const payer=identity?resolvePayer(state,identity).name:b.payer;
+    const terms={payer,amountMinor:b.amountMinor,currency:b.currency,dueDate:date,...(hasAccount?{accountId}: {})};
     if(old){Object.assign(old,terms);old.version++}
     else{
       requireValue(typeof b.requestId==='string'&&/^[a-f\d-]{36}$/i.test(b.requestId),400,'promise_fields');

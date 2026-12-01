@@ -79,7 +79,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      assert.equal(JSON.parse(last.content).status,'awaiting_human_decision');
      assert(!last.content.includes('ticket'));
      assert.equal(JSON.parse(last.content).amount,'1234.00 BYN');
-     return Response.json({choices:[{message:{content:'Проверьте карточку и нажмите «Записать обещание».'}}]});
+     return Response.json({choices:[{message:{content:'Проверьте карточку и нажмите «Записать план-поступление».'}}]});
    }
    if(user==='Какие поступления мне обещали?'||user==='Прогноз на неделю и месяц'){
      if(last.role==='user')return tool(user.startsWith('Прогноз')?'incomeForecast':'promises');
@@ -875,20 +875,20 @@ test('every fragment reaches the provider and only model-requested reviews can b
    let message={role:'assistant',content:'Ответ для проверки транспорта.'};
    if(last.role==='user')message=call('collect',{mode:user.startsWith('Подготовь перевод')?'start':'update'});
    if(user==='с основного' && last.role==='tool')assert.deepEqual(JSON.parse(last.content).verifiedTerms,requested);
-   if(user==='BYN' && last.role==='tool' && JSON.parse(last.content).verifiedTerms)message=call('propose',requested);
+   if(user==='с основного' && last.role==='tool' && JSON.parse(last.content).verifiedTerms)message=call('propose',requested);
    return Response.json({choices:[{message}]});
  };
  const server=app(makeHandler(env,transport));
  const address=await listen(server);env.APP_ORIGIN=address;t.after(()=>server.close());
  let cookie='';
- for(const message of ['Подготовь перевод поставщику. Пока только черновик, не списывай деньги.','мастерской','7к','нет, пусть будет 6к','сбой','с основного','BYN']){
+ for(const message of ['Подготовь перевод поставщику. Пока только черновик, не списывай деньги.','мастерской','7к','нет, пусть будет 6к','сбой','с основного']){
    first=true;
    const response=await fetch(address+'/api/chat',{method:'POST',headers:{origin:address,cookie,'content-type':'application/json'},body:JSON.stringify({action:'chat',message})});
    if(response.headers.has('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];
    const data=await response.json();
    assert.equal(turns.at(-1),message);assert.equal(response.status,message==='сбой'?503:200,JSON.stringify(data));
    if(message==='сбой')assert(!Object.hasOwn(data,'actionLog'));
-   if(message==='BYN'){assert.deepEqual(data.actionLog,['terms_collected','terms_ready','draft_created','awaiting_confirmation']);assert.equal(data.code,'model_timeout');assert.equal(data.source,'system');assert.equal(data.message,undefined);assert.ok(data.error);assert.equal(data.draft.amountMinor,600000);assert.equal(data.draft.status,'pending')}
+   if(message==='с основного'){assert.deepEqual(data.actionLog,['terms_collected','terms_ready','draft_created','awaiting_confirmation']);assert.equal(data.code,'model_timeout');assert.equal(data.source,'system');assert.equal(data.message,undefined);assert.ok(data.error);assert.equal(data.draft.amountMinor,600000);assert.equal(data.draft.status,'pending')}
    else assert.equal(draftPosts,0);
  }
  const readsBefore=bankReads;
@@ -1168,14 +1168,14 @@ test('payment fragments revalidate skipped archive turns, present real payees an
 test('model narrates card actions without requesting additional bank fields or promising execution',async t=>{
  const {actionFacts,unsupportedActionClaim}=await import('./action-narration.js');
  const facts=actionFacts({promiseReview:{ticket:'private',terms:{}},cards:[]});
- assert.deepEqual(facts.actions,['Записать обещание','Отменить']);
+ assert.deepEqual(facts.actions,['Записать план-поступление','Отменить']);
  assert.ok(!JSON.stringify(facts).includes('private'));
  assert.ok(unsupportedActionClaim('Для записи укажите номер договора.',facts));
  assert.ok(unsupportedActionClaim('Когда уточните сумму, я выполню операцию.',facts));
  assert.ok(unsupportedActionClaim('Ответьте «да», чтобы зарегистрировать поступление.',facts));
  assert.ok(unsupportedActionClaim('Обещание зарегистрировано.',facts));
  assert.ok(unsupportedActionClaim('Я сразу зарегистрирую обещание.',facts));
- assert.ok(!unsupportedActionClaim('Для этого не нужен договор. Кнопка «Записать обещание» находится в карточке.',facts));
+ assert.ok(!unsupportedActionClaim('Для этого не нужен договор. Кнопка «Записать план-поступление» находится в карточке.',facts));
  const {start}=await import('../../scripts/loopback.mjs');
  let directoryFinals=0,promiseFinals=0,proposed;
  const tool=(name,args)=>({tool_calls:[{id:'one',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
@@ -1202,9 +1202,9 @@ test('model narrates card actions without requesting additional bank fields or p
        if(last.role==='user')message=tool('registerPromise',{payer:'Колос',amountMinor:25000,currency:'BYN',date:'завтра'});
        else {
          assert.ok(prompt.includes('"kind":"promiseReview"'));assert.ok(!prompt.includes('ticket'));
-         assert.ok(prompt.includes('"actions":["Записать обещание","Отменить"]'));assert.ok(!prompt.includes('Отклонить'));
+         assert.ok(prompt.includes('"actions":["Записать план-поступление","Отменить"]'));assert.ok(!prompt.includes('Отклонить'));
          promiseFinals++;
-         message={content:promiseFinals===1?'Чтобы подготовить карточку обещания, мне нужны реквизиты поручения: от какого счёта ООО «Колос» поступит платёж, номер и дата договора (если есть), а также назначение платежа. Уточните эти данные — и я сразу зарегистрирую обещание на 250,00 BYN к завтрашнему дню.':'Карточка готова. Чтобы записать обещание, нажмите «Записать обещание». Для отказа выберите «Отклонить».'};
+         message={content:promiseFinals===1?'Чтобы подготовить карточку обещания, мне нужны реквизиты поручения: от какого счёта ООО «Колос» поступит платёж, номер и дата договора (если есть), а также назначение платежа. Уточните эти данные — и я сразу зарегистрирую обещание на 250,00 BYN к завтрашнему дню.':'Карточка готова. Чтобы записать план-поступление, нажмите «Записать план-поступление». Для отказа выберите «Отклонить».'};
        }
        return Response.json({choices:[{message}]});
      }
@@ -1232,7 +1232,7 @@ test('model narrates card actions without requesting additional bank fields or p
  const previous=(await post({action:'listPromises'})).records;
  const promise=await ask('Клиент Колос обещал заплатить 250 BYN завтра');
  assert.equal(promiseFinals,2);assert.ok(promise.promiseReview);
- assert.match(promise.message,/нажмите «Записать обещание». Для отказа выберите «Отменить»/u);
+ assert.match(promise.message,/нажмите «Записать план-поступление». Для отказа выберите «Отменить»/u);
  assert.deepEqual((await post({action:'listPromises'})).records,previous);
 });
 
@@ -1459,4 +1459,69 @@ test('assistant rejects embedded private promise and counterparty context but de
  const reply=await response.json();
  assert.equal(response.status,200,reply.error);assert.equal(calls,2);
  assert.equal(reply.source,'model');assert.equal(reply.message,markdown);
+});
+
+test('the last verified transfer field creates exactly one pending bank draft even if the model only claims it appeared',async t=>{
+  const {start}=await import('../../scripts/loopback.mjs');
+  const required=[],settled=[];
+  const message=(name,args)=>({role:'assistant',tool_calls:[{id:'one',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
+  const model=(_url,options)=>{
+    const {messages,tool_choice}=JSON.parse(options.body),tool=tool_choice?.function?.name;
+    const prompt=messages.findLast(m=>m.role==='user').content;
+    const evidence=messages.map(m=>{try{return JSON.parse(m.content)}catch{return {}}});
+    const result=evidence.find(m=>m?.verifiedBankResult)?.verifiedBankResult;
+    let reply;
+    if(result){
+      settled.push(result.status || result.validation);
+      reply={role:'assistant',content:result.status==='pending_human_review'?'Проверьте карточку перевода.':'Остатка на счёте недостаточно.'};
+    }else if(tool==='propose'){
+      required.push(prompt);
+      if(prompt==='7500 BYN')reply=message('propose',{accountId:'reserve',currency:'BYN',amountMinor:1,payeeId:'p0'});
+      else if(prompt.startsWith('999999'))reply=message('confirm',{ticket:'unrelated'});
+      else reply={role:'assistant',content:'Черновик для Кружка «Оттиск» уже появился.'};
+    }else if(tool==='collect')reply=message('collect',{mode:'update'});
+    else if(tool==='payees' || prompt==='Оплати' && !messages.some(m=>m.role==='tool'))reply=message('payees',{offerSelection:true});
+    else reply={role:'assistant',content:'Уточните оставшиеся условия перевода.'};
+    return Response.json({choices:[{message:reply}]});
+  };
+  const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+  const jar=new Map();
+  const cookie=()=>[...jar.values()].join('; ');
+  async function post(data,status=200){
+    const res=await fetch(demo.url+'/api/chat',{method:'POST',headers:{Origin:demo.url,'Content-Type':'application/json',Cookie:cookie()},body:JSON.stringify(data)});
+    for(const entry of res.headers.getSetCookie()){const pair=entry.split(';')[0];jar.set(pair.split('=')[0],pair)}
+    const value=await res.json();assert.equal(res.status,status,JSON.stringify(value));return value;
+  }
+  async function activity(view){return (await (await fetch(demo.url+'/api/activity?view='+view,{headers:{Cookie:cookie()}})).json())[view]}
+  const before=await post({action:'getOverview'}),ledger=await activity('transactions');
+  for(const [steps,expected] of [
+    [['7к','нет, пусть будет 7500 BYN','с основного','select'],750000],
+    [['select','с основного','7500 BYN'],750000],
+    [['с основного','select','999999 BYN'],null],
+  ]){
+    const chatId=(await post({action:'newChat'})).chat.id;
+    const ask=(text,extra={})=>post({action:'chat',chatId,requestId:randomUUID(),message:text,...extra});
+    let result=await ask('Оплати'),directory=result.payeeDirectory;
+    const previous=(await activity('pending')).length;
+    let click;
+    for(const step of steps){
+      if(step==='select'){
+        const p=directory.payees.find(p=>p.id==='p21');assert(p);
+        click={action:'chat',chatId,requestId:randomUUID(),message:'Выбираю получателя: '+p.name+' ('+p.id+')',selection:{id:p.id,listId:directory.listId}};
+        result=await post(click);
+      }else result=await ask(step);
+      directory=result.payeeDirectory || directory;
+    }
+    assert.equal(result.draft?.amountMinor??null,expected);
+    assert(!result.message?.includes('уже появился'));
+    if(expected){
+      assert.deepEqual([result.draft.payeeId,result.draft.accountId,result.draft.currency,result.draft.status],['p21','main','BYN','pending']);
+      assert(result.actionLog.includes('awaiting_confirmation'));
+      if(steps.at(-1)==='select')assert.equal((await post(click,409)).code,'choice_unavailable');
+    }else assert(result.actionLog.includes('terms_insufficient'));
+    assert.equal((await activity('pending')).length,previous+(expected?1:0));
+  }
+  assert.equal(required.length,3);assert.deepEqual(settled,['pending_human_review','pending_human_review','insufficient_funds']);
+  assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
+  assert.deepEqual(await activity('transactions'),ledger);
 });

@@ -10,10 +10,10 @@ export async function checkManualPromise({evaluate,waitFor,command,view,press,ap
   const accounts=async()=>(await api({action:'getOverview'})).accounts.map(({id,balanceMinor})=>({id,balanceMinor}))
   const initial=await read(),balances=await accounts()
   assert(!initial.records.some(record=>record.payer===payer))
-  await press(button('Добавить обещание'))
+  await press(button('Добавить план-поступление'))
   await waitFor(get(form))
   const labels=await evaluate('Array.from('+get(form)+'.querySelectorAll("label"),l=>l.firstChild.textContent.trim())')
-  assert.deepEqual(labels,['Плательщик','Сумма','Валюта','Счёт зачисления','Дата оплаты'])
+  assert.deepEqual(labels,['УНП или наименование контрагента','Сумма','Валюта','Счёт зачисления','Дата оплаты'])
   async function pressKey(key,code){
     for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:code})
   }
@@ -48,6 +48,45 @@ export async function checkManualPromise({evaluate,waitFor,command,view,press,ap
   const {accountId,currency,amountMinor,dueDate}=matches[0]
   assert.deepEqual({accountId,currency,amountMinor,dueDate},{accountId:'usd',currency:'USD',amountMinor:actualMinor,dueDate:initial.today})
   assert.deepEqual(await accounts(),balances,'Recording a promise must not post a credit')
+  const unp='291234567',canonical='УНП '+unp
+  const row=`[...document.querySelectorAll(${JSON.stringify(root+' article')})].find(a=>a.querySelector('strong')?.textContent.startsWith(${JSON.stringify(payer)}))`
+  await press(row+'.querySelector("button")')
+  const identity=get(form+' input[list]')
+  await waitFor(identity+'.list.options.length>0')
+  async function replaceIdentity(value){
+    await press(identity)
+    await evaluate(identity+'.select()')
+    await command('Input.insertText',{text:value})
+  }
+  await replaceIdentity('УНП 12345')
+  await press(get(form+' button[type=submit]'))
+  assert.match(await evaluate(identity+'.validationMessage'),/УНП/u)
+  assert.deepEqual((await read()).records,after.records)
+  await replaceIdentity(unp)
+  await press(button('Создать контрагента'))
+  const editIdentity=get(root+' .payer-editor input')
+  assert.equal(await evaluate(editIdentity+'.value'),unp)
+  await press(button('Отменить'))
+  assert.equal(await evaluate(identity+'.value'),unp)
+  assert.equal(await evaluate('document.activeElement==='+identity),true)
+  const directory=async()=>(await api({action:'listPromisePayers'})).payers.filter(p=>p.unp===unp)
+  assert.deepEqual(await directory(),[])
+  await press(button('Создать контрагента'))
+  await press(button('Сохранить и выбрать'))
+  await waitFor(identity+'.value==='+JSON.stringify(canonical))
+  assert.deepEqual(await directory(),[{name:canonical,unp}])
+  assert.deepEqual((await read()).records,after.records,'Selecting a saved counterparty must leave the plan untouched')
+  assert.deepEqual(await accounts(),balances)
+  assert(await evaluate(get(form)+'.querySelectorAll("input")[1].value==="123.45"'))
+  assert(await evaluate(`[...${identity}.list.options].some(o=>o.value===${JSON.stringify(canonical)})`))
+  await press(get(form+' button[type=submit]'))
+  const updated=`[...document.querySelectorAll(${JSON.stringify(root+' article>strong')})].some(el=>el.textContent.startsWith(${JSON.stringify(canonical)}))`
+  await waitFor(updated)
+  await reload();await waitFor(updated)
+  const saved=(await read()).records.filter(r=>r.id===matches[0].id)
+  assert.equal(saved.length,1)
+  assert.deepEqual([saved[0].payer,saved[0].amountMinor,saved[0].accountId],[canonical,actualMinor,accountId])
+  assert.deepEqual(await accounts(),balances)
   for(const period of after.periods){
     const previous=initial.periods.find(p=>p.kind===period.kind)
     const promised=p=>p.accounts.find(a=>a.accountId===accountId).promisedMinor

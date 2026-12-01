@@ -128,7 +128,7 @@ test('only the next answer to an actual directory offer can resolve an ordinal t
 test('explicit screen requests require verified buttons, while factual questions keep their bank reads',async t=>{
   const {requestedWorkspaceReview}=await import('./workspace-proposals.js');
   let chart,date;
-  const signedDoc='Дай акт на подпись.';
+  const signedDoc='Дай смету на подпись.';
   const incoming='Открой форму демопоступления.';
   const info='Что показывает график в USD на последний день месяца?';
   const cases=[
@@ -179,7 +179,7 @@ test('explicit screen requests require verified buttons, while factual questions
   date=snapshot.monthlyCashflow.endInclusive;chart='Открой график в USD на '+date+'.';
   const c=await ask(chart);assert.equal(c.workspaceReview.preview.date,date);assert.equal(c.workspaceReview.preview.currency,'USD');
   assert.deepEqual(c.actionLog,['workspace_review_ready']);assert.equal(counters.get(chart),4);
-  const doc=await ask(signedDoc);assert.equal(doc.workspaceReview.preview.id,'act');assert.deepEqual(doc.actionLog,['workspace_review_ready']);
+  const doc=await ask(signedDoc);assert.equal(doc.workspaceReview.preview.id,'estimate');assert.deepEqual(doc.actionLog,['workspace_review_ready']);
   const offered=await ask(incoming);assert(offered.message.startsWith('Нажмите'));assert.equal(counters.get(incoming),3);
   const fetched=await ask(info);assert(!fetched.workspaceReview);assert.deepEqual(fetched.actionLog,['monthly_cashflow_read']);
 });

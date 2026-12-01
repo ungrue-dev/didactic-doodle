@@ -1,3 +1,4 @@
+import {displayPlanTerms} from './plan-terminology.js';
 export function archiveText(value,role){
  const formatted=String(value||'').replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g,' ').trim();
  const text=formatted.replace(/[\n\t]/g,' ');
@@ -9,7 +10,7 @@ export function archiveText(value,role){
 export function conversationMessages(turns,requestId,query=''){
   const messages=turns.filter(turn=>turn.id!==requestId).flatMap(turn=>[
     {role:'user',content:archiveText(turn.user,'user')},
-    ...(turn.source==='system'?[]:[{role:'assistant',content:archiveText(turn.assistant,'assistant')}])
+    ...(turn.source==='system'?[]:[{role:'assistant',content:displayPlanTerms(archiveText(turn.assistant,'assistant'))}])
   ]);
   let bytes=messages.reduce((sum,m)=>sum+Buffer.byteLength(m.content),0);
   const budget=950000;

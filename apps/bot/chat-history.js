@@ -1,3 +1,4 @@
+import {displayPlanTerms} from './plan-terminology.js';
 import {requestsPayerDirectory} from './promise-evidence.js';
 import {availableReviewKind} from './workspace-review-kinds.js';
 import {namespace} from './redis-config.js';
@@ -124,7 +125,7 @@ export function chatHistory(env,request,sid,timing){
      if(!meta || !raw)return null;
      const chat=JSON.parse(meta);
      const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=allTurns?0:Math.max(0,end-25);
-     return {chat,...(includeIndex?index:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},...(t.pending?[]:[{role:t.source==='system'?'notice':'assistant',text:t.assistant,...(t.newDocumentForm?{documentForm:{mode:'create'}}:{}),...(binding && t===turns.at(-1) && t.promiseBinding===binding && t.payerDirectoryAvailable?{payerDirectoryAvailable:true}:{}),...(availableReviewKind(t.workspaceReview?.preview?.kind)?{workspaceReview:t.workspaceReview}:{}),...actionLogFields(t.actionLog)}])])};
+     return {chat,...(includeIndex?index:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},...(t.pending?[]:[{role:t.source==='system'?'notice':'assistant',text:displayPlanTerms(t.assistant),...(t.newDocumentForm?{documentForm:{mode:'create'}}:{}),...(binding && t===turns.at(-1) && t.promiseBinding===binding && t.payerDirectoryAvailable?{payerDirectoryAvailable:true}:{}),...(availableReviewKind(t.workspaceReview?.preview?.kind)?{workspaceReview:t.workspaceReview}:{}),...actionLogFields(t.actionLog)}])])};
    },
    async append(id,requestId,message,response,transferContext,reference,reviewReminder,previousGuide,promiseBinding,counterpartyTurn){
      const user=archiveText(message,'user');

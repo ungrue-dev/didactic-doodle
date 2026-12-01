@@ -3,6 +3,7 @@ import {createHmac,timingSafeEqual} from 'node:crypto';
 const tokenFields={
   archive:['kind','sid','until'],
   document:['kind','sid','until','key','docId','revision'],
+  documentDecision:['kind','sid','until','key','docId','revision','operation','expectedStatus'],
   session:['kind','sid','until'],
   incoming:['kind','sid','until','key'],
   promise:['kind','sid','until','key','terms'],
@@ -16,7 +17,9 @@ export function exactFields(value,fields){
 }
 export function codec(secret){
   function valid(data,kind){
-    if(kind==='document' && (typeof data.docId!=='string' || !/^[a-z][a-z0-9-]{0,40}$/.test(data.docId) || typeof data.revision!=='string' || !/^[a-f0-9]{64}$/.test(data.revision)))throw Error('Invalid document');
+    if((kind==='document' || kind==='documentDecision') && (typeof data.docId!=='string' || !/^[a-z][a-z0-9-]{0,40}$/.test(data.docId) || typeof data.revision!=='string' || !/^[a-f0-9]{64}$/.test(data.revision)))throw Error('Invalid document');
+    if(kind==='documentDecision' && (!['send','sign-and-send','cancel'].includes(data.operation) ||
+      !['pending','signed','sent'].includes(data.expectedStatus)))throw Error('Invalid document decision');
     if(kind==='promise'){
       const terms=data?.terms;
       const fields=['payer','amountMinor','currency','date'];

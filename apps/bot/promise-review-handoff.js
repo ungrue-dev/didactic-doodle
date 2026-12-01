@@ -2,7 +2,7 @@ const modes=['edit','cancel','match'];
 const uuid='^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$';
 const fields={
   mode:{type:'string',enum:modes},
-  id:{type:'string',pattern:uuid,description:'ID существующего обещания, если его можно определить.'},
+  id:{type:'string',pattern:uuid,description:'ID существующего план-поступления, если его можно определить.'},
   payer:{type:'string',minLength:1,maxLength:80,description:'Имя текущего плательщика из запроса.'},
   date:{type:'string',minLength:1,maxLength:48,description:'Новый срок только для edit, дословно из запроса.'},
   amountMinor:{type:'integer',minimum:1,maximum:1000000000,description:'Новая сумма для edit в сотых долях, вместе с валютой.'},
@@ -10,7 +10,7 @@ const fields={
   transactionId:{type:'string',pattern:'^[a-zA-Z0-9_-]{1,64}$',description:'Для match, если клиент указал конкретное поступление.'}
 };
 export const promiseProposalTools=[{type:'function',function:{name:'preparePromiseReview',
-  description:'Подготовить форму изменения или переноса (edit), отмены (cancel, в том числе при просьбе «удали обещание») или сверки с фактическим поступлением (match) для существующего обещания. Пользователь сам проверяет и подтверждает операцию в форме. Если цель неясна, запроси точный ID.',
+  description:'Подготовить форму изменения или переноса (edit), отмены (cancel, в том числе при просьбе «удали план-поступление») или сверки с фактическим поступлением (match) для существующего план-поступления. Пользователь сам проверяет и подтверждает операцию в форме. Если цель неясна, запроси точный ID.',
   parameters:{type:'object',properties:fields,required:['mode'],additionalProperties:false}}}];
 
 export function validatePromiseProposalTool(name,args){
@@ -38,10 +38,10 @@ const intent={
 };
 export function requestedPromiseTool(message){
   const text=words(message);
-  if(!/обещан/u.test(text) || /(?:^| )(?:не|если|ли|как|почему|расскажи|объясни|перечисли|покажи)(?: |$)/u.test(text))return;
+  if(!/(?:обещан|план поступлени)/u.test(text) || /(?:^| )(?:не|если|ли|как|почему|расскажи|объясни|перечисли|покажи)(?: |$)/u.test(text))return;
   const start=text.replace(/^(?:пожалуйста |давай |теперь )+/u,'').split(' ')[0];
   if(Object.values(intent).some(marker=>marker.test(start)))return 'preparePromiseReview';
-  if(/^(?:подготовь(?:те)? карточку|запиши(?:те)?|добавь(?:те)?|зарегистрируй(?:те)?) обещани/u.test(text))return 'registerPromise';
+  if(/^(?:подготовь(?:те)? карточку|запиши(?:те)?|добавь(?:те)?|зарегистрируй(?:те)?) (?:обещани|план поступлени)/u.test(text))return 'registerPromise';
 }
 const live=row=>row.status==='open' || row.status==='overdue';
 function summary({id,version,status,payer,currency,amountMinor,dueDate,accountId}){

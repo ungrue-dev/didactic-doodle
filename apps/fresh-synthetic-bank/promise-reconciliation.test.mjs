@@ -85,3 +85,20 @@ test('payer suggestions use saved names, posted income and recorded promises, wi
   assert.deepEqual(knownPromisePayers(state,now),{payers:[{name:'Клиент'},{name:'Лён'},{name:'Мост'}]})
   assert.deepEqual(knownPromisePayers({payees:[],tx:[]},now),{payers:[]})
 })
+
+test('known identifiers resolve to the saved party and promises preserve its display name',async()=>{
+  const {createCounterparty}=await import('./counterparties.mjs');
+  const {promiseRoute}=await import('./promises.mjs');
+  const state={counterparties:[{name:'ИП Озёрный',unp:'001234567'}],payees:[],tx:[]};
+  const now=Date.parse('2026-12-01T10:00:00Z');
+  for(const name of ['001234567','УНП 001234567','ИП озерный']){
+    assert.deepEqual(createCounterparty(state,{name},()=>{}).result.payer,state.counterparties[0]);
+  }
+  assert.equal(state.counterparties.length,1);
+  const payer='унп №001234567';
+  const terms={payer,date:'завтра',currency:'BYN',amountMinor:100,requestId:'00000000-0000-4000-8000-000000000001'};
+  const created=promiseRoute(state,'POST',null,null,terms,now);
+  assert.equal(state.promises[created.result.id].payer,'ИП Озёрный');
+  assert.equal(promiseRoute(state,'POST',null,null,terms,now).result.id,created.result.id);
+  assert.deepEqual(knownPromisePayers(state,now),{payers:[{name:'ИП Озёрный',unp:'001234567'}]});
+});

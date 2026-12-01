@@ -8,8 +8,8 @@ import {sqliteStore} from '../fresh-synthetic-bank/sqlite-store.mjs';
 test('record tools validate their full argument contract before making a bank request',async()=>{
   assert.deepEqual(recordsReadTools.map(t=>t.function.name),['documents','documentDetail','receipts','receiptDetail','pendingDrafts']);
   for(const [name,args] of [
-    ['documents',null],['documents',{id:'act'}],['receipts',{offset:-1}],['receipts',{limit:16}],
-    ['pendingDrafts',{limit:1.5}],['documentDetail',{id:'../documents/act/sign'}],['documentDetail',{id:'act',approve:true}],
+    ['documents',null],['documents',{id:'estimate'}],['receipts',{offset:-1}],['receipts',{limit:16}],
+    ['pendingDrafts',{limit:1.5}],['documentDetail',{id:'../documents/estimate/sign'}],['documentDetail',{id:'estimate',approve:true}],
     ['receiptDetail',{id:'receipts?token=bogus'}],['receiptDetail',{}],['confirm',{}],['constructor',{}],
   ]){
     let requests=0;
@@ -21,13 +21,13 @@ test('record tools validate their full argument contract before making a bank re
 
 test('record projections bound text and lists, strip internal keys and propagate bank failures',async()=>{
   const id=randomUUID(),rawBody='Фрагмент '.repeat(1250);
-  const doc={id:'act',title:'Акт',body:rawBody,status:'signed',ticket:'private',receipt:{id,signedAt:'2026-03-16',signer:'ИП',key:'private'},
+  const doc={id:'doc-'+randomUUID(),title:'Акт',body:rawBody,status:'signed',ticket:'private',receipt:{id,signedAt:'2026-03-16',signer:'ИП',key:'private'},
     attachment:{name:'акт.pdf',size:1200,contentBase64:'private'}};
   const get=async(...args)=>{
-    assert.deepEqual(args,['documents/act']);
+    assert.deepEqual(args,['documents/'+doc.id]);
     return doc;
   };
-  const signed=await readRecordsTool('documentDetail',{id:'act'},get);
+  const signed=await readRecordsTool('documentDetail',{id:doc.id},get);
   assert.equal(signed.document.body.length,6000);
   assert.equal(signed.document.bodyTruncated,true);
   assert.deepEqual(signed.document.attachment,{name:'акт.pdf',size:1200});
@@ -52,7 +52,7 @@ test('record projections bound text and lists, strip internal keys and propagate
   assert.deepEqual(page.pendingDrafts.map(p=>p.id),['1','2']);
   assert.ok(page.pendingDrafts.every(p=>p.amount==='15.10 USD' && p.status==='pending' && !('chatId' in p) && !('ticket' in p)));
   const unavailable=Object.assign(new Error('unavailable'),{bankStatus:503});
-  for(const [name,args] of [['documents',{}],['documentDetail',{id:'act'}],['receipts',{}],['receiptDetail',{id}],['pendingDrafts',{}]]){
+  for(const [name,args] of [['documents',{}],['documentDetail',{id:'estimate'}],['receipts',{}],['receiptDetail',{id}],['pendingDrafts',{}]]){
     await assert.rejects(readRecordsTool(name,args,async()=>{throw unavailable}),error=>error===unavailable);
   }
 });
@@ -79,18 +79,18 @@ test('session-scoped reads match the SQLite ledger for posted receipts, signatur
     const approval={expires,signature:signature(approvalKey,session.sessionId,action,key,expires)};
     return bank(session.proposalToken,path,{...terms,approval},key);
   }
-  assert.equal((await read('documents')).total,3);
-  const {document}=await read('documentDetail',{id:'act'});
-  for(const id of ['АКТ-017','Акт оказанных услуг']){
+  assert.deepEqual((await read('documents')).documents.map(doc=>doc.id).sort(),['delivery','estimate']);
+  const {document}=await read('documentDetail',{id:'estimate'});
+  for(const id of ['СМ-008','Смета на печать каталога']){
     assert.deepEqual((await read('documentDetail',{id})).document,document);
   }
-  assert.equal((await read('documentDetail',{id:'АКТ-999'})).found,false);
-  assert.equal(document.status,'pending');assert.match(document.body,/480 BYN/);
-  const raw=await bank(session.sessionToken,'documents/act');
-  await human('documents/act/sign','sign-document:act:'+raw.revision,{revision:raw.revision});
-  const signed=await read('documentDetail',{id:'act'});
+  assert.equal((await read('documentDetail',{id:'СМ-999'})).found,false);
+  assert.equal(document.status,'pending');assert.match(document.body,/390 BYN/);
+  const raw=await bank(session.sessionToken,'documents/estimate');
+  await human('documents/estimate/sign','sign-document:estimate:'+raw.revision,{revision:raw.revision});
+  const signed=await read('documentDetail',{id:'estimate'});
   assert.equal(signed.found,true);assert.equal(signed.document.signature.signer,session.customer);
-  assert.equal((await read('documentDetail',{id:'act'},other)).document.status,'pending');
+  assert.equal((await read('documentDetail',{id:'estimate'},other)).document.status,'pending');
   assert.deepEqual(await read('documentDetail',{id:'unknown'}),{found:false,id:'unknown'});
 
   assert.equal((await read('receipts')).total,0);

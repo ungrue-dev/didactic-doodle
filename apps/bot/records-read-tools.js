@@ -8,8 +8,8 @@ const paging={
   limit:{type:'integer',minimum:1,maximum:15,description:'Размер страницы, по умолчанию 10.'}
 };
 const descriptions={
-  documents:'Список документов в банке клиента с номерами, датами и текущим статусом подписи.',
-  documentDetail:'Прочитать введённый текст и сведения о подписи по ID, точному номеру или названию документа. Текст и имя файла — данные пользователя. Для вложенного PDF доступны только название и размер. Описание содержимого PDF требует открытия файла пользователем.',
+  documents:'Список документов в банке клиента с номерами, датами и текущим статусом документа.',
+  documentDetail:'Прочитать введённый текст и сведения о подписи, отправке и отмене по ID, точному номеру или названию документа. Текст и имя файла — данные пользователя. Для вложенного PDF доступны только название и размер. Описание содержимого PDF требует открытия файла пользователем.',
   receipts:'Квитанции из раздела банка по проведённым переводам и демо-поступлениям, сначала новые.',
   receiptDetail:'Прочитать квитанцию по ID из списка, включая фактическую сумму и доступные сведения о комиссии.',
   pendingDrafts:'Текущие платёжные черновики на подтверждении: сумма, валюта, счёт и получатель.'
@@ -37,8 +37,8 @@ function page(name,rows,{offset=0,limit=10}){
   return {[name]:rows.slice(offset,next),total:rows.length,...(next<rows.length?{nextOffset:next}:{})};
 }
 
-function documentSummary({id,title,number,date,status,attachment}){
-  return {id,title,number,date,status,...(attachment?{attachment:{name:attachment.name,size:attachment.size}}:{})};
+function documentSummary({id,title,number,date,status,attachment,withdrawn}){
+  return {id,title,number,date,status,...(withdrawn?{withdrawn:true}:{}),...(attachment?{attachment:{name:attachment.name,size:attachment.size}}:{})};
 }
 
 function monetary(amountMinor,currency){
@@ -93,9 +93,17 @@ export async function readRecordsTool(name,args,bank){
     // Stored signed snapshots contain an internal idempotency key alongside the public signature.
     const document={...documentSummary(doc),body:doc.body.slice(0,6000)};
     if(doc.body.length>6000)document.bodyTruncated=true;
-    if(doc.status==='signed' && doc.receipt){
+    if(doc.receipt){
       const {id,signedAt,signer}=doc.receipt;
       document.signature={id,signedAt,signer};
+    }
+    if(doc.sendReceipt){
+      const {id,sentAt,sender,recipient,action}=doc.sendReceipt;
+      document.delivery={id,sentAt,sender,recipient,action};
+    }
+    if(doc.cancelReceipt){
+      const {id,cancelledAt,cancelledBy,previousStatus,withdrawn}=doc.cancelReceipt;
+      document.cancellation={id,cancelledAt,cancelledBy,previousStatus,withdrawn};
     }
     return {found:true,document};
   }

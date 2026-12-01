@@ -10,6 +10,15 @@ import {blobSqliteStore} from './blob-sqlite.mjs'
 import {fakeBlob} from './test-fixtures/blob.mjs'
 import http from 'node:http'
 import {randomBytes,randomUUID,createHash} from 'node:crypto'
+test('a saved payee with a known UNP keeps its ID when selected using an older payer-only record',async()=>{
+  const {createCounterparty}=await import('./counterparties.mjs')
+  const existing={id:'p3',name:'ИП Озёрный',unp:'001234567'}
+  const state={counterparties:[{name:'УНП 001234567'}],payees:[existing]}
+  const result=createCounterparty(state,{name:'001234567',purpose:'payee'},()=>{}).result
+  assert.deepEqual(result.payee,existing)
+  assert.deepEqual(result.payer,{name:'УНП 001234567',unp:'001234567'})
+  assert.equal(state.counterparties.length,1);assert.equal(state.payees.length,1)
+})
 for(const engine of ['sqlite','sqlite-blob','postgres']) test(engine+' isolated HTTP payment, replay, approval, incoming and cancellation',{skip:engine==='postgres' && !process.env.BANK_TEST_LOOPBACK_URL},async t=>{
   const svc=randomBytes(32).toString('hex'), human=randomBytes(32).toString('hex')
   const dir=mkdtempSync(join(tmpdir(),'synthetic-bank-'))
@@ -82,6 +91,44 @@ for(const engine of ['sqlite','sqlite-blob','postgres']) test(engine+' isolated 
       assert.deepEqual((await call(path,other.sessionToken))[1].payers,before)
     }finally{await new Promise(r=>fresh.close(r))}
     assert.deepEqual(await Promise.all(['payees','promises','accounts','transactions'].map(p=>req(p))),untouched)
+  })
+  await t.test('a separate human approval saves a payment recipient for this session and its drafts',async()=>{
+    const directory='promise-payers',id=randomUUID(),name='ИП «Клён»',alias='  ип  “клен”  '
+    const submit=(value,purpose,key,host=server,prefix=purpose?'payment-payee:create:':'promise-payer:create:')=>{
+      const target=prefix+createHash('sha256').update(value).digest('hex')
+      return call(directory,a.proposalToken,{name:value,...(purpose?{purpose}:{}),...envelope(target,key)},key,host)
+    }
+    const before=(await req('payees'))[1].payees
+    const payerOnly=await submit(name,undefined,id)
+    assert.deepEqual(payerOnly,[200,{payer:{name}}])
+    assert.equal((await submit(alias,'payee',randomUUID(),server,'promise-payer:create:'))[0],403)
+    assert.equal((await submit(name,undefined,randomUUID(),server,'payment-payee:create:'))[0],403)
+    assert.equal((await submit(name,'payee',id))[0],409)
+    assert.equal((await submit(name,'admin',randomUUID()))[0],400)
+    assert.deepEqual((await req('payees'))[1].payees,before)
+    const key=randomUUID()
+    const [one,two]=await Promise.all([submit(name,'payee',key),submit(alias,'payee',randomUUID(),replica)])
+    assert.equal(one[0],200);assert.deepEqual(one,two)
+    const recipient=one[1].payee
+    assert.match(recipient.id,/^p\d+$/u);assert.equal(recipient.name,name)
+    assert.deepEqual(await submit(alias,'payee',key),one)
+    assert.deepEqual((await submit(before[0].name,'payee',randomUUID()))[1].payee,before[0])
+    assert.equal((await submit('Другой получатель','payee',key))[0],409)
+    const byUnp=await submit('AB1234567','payee',randomUUID())
+    assert.equal(byUnp[0],200);assert.equal(byUnp[1].payee.unp,'AB1234567')
+    assert.notEqual(byUnp[1].payee.id,recipient.id)
+    assert.deepEqual(await submit('УНП ab1234567','payee',randomUUID()),byUnp)
+    assert.deepEqual((await req('payees'))[1].payees,[...before,recipient,byUnp[1].payee])
+    assert.deepEqual((await call('payees',other.sessionToken))[1].payees,before)
+    const terms={...pay,payeeId:recipient.id}
+    assert.equal((await call('drafts',other.proposalToken,terms))[0],400)
+    const fresh=await makeServer(3);fresh.listen(0,'127.0.0.1');await once(fresh,'listening')
+    try{
+      const [status,created]=await call('drafts',a.proposalToken,terms,undefined,fresh)
+      assert.equal(status,201);assert.equal(created.payeeId,recipient.id)
+      assert.equal((await req('drafts/'+created.id+'/cancel',{}))[0],200)
+      assert.equal(await balance(),start)
+    }finally{await new Promise(r=>fresh.close(r))}
   })
   const reviewId=randomUUID(),terms={payer:'Проверка',amountMinor:50,currency:'BYN',date:'2026-12-15'}
   const fingerprint=createHash('sha256').update(JSON.stringify([terms.payer,terms.amountMinor,terms.currency,terms.date])).digest('hex')

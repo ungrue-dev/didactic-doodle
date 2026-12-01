@@ -17,12 +17,17 @@ export function fixtureModel(url, options) {
   const say=content=>Response.json({choices:[{message:{content}}]});
   const call=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:name,type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
   const result=last.role==='tool'?JSON.parse(last.content):null;
+  if(current==='37 BYN с основного'){
+    if(!result)return call('collect',{mode:'update'});
+    if(result.verifiedTerms)return call('propose',result.verifiedTerms);
+    return say('Проверьте черновик.');
+  }
   if(current==='Два перевода с основного: получателю p0 10 BYN и получателю p1 20 BYN'){
     if(last.role==='tool')return say('Проверьте оба черновика.');
     const plan=messages.find(m=>m.role==='system' && m.content.startsWith('{"requestedTool":"proposeBatch"'));
     return call('proposeBatch',{items:JSON.parse(plan.content).requestedRows});
   }
-  if(current==='Клиент обещал оплатить')return say('Для обещанного поступления укажите плательщика, сумму и дату.');
+  if(current==='Клиент обещал оплатить')return say('Для план-поступления укажите плательщика, сумму и дату.');
   if(result?.status==='pending_human_review')return say('Черновик ожидает подтверждения.');
   if(messages.some(m=>m.role==='system' && m.content.startsWith('Пользователь повторяет проведённый'))){
     if(!result)return call('transactions');

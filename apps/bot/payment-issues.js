@@ -67,6 +67,11 @@ export function ungroundedPaymentError(text,issue) {
   if(pending && /(?:ни одного|ни один|ничего не|все.{0,8}не)\s*(?:черновик[а-я]*\s+)?(?:не )?(?:созда|подготов|готов)|черновик[аи]? не (?:созданы|подготовлены)/u.test(normalized))return true;
   if(issue.rows?.some(r=>!['pending','confirmed','cancelled'].includes(r.state)) &&
     /(?:все|оба|обе)\s+(?:ваши?\s+)?(?:платеж[аи]?|перевод[аы]?|черновик[аи]?)\s+(?:готов|создан|подготовлен)/u.test(normalized))return true;
+  if(!pending){
+    const visible=normalized.replace(/[*_`]/gu,'');
+    const created=/(?:черновик[аи]?[^.!?\n]{0,100}?\s(?:уже )?(?:появился|появились|доступен|готов|создан|подготовлен|ожидает подтверждения)|(?:появился|появились|готов|доступен|создан|подготовлен) (?:новый )?черновик)/u;
+    if(visible.split(/[.!?;\n]/u).some(part=>created.test(part) && !/(?:не |ли |будет |чтобы )/u.test(part)))return true;
+  }
   const claimsBankRefusal=/банк.{0,30}(?:вернул|отклон|отказ|запрет|заблокир|не принял|обнаруж)|(?:отклон[еия]|отказ|ошибк).{0,18}банк/u.test(normalized);
   if(!issue.rows && claimsBankRefusal)return true;
   if(!issue.rows && !issue.detail.includes('остатка') && /недостаточно средств|не хватает (?:средств|денег)/u.test(normalized))return true;
