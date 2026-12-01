@@ -1,3 +1,5 @@
+import {agentActions,readTool} from '../agent-actions.js';
+import {actionLogFields} from '../public/action-log.js';
 import {chatHistory,threadId} from '../chat-history.js';
 import {chatMemory,MemoryChanged,MemoryUnavailable} from '../chat-memory.js';
 import {boundedJson,codec,exactFields} from '../guards.js';
@@ -180,10 +182,15 @@ export function makeHandler(env=process.env, request=fetch){
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
  let record,archiveQuestion,financialRead=false;
  let conversation=[],savedTransfer,transferUpdate,reference,refUpdate;
+ const actions=agentActions();
  const send=async(status,data)=>{
-   if(record && status===200){
-     try{if(!await record(data,financialRead,archiveQuestion)){data={...data,historySaved:false,historyError:'archive_limit'}}}
-     catch{data={...data,historySaved:false}}
+   if(actions.events.length)data={...data,...actionLogFields(actions.events)};
+   if(record && (status===200 || data.actionLog)){
+     try{
+       const saved=await record(data,financialRead,archiveQuestion);
+       if(!saved)data={...data,historySaved:false,historyError:'archive_limit'};
+       else if(status!==200)data={...data,historySaved:true};
+     }catch{data={...data,historySaved:false}}
    }
    res.statusCode=status;res.end(JSON.stringify(data));
  };
@@ -299,8 +306,11 @@ export function makeHandler(env=process.env, request=fetch){
  }
  async function review(args,account,payee,requestId,i){
        const draftKey=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify(['draft',memoryScope,requestId,i])).digest('hex');
+       const finish=actions.begin('draft_unknown');
        const draft=await bank('drafts',args,{'Idempotency-Key':draftKey});
-       return reviewCard(draft,args,account,payee);
+       const card=reviewCard(draft,args,account,payee);
+       finish('draft_created');actions.events.push('awaiting_confirmation');
+       return card;
  }
  function reviewCard(draft,args,account,payee){
        check(Object.keys(proposal).every(k=>draft[k]===args[k]) && draft.status==='pending' && typeof draft.id==='string' && new RegExp(id.pattern).test(draft.id));
@@ -376,7 +386,6 @@ export function makeHandler(env=process.env, request=fetch){
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
  const providerFailure=(code,error)=>cards.length?send(200,{...cardData(),code,message:error}):send(503,{code,error});
  const feedback=(calls,result)=>{for(const c of calls)messages.push({role:'tool',tool_call_id:c.id,content:JSON.stringify(result)})};
- const clarifyTerms=async(calls,validation)=>feedback(calls,{draftCreated:false,validation});
  let retriedToolFormat=false;
  modelLoop: for(let round=0;round<5;round++){
  let m,category='network';
@@ -438,6 +447,10 @@ export function makeHandler(env=process.env, request=fetch){
  }
  check(!sealed && round<4);
  check(m.tool_calls.length<=3);messages.push(m);
+ let checkedTerms;
+ const clarifyTerms=(calls,validation)=>{
+   checkedTerms?.('terms_incomplete');feedback(calls,{draftCreated:false,validation});
+ };
  const calls=m.tool_calls.map(call=>{
    const name=call.function.name,args=JSON.parse(call.function.arguments);
    validate(name,args);
@@ -445,13 +458,15 @@ export function makeHandler(env=process.env, request=fetch){
  });
  if(calls.some(c=>c.name==='transactionReference')){
    if(calls.length!==1){feedback(calls,{validation:'reference_separately'});continue}
+   const finish=actions.begin('reference_unknown');
    const {accountId,transactionId,mode}=calls[0].args;
    financialRead=true;
    const [{transactions},{accounts},{payees}]=await Promise.all([bank('transactions?accountId='+encodeURIComponent(accountId)),bank('accounts'),bank('payees')]);
    const tx=transactions.find(t=>t.id===transactionId && t.accountId===accountId && t.direction==='outgoing');
    const account=accounts.find(a=>a.id===accountId && a.status==='open' && a.currency===tx?.currency);
    const payee=payees.find(p=>p.id===tx?.payeeId);
-   if(!account||!payee||!Number.isSafeInteger(tx.amountMinor)||tx.amountMinor<=0){feedback(calls,{validation:'reference_unavailable'});continue}
+   if(!account||!payee||!Number.isSafeInteger(tx.amountMinor)||tx.amountMinor<=0){finish('reference_unavailable');feedback(calls,{validation:'reference_unavailable'});continue}
+   finish('reference_found');
    const repeat=/^(?:если хватает,? )?(?:подготовь|подготовьте) такой же перевод(?: тому же получателю)?(?: с того же счета)?(?:,? но на (\d{1,7}(?:[.,]\d{1,2})?) (byn|usd))?[.!]?(?: только черновик[.!]?)?$/u.exec(body.message.toLowerCase().replace(/ё/gu,'е').trim());
    if(mode==='repeat' && !(reference?.binding===binding && reference.id===tx.id && reference.accountId===accountId && repeat && (!repeat[2] || repeat[2].toUpperCase()===tx.currency))){feedback(calls,{validation:'unverified_repeat'});continue}
    refUpdate={binding,id:tx.id,accountId};
@@ -462,16 +477,17 @@ export function makeHandler(env=process.env, request=fetch){
  }
  if(calls.some(c=>c.name==='collect')){
    if(calls.length!==1){feedback(calls,{validation:'collect_separately'});continue}
+   const finish=actions.begin('terms_unknown');
    const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
    const mode=calls[0].args.mode;
    if(mode==='clear'){
      const {collection,...rest}=session;await remember(rest);active=null;transferUpdate=null;
-     feedback(calls,{cleared:true});continue
+     finish('terms_cleared');feedback(calls,{cleared:true});continue
    }
    const resume=mode==='resume' && /^продолж(?:и|им)(?: этот)? перевод[.!]?$/iu.test(body.message.trim());
    const yes=mode==='update' && active?.confirmPayee && /^да[.!]?$/iu.test(body.message.trim());
    const options=amountChoices(accounts,payees);
-   if(options){await remember({...session,collection:undefined,amountChoice:options});active=null;feedback(calls,{currency:options.currency,choices:options.choices});continue}
+   if(options){await remember({...session,collection:undefined,amountChoice:options});active=null;finish('terms_incomplete');feedback(calls,{currency:options.currency,choices:options.choices});continue}
    const choice=session.amountChoice?.until>Date.now()?session.amountChoice:null;
    const numeric=/^(\d{1,8}(?:[.,]\d{1,2})?)(?:\s*(USD|BYN|доллар(?:ов|а)?|бакс(?:ов|а)?|рублей|рубля|рубль))?[.!]?$/iu.exec(body.message.trim());
    const chosen=numeric && choice && explicitAmountMinor(numeric[1]+' '+(numeric[2]||choice.currency),choice.currency,payees.find(p=>p.id===choice.payeeId));
@@ -498,7 +514,7 @@ export function makeHandler(env=process.env, request=fetch){
      }
    }
    const prior=(mode==='update'||resume)?(active||verified||{}):{};
-   if(mode==='update' && !fresh){feedback(calls,{validation:'no_verified_update',selectionRequired:Boolean(active?.recipientHint?.length),amountMinor:active?.amountMinor,currency:active?.currency});continue}
+   if(mode==='update' && !fresh){finish('terms_incomplete');feedback(calls,{validation:'no_verified_update',selectionRequired:Boolean(active?.recipientHint?.length),amountMinor:active?.amountMinor,currency:active?.currency});continue}
    const state={...prior,...fresh,key:prior.key||body.requestId||randomUUID(),until:Date.now()+120000};
    if(fresh?.recipientHint)delete state.payeeId;
    if(fresh?.payeeId)delete state.recipientHint;
@@ -510,20 +526,24 @@ export function makeHandler(env=process.env, request=fetch){
    await remember({...session,collection:state}); const restoring=!active && Boolean(verified) && mode==='update';
    active=state;collectedThisTurn=Boolean(fresh) && !restoring;
    transferUpdate={binding,terms,operation:state.key};
+   finish(Object.keys(proposal).every(k=>terms[k]!==undefined)?'terms_collected':'terms_incomplete');
    feedback(calls,{verifiedTerms:terms,restored:restoring,recipientName:checkedRecipient?.name,possibleRecipients:state.recipientHint});continue;
  }
  if(calls.length===1 && calls[0].name==='propose' && collectedThisTurn && Object.keys(proposal).every(k=>calls[0].args[k]===active[k])){
    const args=calls[0].args;
+   const finish=actions.begin('terms_unknown');
    const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
    const account=accounts.find(a=>a.id===args.accountId && a.status==='open' && a.currency===args.currency);
    const payee=payees.find(p=>p.id===args.payeeId);
-   if(!account || !payee || account.balanceMinor<args.amountMinor){feedback(calls,{validation:'unavailable_terms_or_funds'});continue}
+   if(!account || !payee || account.balanceMinor<args.amountMinor){finish(account && payee?'terms_insufficient':'terms_incomplete');feedback(calls,{validation:'unavailable_terms_or_funds'});continue}
+   finish('terms_ready');
    cards=[await review(args,account,payee,active.key,0)];
    const {collection,...rest}=session;await remember(rest);
    feedback(calls,{status:'pending_human_review'});sealed=true;continue;
  }
  if(calls.some(c=>c.name==='propose')){
    if(calls.some(c=>c.name!=='propose')){await clarifyTerms(calls,'Уточните получателей и суммы переводов.');continue modelLoop;}
+   checkedTerms=actions.begin('terms_unknown');
    const [{payees},{accounts}]=await Promise.all([bank('payees'),bank('accounts')]);
    const recipients=calls.map(c=>payees.find(p=>p.id===c.args.payeeId));
    if(recipients.some(p=>!p || (target && p.id!==target))){await clarifyTerms(calls,clarify);continue modelLoop;}
@@ -566,11 +586,12 @@ export function makeHandler(env=process.env, request=fetch){
      }
    }
    if(calls.some(({args},i)=>args.amountMinor!==amounts[i])){
-     feedback(calls,{validation:'amount_mismatch',draftCreated:false});continue;
+     checkedTerms('terms_incomplete');feedback(calls,{validation:'amount_mismatch',draftCreated:false});continue;
    }
    if(calls.some(({args})=>accounts.find(a=>a.id===args.accountId).balanceMinor<args.amountMinor)){
-     feedback(calls,{validation:'insufficient_funds'});continue;
+     checkedTerms('terms_insufficient');feedback(calls,{validation:'insufficient_funds'});continue;
    }
+   checkedTerms('terms_ready');
    const requestId=body.requestId||randomUUID();
    for(const [i,{args}] of calls.entries()){
      const account=accounts.find(a=>a.id===args.accountId);
@@ -582,7 +603,7 @@ export function makeHandler(env=process.env, request=fetch){
  for(const {name,args,id:callId} of calls){
  if(['accounts','transactions','status'].includes(name))financialRead=true;
  if(name==='accounts' && (session.amountChoice || active?.recipientHint?.length)){await remember({...session,amountChoice:undefined,collection:active?.recipientHint?.length?undefined:active});if(active?.recipientHint?.length){active=null;transferUpdate=null}}
- const result=await bank(name==='status'?'drafts/'+args.draftId:name==='transactions' && args.accountId?'transactions?accountId='+encodeURIComponent(args.accountId):name);
+ const result=await readTool(actions,name,args,bank);
  if(name==='accounts')accountRows=result.accounts;
  if(name==='payees'){
    const rows=result.payees.slice(0,10);

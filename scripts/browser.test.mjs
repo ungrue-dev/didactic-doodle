@@ -10,7 +10,16 @@ import {start} from './loopback.mjs'
 
 import {fixtureModel} from './model-fixture.mjs'
 for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:60000}, async t => {
-  const demo = await start(0,{model:fixtureModel,seed:()=>42})
+  const timeoutMessage='Проверка журнала при тайм-ауте';
+  function model(url,options){
+    const {messages}=JSON.parse(options.body);
+    if(messages?.findLast(m=>m.role==='user')?.content===timeoutMessage){
+      if(messages.at(-1).role==='tool')throw new DOMException('fixture','TimeoutError');
+      return Response.json({choices:[{message:{tool_calls:[{id:'private-call-id',function:{name:'accounts',arguments:'{}'}}]}}]});
+    }
+    return fixtureModel(url,options);
+  }
+  const demo = await start(0,{model,seed:()=>42})
   t.after(demo.close)
   const profile = await mkdtemp(join(tmpdir(), 'vadarod-browser-'))
   t.after(() => rm(profile,{recursive:true,force:true}))
@@ -119,6 +128,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await openThreads();
   assert.deepEqual(await titles(),order);
   await evaluate('document.querySelector("#thread-list button:last-child").click()');
+  const draftSteps=['Проверил условия перевода','Создал черновик перевода','Черновик ожидает вашего подтверждения'];
+  const items=selector=>evaluate('[...document.querySelector('+JSON.stringify(selector)+').querySelectorAll(".agent-actions li")].map(li=>li.textContent)');
   const selected='#thread-list button:last-child[aria-current="page"]';
   await waitFor('document.querySelector('+JSON.stringify(selected)+') && document.querySelectorAll("#log article").length===52');
   assert.deepEqual(await titles(),order);
@@ -126,6 +137,20 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelector('+JSON.stringify(selected)+') && document.querySelectorAll("#log article").length===52');
   assert.deepEqual(await titles(),order);
   assert.equal(await evaluate('document.querySelectorAll("#thread-list [aria-current]").length'),1);
+  assert.deepEqual(await items('#log article:nth-child(2)'),draftSteps);
+  const firstPanel='#log article:nth-child(2) .agent-actions';
+  assert.equal(await evaluate('document.querySelector('+JSON.stringify(firstPanel)+').open'),false);
+  await evaluate('document.querySelector('+JSON.stringify(firstPanel+' summary')+').click()');
+  assert.equal(await evaluate('document.querySelector('+JSON.stringify(firstPanel)+').open'),true);
+  assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
+  await openThreads();
+  await evaluate('document.querySelector("#thread-list button:nth-child(2)").click()');
+  await waitFor('document.querySelectorAll("#log article").length===2 && !document.querySelector(".thread-drawer")');
+  assert.deepEqual(await items('#log article:nth-child(2)'),['Проверил счета и остатки']);
+  await openThreads();
+  await evaluate('document.querySelector("#thread-list button:last-child").click()');
+  await waitFor('document.querySelectorAll("#log article").length===52 && !document.querySelector(".thread-drawer")');
+  assert.deepEqual(await items('#log article:nth-child(2)'),draftSteps);
   for(let n=0;n<18;n++)await api({action:'newChat'});
   const firstPage=await api({action:'listChats'});assert.equal(firstPage.nextCursor,20);
   assert(!(firstPage.chats.some(chat=>chat.id===old.id)));
@@ -262,6 +287,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.match(await evaluate('responses['+missing+'].data.message'),/Уточните получателя/)
   const propose=await chat('Перевод 75 BYN с основного получателю p0')
   assert.equal(await evaluate('responses['+propose+'].data.draft.amountMinor'),7500)
+  assert.deepEqual(await items('#log .answer:last-of-type'),draftSteps);
   assert.equal(await balance(),first)
   const click = text => '[...document.querySelectorAll("button")].reverse().find(b=>!b.disabled && b.textContent==='+JSON.stringify(text)+').click()'
   const confirmed=await perform(click('Подтвердить'))
@@ -399,6 +425,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('[...document.querySelectorAll("#log .mine")].at(-1).querySelector("strong")'),null)
   assert.deepEqual(await evaluate('[...document.querySelector("#log article:last-child").querySelectorAll("strong,em,ul,ol,code,a,img,script")].map(n=>n.localName)'),['strong','em','ul','code','ol','a'])
   assert.ok(await evaluate('document.querySelector("#log article:last-child").textContent.includes("<img")'))
+  assert.equal(await evaluate('document.querySelector("#log article:last-child details")'),null);
   const usd=await chat('Перевод 10 USD получателю p0')
   assert.equal(await evaluate('responses['+usd+'].data.draft.currency'),'USD')
   await perform(click('Подтвердить'))
@@ -509,7 +536,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelector("#thread-list [aria-current]") && !document.querySelector("form button").disabled && document.querySelectorAll("#log article").length===0');
   async function chainTurn(message,expected){
     await evaluate('document.querySelector("#msg").value='+JSON.stringify(message)+';document.querySelector("form").requestSubmit()');
-    await waitFor('document.querySelector("#log article:last-child")?.textContent==='+JSON.stringify(expected));
+    await waitFor('document.querySelector("#log article:last-child")?.firstElementChild?.textContent==='+JSON.stringify(expected));
     await waitFor('!document.querySelector("form button").disabled');
   }
   const amount=(match.amountMinor/100).toFixed(2)+' '+match.currency;
@@ -545,5 +572,11 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.deepEqual(await transactions(),beforeTransactions);
   assert.equal((await mainBalance()).balanceMinor,account.balanceMinor);
   }
+  await evaluate('document.querySelector("#msg").value='+JSON.stringify(timeoutMessage)+';document.querySelector("form").requestSubmit()');
+  await waitFor('document.querySelector("#log article:last-child")?.textContent.includes("Истекло время ожидания ответа модели.") && !document.querySelector("form button").disabled');
+  assert.deepEqual(await items('#log article:last-child'),['Проверил счета и остатки']);
+  await command('Page.reload',{});
+  await waitFor('document.querySelector("#log article.archived:last-child")?.textContent.includes("Истекло время ожидания ответа модели.")');
+  assert.deepEqual(await items('#log article:last-child'),['Проверил счета и остатки']);
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
 })

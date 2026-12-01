@@ -10,6 +10,7 @@ export function app(api=handler,readActivity=activity){return http.createServer(
    '/fonts/onest-cyrillic.woff2':['fonts/onest-cyrillic.woff2','font/woff2'],
    '/fonts/onest-latin.woff2':['fonts/onest-latin.woff2','font/woff2'],
    '/fonts/OFL.txt':['fonts/OFL.txt','text/plain'],
+   '/action-log.js':['action-log.js','text/javascript'],'/action-log.css':['action-log.css','text/css'],
    '/views.js':['views.js','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
  const page=Object.hasOwn(pages,req.url)&&pages[req.url];if(!page){res.writeHead(404).end();return}
  res.setHeader('Content-Type',page[1].startsWith('text/')?page[1]+'; charset=utf-8':page[1]);res.end(await readFile(new URL('./public/'+page[0],import.meta.url)))
