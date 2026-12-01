@@ -36,7 +36,7 @@ export function postgresStore(connectionString) {
     },
     access(token,now,write,apply){
       return transact(async client=>{
-        const query='SELECT id,proposal,state FROM vadarod_private.vadarod_demo_sessions WHERE (token=$1 OR proposal=$1) AND expires>$2'
+        const query='SELECT id,proposal,expires,state FROM vadarod_private.vadarod_demo_sessions WHERE (token=$1 OR proposal=$1) AND expires>$2'
         const {rows:[row]}=await client.query(write?query+' FOR UPDATE':query,[token,now])
         const result=apply(row)
         if(write)await client.query('UPDATE vadarod_private.vadarod_demo_sessions SET state=$1 WHERE id=$2',[row.state,row.id])
