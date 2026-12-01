@@ -220,3 +220,6 @@ body[data-page=chat] .assistant-pane { max-width:790px; height:100%; margin:auto
 .archive-entry time { color:var(--muted); font-size:12px; white-space:nowrap }
 .archive-entry:hover,.archive-entry[aria-current] { background:#e4efe6 }
 @media(max-width:480px){.archive-entry { align-items:flex-start; flex-direction:column; gap:3px }}
+
+.business-document{max-inline-size:min(34rem,90vw);max-block-size:85vh;overflow:auto}.document-actions{display:flex;flex-wrap:wrap;gap:.6rem}.document-receipt{overflow-wrap:anywhere}.document-stamp{display:inline-block;padding:.35rem .7rem;border:2px solid currentColor;border-radius:.4rem;color:#176346;font-weight:650;transform:rotate(-3deg)}
+@media(prefers-reduced-motion:no-preference){.document-stamp{animation:document-stamp .32s ease-out both}@keyframes document-stamp{from{opacity:0;transform:scale(1.3) rotate(-8deg)}}}

@@ -32,4 +32,8 @@ paths['/v1/balance-floors']={
  post:{summary:'Set or clear a threshold with the proposal bearer',requestBody:{required:true,content:{'application/json':{schema:{...object({accountId:str,currency:str,floorMinor}),additionalProperties:false}}}},responses:{200:floorResponse,default:{description:'JSON error code'}}}
 }
 paths['/v1/drafts'].post.description='A pending draft may include balanceWarning with currency, feeMinor, projectedMinor and floorMinor when strictly below the threshold. Replacement and draft reads use the same calculation.'
+const documentPath = {name:'id',in:'path',required:true,schema:str}
+paths['/v1/documents']={get:{summary:'List business documents for the authenticated session',responses:{200:{description:'Document summaries and signing status'}}}}
+paths['/v1/documents/{id}']={get:{summary:'Read a business document and its revision or existing signature receipt',parameters:[documentPath],responses:{200:{description:'Full reviewed document'}}}}
+paths['/v1/documents/{id}/sign']={post:{summary:'Sign the displayed revision using a human approval and proposal bearer',parameters:[documentPath,{name:'Idempotency-Key',in:'header',required:true,schema:str}],requestBody:{required:true,content:{'application/json':{schema:object({revision:str,approval:approval.properties.approval})}}},responses:{200:{description:'Signed snapshot and durable receipt'},403:{description:'Missing approval for this revision'},409:{description:'Version or signature conflict'}}}}
 writeFileSync('openapi.json',JSON.stringify({openapi:'3.1.0',info:{title:'Synthetic ИП bank',version:'1.0.0'},components:{securitySchemes:{bearer:{type:'http',scheme:'bearer'}}},security:[{bearer:[]}],paths},null,2)+'\n')

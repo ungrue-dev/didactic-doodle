@@ -577,6 +577,105 @@
           }
         }
       }
+    },
+    "/v1/documents": {
+      "get": {
+        "summary": "List business documents for the authenticated session",
+        "responses": {
+          "200": {
+            "description": "Document summaries and signing status"
+          }
+        }
+      }
+    },
+    "/v1/documents/{id}": {
+      "get": {
+        "summary": "Read a business document and its revision or existing signature receipt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full reviewed document"
+          }
+        }
+      }
+    },
+    "/v1/documents/{id}/sign": {
+      "post": {
+        "summary": "Sign the displayed revision using a human approval and proposal bearer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision",
+                  "approval"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  },
+                  "approval": {
+                    "type": "object",
+                    "required": [
+                      "expires",
+                      "signature"
+                    ],
+                    "properties": {
+                      "expires": {
+                        "type": "integer",
+                        "description": "Unix milliseconds; up to five minutes ahead"
+                      },
+                      "signature": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed snapshot and durable receipt"
+          },
+          "403": {
+            "description": "Missing approval for this revision"
+          },
+          "409": {
+            "description": "Version or signature conflict"
+          }
+        }
+      }
     }
   }
 }

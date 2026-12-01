@@ -2,6 +2,7 @@ import {createHmac,timingSafeEqual} from 'node:crypto';
 
 const tokenFields={
   archive:['kind','sid','until'],
+  document:['kind','sid','until','key','docId','revision'],
   session:['kind','sid','until'],
   incoming:['kind','sid','until','key'],
   draft:['kind','sid','until','key','draftId']
@@ -14,6 +15,7 @@ export function exactFields(value,fields){
 }
 export function codec(secret){
   function valid(data,kind){
+    if(kind==='document' && (typeof data.docId!=='string' || !/^[a-z][a-z0-9-]{0,40}$/.test(data.docId) || typeof data.revision!=='string' || !/^[a-f0-9]{64}$/.test(data.revision)))throw Error('Invalid document');
     if(!Object.hasOwn(tokenFields,kind)||!exactFields(data,tokenFields[kind])||data.kind!==kind||
       !validId(data.sid)||!Number.isSafeInteger(data.until)||data.until<=Date.now()||
       (kind!=='session'&&kind!=='archive'&&!validId(data.key))||(kind==='draft'&&!validId(data.draftId)))throw Error('Invalid token');

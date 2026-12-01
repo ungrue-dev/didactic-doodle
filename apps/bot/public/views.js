@@ -1,3 +1,4 @@
+import {renderDocuments} from './documents.js';
 import {renderPromises} from './promises.js';
 function element(parent,tag,text){
   const node=document.createElement(tag);
@@ -79,6 +80,7 @@ export function installViews(openReceipt,historyUI){
     }
     panel.replaceChildren();
     if(view==='chats'){await historyUI.showArchive(panel);return}
+    if(view==='documents'){await renderDocuments(panel);return}
     if(view==='promises'){await renderPromises(panel);return}
     const title=element(panel,'h1',tabs.find(b=>b.dataset.view===view).textContent);
     title.tabIndex=-1;if(focus)title.focus();

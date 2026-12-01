@@ -1,4 +1,5 @@
 import {trustedParents} from '../embed-policy.js';
+import {documentAction,validDocumentRequest,humanDocumentAction} from '../business-documents.js';
 import {promiseAction,promiseRequest,promiseIntent,promiseModel} from '../promised-incoming.js';
 import {agentActions,readTool} from '../agent-actions.js';
 import {actionLogFields} from '../public/action-log.js';
@@ -214,6 +215,7 @@ export function makeHandler(env=process.env, request=fetch){
    if(Object.hasOwn(body,'cursor')){check(['getChat','listChats'].includes(body.action) && Number.isSafeInteger(body.cursor) && body.cursor>=0 && body.cursor<=100);fields.push('cursor')}
    check(exactFields(body,fields) && (!withThread||threadId(body.chatId)));
  }
+ else if(documentAction(body.action))check(validDocumentRequest(body));
  else if(floorAction){
    if(body.action==='getFloors')check(exactFields(body,['action']));
    else check(exactFields(body,['action','accountId','currency','floorMinor']) && typeof body.accountId==='string' && ['BYN','USD'].includes(body.currency) && (body.floorMinor===null || Number.isSafeInteger(body.floorMinor) && body.floorMinor>=0));
@@ -269,7 +271,7 @@ export function makeHandler(env=process.env, request=fetch){
  let identity;
  if(cookie)try{identity=tokens.open(cookie,'session')}catch(error){if(!(isChat && body.chatId))throw error}
  let sid=identity?.sid,until=identity?.until??Date.now()+86400000;
- const card=isChat||prepare||historyAction||floorAction||promiseAction(body.action)?undefined:tokens.open(body.ticket,body.action==='incoming'?'incoming':'draft');
+ const card=documentAction(body.action)||isChat||prepare||historyAction||floorAction||promiseAction(body.action)?undefined:tokens.open(body.ticket,body.action==='incoming'?'incoming':'draft');
  if(card)check(card.sid===sid);
  const started=performance.now();
  const signal=AbortSignal.timeout(isChat?30000:18000);
@@ -303,7 +305,7 @@ export function makeHandler(env=process.env, request=fetch){
  };
  if(!session){
    until=Date.now()+86400000;
-   check(['chat','prepareIncoming','newChat','getFloors','listPromises','addPromise'].includes(body.action));check(env.BANK_SERVICE_KEY?.length>=32);
+   check(['listDocuments','chat','prepareIncoming','newChat','getFloors','listPromises','addPromise'].includes(body.action));check(env.BANK_SERVICE_KEY?.length>=32);
    sid=randomUUID();await db.reserve?.(sid);
    session=await bankRequest('sessions',env.BANK_SERVICE_KEY,{});
    check(session.sessionId && session.sessionToken && session.proposalToken);
@@ -311,6 +313,10 @@ export function makeHandler(env=process.env, request=fetch){
    issue('vsession',tokens.seal({sid,kind:'session',until}),86400);
  }
  const bank=(path,payload,extra)=>bankRequest(path,payload===undefined?session.sessionToken:session.proposalToken,payload,extra);
+ if(documentAction(body.action)){
+   try{return send(200,await humanDocumentAction({body,bank,tokens,sid,bankSessionId:session.sessionId,approvalKey:env.BANK_APPROVAL_KEY}))}
+   catch{return send(409,{error:'Не удалось получить или подтвердить эту версию документа. Откройте документ заново, чтобы проверить статус.'})}
+ }
  if(floorAction){
    const {accountId,currency,floorMinor}=body;
    return send(200,await bank('balance-floors',body.action==='getFloors'?undefined:{accountId,currency,floorMinor}));

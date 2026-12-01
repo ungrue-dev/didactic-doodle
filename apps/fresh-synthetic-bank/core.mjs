@@ -1,4 +1,5 @@
 import {listFloors,setFloor,reviewFloor,paymentCost} from './balance-floor.mjs'
+import {businessDocuments} from './documents.mjs'
 import {promiseRoute} from './promises.mjs'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 function check(ok, status, code) {
@@ -95,6 +96,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           check(!Object.hasOwn(s.keys,'k:'+key) || s.keys['k:'+key]===target,409,'key_conflict')
           s.keys['k:'+key]=target
         }
+        if(resource==='documents')return businessDocuments(row,method,id,action,b,approved,key,clock())
         if(resource==='promises')return promiseRoute(s,method,id,action,b,clock())
         if(method==='GET' && !id && resource==='accounts') result={customer:s.customer,accounts}
         else if(pathname==='/v1/balance-floors' && (method==='GET'||method==='POST')){
