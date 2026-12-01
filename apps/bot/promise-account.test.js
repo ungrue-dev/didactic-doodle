@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {bank} from '../fresh-synthetic-bank/bank.mjs';
+import {app} from './server.js';
+import {makeHandler} from './api/chat.js';
+import {fixtureRedis} from '../../scripts/fixture-redis.mjs';
 import {promiseRoute} from '../fresh-synthetic-bank/promises.mjs';
 import {fixtures} from '../fresh-synthetic-bank/core.mjs';
 import {verifiedPromise} from './promised-incoming.js';
@@ -103,4 +107,143 @@ test('chat signs the account into the human preview and bank matches the actual 
   args={...args,accountId:'usd'};
   assert(!(await ask('Картон обещал завтра '+amount+' BYN на валютный счёт.')).promiseReview);
   assert.equal(payload.validation,'promise_account_unavailable');
+});
+
+const createRequest='добавь обещание, мне должны выплатить 100 бун 12 декабря';
+const payerAnswer='Ромашка';
+const question='Кто должен выплатить деньги?';
+const completedTerms={payer:payerAnswer,amountMinor:10000,currency:'BYN',date:'12 декабря'};
+
+async function intentHttp(t,mode,completion){
+  t.mock.timers.enable({apis:['Date'],now:Date.UTC(2026,11,1,9)});
+  const redis=fixtureRedis(),serviceKey='s'.repeat(40),approvalKey='a'.repeat(40);
+  async function listen(server){
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    t.after(()=>new Promise(resolve=>server.close(resolve)));
+    return 'http://127.0.0.1:'+server.address().port;
+  }
+  const bankUrl=await listen(bank({filename:':memory:',serviceKey,approvalKey,seed:()=>42}));
+  const env={...redis.env,BANK_URL:bankUrl,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,
+    SESSION_DB:':memory:',SESSION_SECRET:'x'.repeat(40),OPENROUTER_API_KEY:'local-fixture',JEV_ENABLED:String(mode!=='off')};
+  const decisions=[],modelCalls=[],writes=[];
+  async function transport(url,options){
+    if(url===redis.url)return redis.request(options);
+    if(new URL(url).origin===bankUrl){
+      const path=new URL(url).pathname;
+      if(options.method==='POST' && path!=='/v1/sessions')writes.push(path);
+      return fetch(url,options);
+    }
+    const input=JSON.parse(options.body);
+    if(url==='https://openrouter.ai/api/alpha/decisions'){
+      decisions.push(input);
+      if(mode==='failure')return Response.json({error:'fixture unavailable'},{status:503});
+      return Response.json({answers:{intent:{type:'choice',choice:mode==='wrong'?'payment_create':'promise_create'}}});
+    }
+    assert.equal(url,'https://openrouter.ai/api/v1/chat/completions');
+    modelCalls.push(input);
+    return Response.json({choices:[{message:completion(input)}]});
+  }
+  env.APP_ORIGIN=await listen(app(makeHandler(env,transport)));
+  t.after(redis.expire);
+  const jar=new Map();
+  async function action(name,fields={}){
+    const headers={'content-type':'application/json',origin:env.APP_ORIGIN,cookie:[...jar.values()].join('; ')};
+    const response=await fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers,body:JSON.stringify({action:name,...fields})});
+    for(const entry of response.headers.getSetCookie()){const pair=entry.split(';')[0];jar.set(pair.split('=')[0],pair)}
+    const data=await response.json();assert.equal(response.status,200,name+' '+JSON.stringify(data));
+    return {...data,timing:response.headers.get('server-timing')};
+  }
+  return {action,decisions,modelCalls,writes};
+}
+const say=content=>({role:'assistant',content});
+const call=(name,args)=>({role:'assistant',tool_calls:[{id:'p',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
+function promiseCompletion(input){
+  const current=input.messages.findLast(m=>m.role==='user').content;
+  if(current===createRequest)return say(question);
+  if(current===payerAnswer && input.messages.at(-1).role==='user')return call('registerPromise',completedTerms);
+  return say('Проверьте карточку и нажмите «Записать обещание».');
+}
+for(const mode of ['on','off','failure','wrong']){
+  test('HTTP promise clarification, explicit review and forecast with JeV '+mode,async t=>{
+    const {action,decisions,modelCalls,writes}=await intentHttp(t,mode,promiseCompletion);
+    const chatId=(await action('newChat')).chat.id;
+    const ask=message=>action('chat',{chatId,message,requestId:randomUUID()});
+    const opening=await action('listPromises');
+    const originalBalance=(await action('getOverview')).accounts;
+    const first=await ask(createRequest);
+    assert.equal(first.source,'model');assert.equal(first.message,question);assert(!first.promiseReview);
+    const firstCall=modelCalls[0];
+    assert.equal(firstCall.tool_choice,'none');assert.equal(firstCall.tools,undefined);
+    const collection=firstCall.messages.filter(m=>m.role==='system' && m.content.startsWith('{'))
+      .map(m=>JSON.parse(m.content)).find(context=>context.promiseCollection)?.promiseCollection;
+    assert.deepEqual(collection?.missing,['payer']);
+    assert.equal(collection.terms.amountMinor,10000);
+    assert.equal(collection.terms.currency,'BYN');
+    assert.equal(collection.terms.date,'12 декабря');
+    assert.deepEqual((await action('listPromises')).records,opening.records);
+    const response=await ask(payerAnswer);
+    assert.equal(response.source,'model');
+    const forced=modelCalls.find(input=>input.tool_choice?.function?.name==='registerPromise');
+    assert.deepEqual(forced?.tools.map(tool=>tool.function.name),['registerPromise']);
+    assert.equal(decisions.length,mode==='off'?0:2);
+    const timing=mode==='off'?'skipped':mode==='failure'?'degraded':'ok intent='+(mode==='wrong'?'payment_create':'promise_create');
+    for(const reply of [first,response])assert.ok(reply.timing?.includes('desc="'+timing+'"'),reply.timing);
+    const card=response.promiseReview;
+    assert.deepEqual(card?.terms,{...completedTerms,date:'2026-12-12'});
+    assert.deepEqual((await action('listPromises')).records,opening.records);
+    assert.deepEqual(writes,[]);
+    const receipt=await action('acceptPromise',{ticket:card.ticket});
+    assert.equal(receipt.decision,'accepted');assert.equal(receipt.actor,'human');
+    const repeat=await action('acceptPromise',{ticket:card.ticket});
+    assert.equal(repeat.id,receipt.id);assert.equal(repeat.at,receipt.at);
+    const final=await action('listPromises');
+    assert.equal(final.records.length,opening.records.length+1);
+    const record=final.records.find(row=>row.id===receipt.id);
+    assert.equal(record.payer,payerAnswer);assert.equal(record.status,'open');assert.equal(record.accountId,null);
+    assert.equal(record.dueDate,'2026-12-12');assert.equal(record.amountMinor,10000);assert.equal(record.currency,'BYN');
+    for(const period of final.periods){
+      const original=opening.periods.find(p=>p.kind===period.kind);
+      const unassigned=p=>p.unassigned.find(row=>row.currency==='BYN')?.promisedMinor??0;
+      const delta=period.kind==='month'?10000:0;
+      assert.equal(unassigned(period)-unassigned(original),delta);
+      assert.deepEqual(period.accounts,original.accounts);
+      assert.equal(period.currencies.find(r=>r.currency==='BYN').promisedMinor-original.currencies.find(r=>r.currency==='BYN').promisedMinor,delta);
+    }
+    assert.deepEqual((await action('getOverview')).accounts,originalBalance);
+  });
+}
+
+test('incorrect JeV promise classifications cannot create a card from questions, negation, or a payment instruction',async t=>{
+  const examples=[
+    'Какие есть обещания от Ромашки на 100 BYN 12 декабря?',
+    'Если Ромашка пообещает 100 BYN 12 декабря, как изменится мой прогноз?',
+    'Не добавляй обещание: Ромашка, 100 BYN 12 декабря.',
+    'Как перевести Ромашке 100 BYN 12 декабря?',
+  ];
+  const {action,decisions,writes}=await intentHttp(t,'on',input=>{
+    const last=input.messages.at(-1);
+    if(input.messages.findLast(m=>m.role==='user').content==='Покажи остатки по счетам'){
+      return last.role==='user'?call('accounts',{}):say('Получены остатки по открытым счетам.');
+    }
+    // Model and classifier both suggest creation even though the user did not ask for it.
+    if(last.role==='user' && input.tools?.some(tool=>tool.function.name==='registerPromise')){
+      return call('registerPromise',{...completedTerms,payer:'Ромашка',date:'12 декабря'});
+    }
+    return say('Могу показать сведения из истории.');
+  });
+  const opening=await action('listPromises');
+  for(const message of examples){
+    const chatId=(await action('newChat')).chat.id;
+    const out=await action('chat',{chatId,message,requestId:randomUUID()});
+    assert.equal(out.source,'model',message);
+    assert.ok(!out.promiseReview && !out.draft && !out.drafts,message);
+    assert.ok(!out.actionLog?.includes('promise_preview'),message);
+  }
+  const otherChat=(await action('newChat')).chat.id;
+  const balance=await action('chat',{chatId:otherChat,message:'Покажи остатки по счетам',requestId:randomUUID()});
+  assert.equal(balance.source,'model');assert.ok(balance.actionLog.includes('accounts_read'));
+  assert.ok(!balance.promiseReview);
+  assert.equal(decisions.length,examples.length+1);
+  assert.deepEqual((await action('listPromises')).records,opening.records);
+  assert.deepEqual(writes,[]);
 });
