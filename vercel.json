@@ -1,23 +1,5 @@
 {
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "buildCommand": "mkdir -p public/static && cp static/app.css static/app.js static/mark.svg public/static/",
-  "outputDirectory": "public",
-  "functions": {
-    "api/index.py": {
-      "includeFiles": "{static/index.html,demo/catalog.json,config/*}",
-      "maxDuration": 120
-    }
-  },
-  "rewrites": [
-    { "source": "/", "destination": "/api/index?route=/" },
-    { "source": "/embed", "destination": "/api/index?route=/embed" },
-    { "source": "/api/:action(state|chat|sign|decision)", "destination": "/api/index?route=/api/:action" }
-  ],
-  "headers": [
-    {
-      "source": "/static/:path*",
-      "headers": [{ "key": "X-Content-Type-Options", "value": "nosniff" }]
-    }
-  ]
+  "git": {
+    "deploymentEnabled": false
+  }
 }

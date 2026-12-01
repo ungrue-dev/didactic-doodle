@@ -1,0 +1,18 @@
+.agent-actions {
+  margin-block: .5rem .25rem;
+  color: #554b52;
+  font-size: .875rem;
+  line-height: 1.45;
+}
+.agent-actions > summary {
+  width: fit-content;
+  max-width: 100%;
+  padding-block: .35rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+.agent-actions > ol {
+  margin: .25rem 0 .5rem;
+  padding-inline-start: 1.8rem;
+}
+.agent-actions li + li { margin-top: .25rem }

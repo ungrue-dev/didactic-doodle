@@ -1,0 +1,209 @@
+import {listFloors,setFloor,reviewFloor,paymentCost} from './balance-floor.mjs'
+import {promiseRoute} from './promises.mjs'
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
+function check(ok, status, code) {
+  if (!ok) throw Object.assign(new Error(code), { status })
+}
+const digest = value => createHash('sha256').update(value).digest('hex')
+const equal = (a,b) => typeof a === 'string' && typeof b === 'string' && timingSafeEqual(Buffer.from(digest(a)), Buffer.from(digest(b)))
+export function signature(secret, sessionId, action, key, expires) {
+  return createHmac('sha256', secret).update(JSON.stringify([sessionId, action, key, expires])).digest('hex')
+}
+function number(seed, index) {
+  return parseInt(digest(seed + ':' + index).slice(0,8),16)
+}
+const accountCatalog = [
+  {id:'main',name:'Основной',currency:'BYN',status:'open'},
+  {id:'reserve',name:'Резервный',currency:'BYN',status:'open'},
+  {id:'usd',name:'Валютный',currency:'USD',status:'open'},
+  {id:'archive',name:'Архивный',currency:'BYN',status:'closed'}
+]
+function accountsFor(state) {
+  // Keep the original main balance as its single source of truth during rollout.
+  state.otherBalances ??= {reserve:20000+number(state.seed,8)%100000,usd:10000+number(state.seed,9)%50000,archive:0}
+  return accountCatalog.map(account=>({...account,balanceMinor:account.id==='main'?state.balance:state.otherBalances[account.id]}))
+}
+function sourceAccount(accounts, id, currency) {
+  const account=accounts.find(a=>a.id===id)
+  check(account,400,'invalid_account')
+  check(account.status==='open',409,'account_closed')
+  check(account.currency===currency,400,'currency_mismatch')
+  return account
+}
+const termFields=['accountId','payeeId','currency','amountMinor']
+function sameTerms(draft,terms) {
+  return termFields.every(field=>draft[field]===terms[field])
+}
+function validateTerms(state,accounts,terms) {
+  sourceAccount(accounts,terms.accountId,terms.currency)
+  check(state.payees.some(p=>p.id===terms.payeeId) && Number.isSafeInteger(terms.amountMinor) &&
+    terms.amountMinor>0 && terms.amountMinor<=1000000000,400,'invalid_payment')
+}
+const draftLifetimeMs=300000
+function createDraft(state,{accountId,payeeId,currency,amountMinor},now) {
+  check(Object.keys(state.drafts).length<100,409,'session_draft_limit')
+  const draft={id:randomUUID(),accountId,payeeId,currency,amountMinor,status:'pending',expiresAt:now+draftLifetimeMs}
+  state.drafts[draft.id]=draft
+  return draft
+}
+export function fixtures(seed, now) {
+  const payees = ['Мастерская','Типография','Студия'].map((type,i)=>({
+    id:'p'+i, name:type+' «Демо-'+(100+number(seed,i)%900)+'»'
+  }))
+  const tx = ['outgoing','incoming'].map((direction,i)=>({
+    id:'t'+i,accountId:'main',payeeId:'p'+i,direction,currency:'BYN',
+    amountMinor:100+number(seed,i+3)%10000,at:new Date(now-(2-i)*3600000).toISOString()
+  })).reverse()
+  return {seed,customer:'ИП Демо-'+(1000+number(seed,6)%9000),payees,tx,
+    balance:100000+number(seed,7)%900000,drafts:{},receipts:{},keys:{}}
+}
+export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>randomInt(0x100000000)}) {
+  if (![serviceKey,approvalKey].every(x=>typeof x==='string' && /^[!-~]{32,256}$/.test(x)) || serviceKey===approvalKey) throw Error('Configure distinct server keys of at least 32 characters')
+  return async function handle({url,method,headers,body}) {
+    function send(status,data){return Response.json(data,{status,headers:{'Cache-Control':'no-store'}})}
+    try {
+      const {pathname,searchParams:q}=new URL(url,'http://demo.invalid')
+      let raw='', size=0
+      for await (const part of body || []) { size+=part.length; check(size<=8192,413,'body_too_large'); raw+=Buffer.from(part).toString('latin1') }
+      let b={}
+      if(raw) {try {b=JSON.parse(Buffer.from(raw,'latin1').toString())} catch {check(false,400,'invalid_json')} }
+      check(b && typeof b==='object' && !Array.isArray(b),400,'invalid_object')
+      const token=/^Bearer ([!-~]+)$/.exec(headers.get('authorization')||'')?.[1]
+      if(method==='POST' && pathname==='/v1/sessions'){
+        check(equal(token,serviceKey),401,'service_auth_required')
+        const id=randomUUID(), sessionToken=randomBytes(32).toString('hex'), proposalToken=randomBytes(32).toString('hex'), now=clock()
+        const state=fixtures(seed(),now)
+        await store.create(id,digest(sessionToken),digest(proposalToken),now,state)
+        return send(201,{sessionId:id,sessionToken,proposalToken,customer:state.customer})
+      }
+      check(typeof token==='string',401,'session_auth_required')
+      const write=method==='POST'
+      const outcome=await store.access(digest(token),clock(),write,row=>{
+        let result,status=200
+        check(row,401,'session_auth_required')
+        if(method==='POST') check(equal(digest(token),row.proposal),403,'proposal_credential_required')
+        const s=row.state
+        const accounts=accountsFor(s)
+        const [,version,resource,id,action,...extra]=pathname.split('/')
+        check(version==='v1' && !extra.length,404,'route_missing')
+        const key=headers.get('idempotency-key')
+        function approved(target) {
+          check(typeof key==='string' && /^[A-Za-z0-9_-]{8,100}$/.test(key),400,'idempotency_key_required')
+          const a=b.approval, now=clock()
+          check(a && Number.isSafeInteger(a.expires) && a.expires>=now && a.expires<=now+300000 &&
+            equal(a.signature,signature(approvalKey,row.id,target,key,a.expires)),403,'human_approval_required')
+          check(!Object.hasOwn(s.keys,'k:'+key) || s.keys['k:'+key]===target,409,'key_conflict')
+          s.keys['k:'+key]=target
+        }
+        if(resource==='promises')return promiseRoute(s,method,id,action,b,clock())
+        if(method==='GET' && !id && resource==='accounts') result={customer:s.customer,accounts}
+        else if(pathname==='/v1/balance-floors' && (method==='GET'||method==='POST')){
+          if(method==='POST'){
+            const account=sourceAccount(accounts,b.accountId,b.currency)
+            check(Object.keys(b).length===3 && (b.floorMinor===null || Number.isSafeInteger(b.floorMinor) && b.floorMinor>=0),400,'invalid_floor')
+            setFloor(s,account,b.floorMinor)
+          }
+          result=listFloors(s,accounts)
+        }
+        else if(method==='GET' && !id && resource==='payees') result={payees:s.payees}
+        else if(method==='GET' && !id && resource==='transactions'){
+          const direction=q.get('direction')
+          check(!direction || ['incoming','outgoing'].includes(direction),400,'invalid_direction')
+          const accountId=q.get('accountId')
+          check(accountId===null || accounts.some(a=>a.id===accountId),400,'invalid_account')
+          result={transactions:s.tx.filter(t=>(accountId===null || t.accountId===accountId) && (!direction || t.direction===direction) && (!q.has('payeeId') || t.payeeId===q.get('payeeId')))}
+        } else if(method==='GET' && pathname==='/v1/pending-drafts'){
+          const now=clock()
+          const pending=Object.values(s.drafts)
+            .filter(d=>d.status==='pending' && !d.replacedBy && Number.isSafeInteger(d.expiresAt) && d.expiresAt>now)
+            .reverse().sort((a,b)=>b.expiresAt-a.expiresAt)
+            .map(d=>({
+              id:d.id,amountMinor:d.amountMinor,currency:d.currency,
+              accountName:accounts.find(a=>a.id===d.accountId)?.name || d.accountId,
+              payeeName:s.payees.find(p=>p.id===d.payeeId)?.name || d.payeeId,
+              at:new Date(d.expiresAt-draftLifetimeMs).toISOString(),
+              ...(s.draftChats?.[d.id] ? {chatId:s.draftChats[d.id]} : {})
+            }))
+          result={pending,refreshAfterMs:pending.length ? s.drafts[pending.at(-1).id].expiresAt-now : null}
+        } else if(method==='POST' && resource==='drafts' && !id){
+          validateTerms(s,accounts,b)
+          if(key!==null){
+            check(/^[A-Za-z0-9_-]{8,100}$/.test(key),400,'invalid_idempotency_key')
+            const existing=s.drafts[s.draftKeys?.['k:'+key]]
+            if(existing){
+              check(sameTerms(existing,b),409,'key_conflict')
+              return {status:200,result:reviewFloor(s,accounts,existing)}
+            }
+          }
+          const chatId=headers.get('x-source-chat')
+          check(chatId===null || /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(chatId),400,'invalid_source_chat')
+          const draft=createDraft(s,b,clock())
+          if(chatId){s.draftChats??={};s.draftChats[draft.id]=chatId}
+          if(key!==null){
+            s.draftKeys??={}
+            s.draftKeys['k:'+key]=draft.id
+          }
+          result=draft; status=201
+        } else if(resource==='drafts' && Object.hasOwn(s.drafts,id)){
+          const d=s.drafts[id]
+          if(method==='GET' && !action) result=d
+          else if(method==='POST' && action==='replace'){
+            check(Object.keys(b).length===termFields.length && termFields.every(field=>Object.hasOwn(b,field)),400,'invalid_payment')
+            const now=clock()
+            check(d.expiresAt===undefined || now<d.expiresAt,409,'draft_expired')
+            if(d.replacedBy){
+              const successor=s.drafts[d.replacedBy]
+              check(successor && sameTerms(successor,b),409,'replacement_conflict')
+              check(successor.status==='pending' && now<successor.expiresAt,409,'replacement_unavailable')
+              return {status:200,result:reviewFloor(s,accounts,successor)}
+            }
+            check(d.status!=='confirmed',409,'already_confirmed')
+            check(d.status==='pending',409,'draft_cancelled')
+            validateTerms(s,accounts,b)
+            result=createDraft(s,b,now)
+            if(s.draftChats?.[id])s.draftChats[result.id]=s.draftChats[id]
+            d.status='cancelled'
+            d.replacedBy=result.id
+            status=201
+          } else if(method==='POST' && action==='cancel'){
+            check(d.status!=='confirmed',409,'already_confirmed')
+            d.status='cancelled'; result=d
+          } else if(method==='POST' && action==='confirm'){
+            approved('confirm:'+id)
+            if(d.status==='confirmed') check(d.key===key,409,'already_confirmed')
+            else {
+              check(d.status==='pending',409,'draft_cancelled')
+              check(d.expiresAt===undefined || clock()<d.expiresAt,409,'draft_expired')
+              const source=sourceAccount(accounts,d.accountId,d.currency)
+              const {totalMinor}=paymentCost(d.amountMinor)
+              check(source.balanceMinor>=totalMinor,409,'insufficient_funds')
+              const balanceAfterMinor=source.balanceMinor-totalMinor
+              if(source.id==='main') s.balance=balanceAfterMinor
+              else s.otherBalances[source.id]=balanceAfterMinor
+              d.status='confirmed'; d.key=key
+              const tx={id:randomUUID(),direction:'outgoing',at:new Date(clock()).toISOString(),accountId:d.accountId,payeeId:d.payeeId,currency:d.currency,amountMinor:d.amountMinor}
+              s.tx.unshift(tx); d.receiptId=randomUUID()
+              s.receipts[d.receiptId]={id:d.receiptId,draftId:id,transaction:tx,balanceAfterMinor}
+            }
+            result=s.receipts[d.receiptId]
+          } else check(false,404,'route_missing')
+        } else if(method==='GET' && !id && resource==='receipts') {
+          result={receipts:Object.values(s.receipts).reverse().map(r=>({...r,payeeName:s.payees.find(p=>p.id===r.transaction.payeeId)?.name}))}
+        } else if(method==='GET' && resource==='receipts' && !action && Object.hasOwn(s.receipts,id)) result=s.receipts[id]
+        else if(method==='POST' && resource==='demo' && id==='incoming' && !action){
+          approved('incoming')
+          result=s.tx.find(t=>t.eventKey===key)
+          if(!result){
+            check(s.tx.length<250,409,'session_event_limit')
+            const n=number(s.seed,s.tx.length+20)
+            result={id:randomUUID(),eventKey:key,direction:'incoming',currency:'BYN',accountId:'main',payeeId:s.payees[n%3].id,amountMinor:100+n%50000,at:new Date(clock()).toISOString()}
+            s.tx.unshift(result); s.balance+=result.amountMinor
+          }
+        } else check(false,404,'route_missing')
+        if(resource==='drafts' && result.status==='pending')result=reviewFloor(s,accounts,result)
+        return {status,result}
+      })
+      return send(outcome.status,outcome.result)
+    } catch(error){return send(error.status||500,{error:error.status?error.message:'internal_error'})}
+  }
+}

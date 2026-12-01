@@ -1,0 +1,284 @@
+import {installBalanceFloor,showFloorWarning} from './balance-floor.js';
+import {renderActionLog} from './action-log.js';
+import {markdown,installViews,installHistory} from './views.js';
+const log=document.querySelector('#log'),form=document.querySelector('form'),input=document.querySelector('#msg');
+const add=(parent,tag,value)=>{const e=document.createElement(tag);e.textContent=value;parent.append(e);return e};
+const scroll=()=>log.lastElementChild?.scrollIntoView({block:'end'});
+// Both entry points may create the first session. Dispatch them in order so
+// the second request carries the cookie installed by the first response.
+let sessionRequest=Promise.resolve();
+function post(body){
+ if(body.action==='newChat' && historyUI?.id)return sendRequest(body);
+ if(!['chat','prepareIncoming','newChat','getFloors'].includes(body.action))return sendRequest(body);
+ const result=sessionRequest.then(()=>sendRequest(body));
+ sessionRequest=result.catch(()=>{});
+ return result;
+}
+async function sendRequest(body){const r=await fetch('/api/chat',{...(body.action==='chat'?{signal:AbortSignal.timeout(60000)}:{}),method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Сервис недоступен.'),{code:d.code,status:r.status,actionLog:d.actionLog,historySaved:d.historySaved});return d}
+const fields={accountName:'Название счёта',payeeName:'Получатель',balanceAfterMinor:'Остаток',transaction:'Операция',draftId:'Черновик',at:'Время',direction:'Направление',eventKey:'Номер события',id:'Номер',accountId:'Счёт',payeeId:'Код получателя',amountMinor:'Сумма',currency:'Валюта',status:'Статус',feeMinor:'Комиссия'};
+function show(parent,obj){for(const [k,v] of Object.entries(obj)){const row=add(parent,'div','');if(v&&typeof v==='object'){add(row,'strong',fields[k]||k);show(row,v)}else row.textContent=(fields[k]||k)+' · '+(k.endsWith('Minor')?new Intl.NumberFormat('ru-RU',{style:'currency',currency:obj.currency||'BYN'}).format(v/100):({pending:'На проверке',cancelled:'Отклонён',confirmed:'Подтверждён',incoming:'Поступление',outgoing:'Списание'}[v]||String(v)))}}
+function showReceipt(dialog,receipt,draft){
+ const tx=receipt.transaction||receipt;
+ const money=new Intl.NumberFormat('ru-RU',{style:'currency',currency:tx.currency});
+ add(dialog,'h2',money.format(tx.amountMinor/100));
+ if(!receipt.transaction){
+   const incoming=tx.direction==='incoming';
+   add(dialog,'strong',incoming?'Учебное поступление зачислено':'Учебное списание');
+   add(dialog,'p','Счёт · '+(tx.accountName||tx.accountId));
+   add(dialog,'p',(incoming?'Отправитель · ':'Получатель · ')+(tx.payeeName||tx.payeeId));
+   add(dialog,'p','Время · '+new Date(tx.at).toLocaleString('ru-RU'));
+   add(dialog,'p','Номер операции · '+tx.id);
+   return;
+ }
+ add(dialog,'strong','Перевод выполнен');
+ const matched=receipt.draftId===draft.id && tx.payeeId===draft.payeeId;
+ add(dialog,'p','Получатель · '+(matched && draft.payeeName || tx.payeeId));
+ add(dialog,'p','Доступный остаток · '+money.format(receipt.balanceAfterMinor/100));
+ const details=add(dialog,'details','');
+ add(details,'summary','Реквизиты операции');
+ show(details,{id:receipt.id,draftId:receipt.draftId,transaction:{id:tx.id,accountId:tx.accountId,payeeId:tx.payeeId,at:tx.at}});
+}
+function openReceipt(receipt,draft){const dialog=add(document.body,'dialog','');dialog.setAttribute('aria-label','Квитанция');showReceipt(dialog,receipt,draft);add(dialog,'button','Закрыть').onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();dialog.showModal()}
+function notifyIncome(tx){
+ const notice=document.querySelector('#income-notice'),open=document.querySelector('#income-open');
+ const amount=new Intl.NumberFormat('ru-RU',{style:'currency',currency:tx.currency}).format(tx.amountMinor/100);
+ document.querySelector('#income-amount').textContent='+'+amount;
+ document.querySelector('#income-announcement').textContent='Учебное поступление зачислено, '+amount;
+ open.onclick=()=>openReceipt(tx);
+ document.querySelector('#income-dismiss').onclick=()=>{
+   notice.hidden=true;
+   document.querySelector('#income-announcement').textContent='';
+   const trigger=document.querySelector('#incoming');
+   (trigger.hidden?document.querySelector('[data-view][aria-current]'):trigger).focus();
+ };
+ if(!notice.hidden){
+   for(const animation of notice.getAnimations({subtree:true})){
+     animation.currentTime=0;animation.play();
+   }
+ }
+ notice.hidden=false;
+}
+
+function editDraft(el,d,edit,options){
+ const dialog=add(document.body,'dialog','');
+ dialog.className='draft-editor';
+ dialog.setAttribute('aria-label','Изменить черновик');
+ add(dialog,'h2','Изменить черновик');
+ const original=d.draft;
+ const value=new Intl.NumberFormat('ru-RU',{style:'currency',currency:original.currency}).format(original.amountMinor/100);
+ add(dialog,'p',original.payeeName+' · '+value+' · № '+original.id.slice(-8));
+ const editor=add(dialog,'form','');
+ function field(label,tag){
+   const wrapper=add(editor,'label',label);
+   return add(wrapper,tag,'');
+ }
+ const account=field('Счёт списания','select');
+ for(const row of options.accounts)add(account,'option',row.name+' · '+row.currency).value=row.id;
+ account.value=d.draft.accountId;
+ const payee=field('Получатель','select');
+ for(const row of options.payees)add(payee,'option',row.name).value=row.id;
+ payee.value=d.draft.payeeId;
+ const amount=field('Сумма','input');
+ amount.inputMode='decimal';amount.required=true;amount.maxLength=12;
+ amount.value=(d.draft.amountMinor/100).toFixed(2).replace('.',',');
+ const hint=add(editor,'p','После сохранения проверьте новые условия и подтвердите перевод отдельно.');
+ hint.setAttribute('role','status');
+ const save=add(editor,'button','Сохранить изменения');
+ const back=add(editor,'button','Назад');back.type='button';
+ back.onclick=()=>dialog.close();
+ dialog.onclose=()=>{dialog.remove();if(edit.isConnected&&!edit.disabled)edit.focus()};
+ let attempt,pending=false;
+ dialog.oncancel=event=>{if(pending||attempt)event.preventDefault()};
+ editor.onsubmit=async event=>{
+   event.preventDefault();if(pending)return;
+   if(!attempt){
+     const parts=/^(\d{1,8})(?:[.,](\d{1,2}))?$/.exec(amount.value.trim());
+     const minor=parts?Number(parts[1])*100+Number((parts[2]||'').padEnd(2,'0')):0;
+     if(minor<1||minor>1000000000){hint.textContent='Введите сумму от 0,01 до 10 000 000 с точностью до копеек.';amount.focus();return}
+     const source=options.accounts.find(row=>row.id===account.value);
+     if(!source||!payee.value){hint.textContent='Выберите открытый счёт и получателя.';return}
+     attempt={accountId:source.id,currency:source.currency,payeeId:payee.value,amountMinor:minor};
+   }
+   pending=true;
+   for(const node of [amount,account,payee,save,back])node.disabled=true;
+   try{
+     const next=await post({action:'replaceDraft',ticket:d.ticket,terms:attempt});
+     pendingChanged();dialog.close();el.replaceChildren();card(next,el,'Изменённый перевод — проверьте условия');
+     const title=el.querySelector('strong');title.tabIndex=-1;title.focus();
+   }catch(error){
+     if(error.code==='draft_unavailable'){dialog.close();el.replaceChildren();const note=add(el,'p',error.message);note.tabIndex=-1;note.focus();return}
+     if(error.code==='edit_invalid'){
+       attempt=undefined;
+       for(const node of [amount,account,payee,back])node.disabled=false;
+       hint.textContent=error.message;
+     }else{
+       hint.textContent='Статус сохранения неизвестен. Повторите с теми же условиями или закройте редактор и проверьте историю.';
+       save.textContent='Повторить сохранение';
+       for(const b of el.querySelectorAll('button'))b.disabled=true;
+       back.disabled=false;back.textContent='Закрыть';
+       back.onclick=()=>{
+         dialog.close();
+         edit.disabled=false;edit.textContent='Проверить сохранение';
+         edit.onclick=()=>{document.body.append(dialog);dialog.showModal();save.focus()};
+         edit.focus();
+       };
+     }
+     save.disabled=false;save.focus();
+   }finally{pending=false}
+ };
+ dialog.showModal();amount.focus();
+}
+function card(d,el=add(log,'aside',''),heading='Учебный перевод'){el.id='draft-'+d.draft.id;el.tabIndex=-1;add(el,'strong',heading);const {balanceWarning,...terms}=d.draft;show(el,terms);showFloorWarning(el,balanceWarning);
+ const edit=add(el,'button','Изменить');
+ for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){const b=add(el,'button',label);b.dataset.action=action;b.onclick=async()=>{const buttons=[...el.querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);try{const r=await post({action,ticket:d.ticket});pendingChanged();add(el,'strong',action==='confirm'?'Квитанция':'Отмена');if(action==='confirm'){el.replaceChildren();add(el,'strong','Перевод выполнен');add(el,'p','После подтверждения изменить платёж нельзя.');if(el.isConnected)openReceipt(r.receipt,d.draft)}else show(el,r.receipt)}catch(e){add(el,'p',e.message);buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x.dataset.action==='confirm');if(e.code==='insufficient_funds')input.focus()}scroll()} }
+ edit.onclick=async()=>{
+   const buttons=[...el.querySelectorAll('button')],prior=buttons.map(b=>b.disabled);
+   buttons.forEach(b=>b.disabled=true);
+   try{
+     const options=await post({action:'editOptions',ticket:d.ticket});
+     buttons.forEach((b,i)=>b.disabled=prior[i]);
+     if(el.isConnected)editDraft(el,d,edit,options);
+   }catch(error){
+     if(error.code==='draft_unavailable')el.replaceChildren();
+     else buttons.forEach((b,i)=>b.disabled=prior[i]);
+     const note=add(el,'p',error.message);note.setAttribute('role','status');note.tabIndex=-1;note.focus();
+   }
+ };
+}
+const sending=new Set();
+let navigating=false,preparing=false;
+function updateComposer(){
+ const disabled=navigating||preparing||sending.has(historyUI?.id);
+ form.querySelector('button').disabled=disabled;
+}
+function notifyError(message){
+ const note=add(log,'p',message);note.setAttribute('role','alert');
+}
+let historyUI;
+historyUI=installHistory({
+ post,
+ blocked(value){navigating=value;updateComposer()},
+ activate(messages,error,initial){
+   log.replaceChildren();input.value='';
+   for(const message of messages){
+     const row=add(log,'article','');row.className='archived';
+     if(message.role==='assistant'){markdown(row,message.text);renderActionLog(row,message.actionLog)}
+     else {row.textContent=message.text;row.classList.add('mine')}
+   }
+   if(error)notifyError(error);
+   if(!initial || document.querySelector('[data-view=chat][aria-current]')){document.querySelector('[data-view=chat]').click();scroll()}
+ },
+ showError:notifyError
+});
+const pendingChanged=installViews(openReceipt,historyUI);
+function renderPayeeDirectory(line,directory,chatId){
+ const section=add(line,'section','');section.className='payee-directory';
+ const label=add(section,'label','Поиск получателя');
+ const search=add(label,'input','');search.type='search';search.placeholder='Название или ID';search.autocomplete='off';
+ const list=add(section,'ul','');
+ const empty=add(section,'p','');empty.setAttribute('role','status');
+ function filter(){
+   const query=search.value.trim().toLocaleLowerCase('ru');
+   list.replaceChildren();
+   for(const payee of directory.payees){
+     if(!(payee.name+' '+payee.id).toLocaleLowerCase('ru').includes(query))continue;
+     const button=add(add(list,'li',''),'button',payee.name+' · '+payee.id);button.type='button';
+     button.onclick=async()=>{
+       if(historyUI.id!==chatId || !line.isConnected || sending.has(chatId) || navigating || preparing)return;
+       const message='Выбираю получателя: '+payee.name+' ('+payee.id+')';
+       await submitChat(message,{listId:directory.listId,id:payee.id},chatId);
+     };
+   }
+   empty.textContent=list.childElementCount?'':query?'Совпадений нет.':'В справочнике пока нет получателей.';
+ }
+ search.oninput=filter;
+ search.onkeydown=event=>{if(event.key==='ArrowDown'){event.preventDefault();list.querySelector('button')?.focus()}};
+ filter();
+}
+form.onsubmit=event=>{event.preventDefault();return submitChat(input.value.trim())};
+async function submitChat(message,selection,sourceChat){
+ if(!message||navigating||preparing||sending.has(historyUI.id))return;
+ preparing=true;updateComposer();
+ let chatId;
+ try{chatId=await historyUI.ensure()}finally{preparing=false;updateComposer()}
+ if(!chatId || (selection && chatId!==sourceChat))return;
+ sending.add(chatId);updateComposer();if(!selection)input.value='';
+ document.querySelector('#intro').hidden=true;
+ add(log,'article',message).className='mine';
+ const line=add(log,'article','Готовлю ответ…');line.className='waiting';scroll();
+ const work=(async()=>{
+   try{
+     const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{})});
+     if(line.isConnected){
+       markdown(line,d.message||'');line.className='answer';renderActionLog(line,d.actionLog);
+       log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
+       if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
+       if(d.draft)card(d);else if(Array.isArray(d.drafts))d.drafts.forEach(draft=>card(draft));
+     }
+     if(d.draft||d.drafts)pendingChanged();
+     if(d.historySaved===false){
+       const warning=d.historyError==='archive_limit'
+         ?'Ответ не сохранён: достигнут предел истории чата.'
+         :'Ответ не сохранён: история временно недоступна.';
+       if(line.isConnected)notifyError(warning);
+       historyUI.failed(chatId,warning);
+     }
+     await historyUI.changed();
+   }catch(error){
+     line.classList.remove('waiting');line.textContent=error.message;renderActionLog(line,error.actionLog);
+     if(error.historySaved)await historyUI.changed();else historyUI.failed(chatId,error.message);
+     if(!selection && line.isConnected && historyUI.id===chatId && !input.value)input.value=message;
+   }finally{
+     sending.delete(chatId);updateComposer();
+     if(line.isConnected && !log.hidden){scroll();if(!document.querySelector('dialog[open]') && document.activeElement===document.body)input.focus()}
+   }
+ })();
+ historyUI.track(chatId,work);
+};
+document.querySelectorAll('#intro nav button').forEach(b=>b.onclick=()=>{input.value=b.textContent;form.requestSubmit()});
+
+document.querySelector('#incoming').onclick=event=>{
+ const trigger=event.currentTarget;
+ const existing=document.querySelector('#income-prompt');
+ if(existing){existing.querySelector('button:not(:disabled)')?.focus();return}
+ document.querySelector('#income-notice').hidden=true;
+ const box=add(document.body,'dialog','');
+ box.id='income-prompt';box.className='income-card';box.setAttribute('aria-labelledby','income-question');
+ add(box,'strong','Сгенерировать учебное поступление?').id='income-question';
+ const actions=add(box,'div','');actions.className='income-actions';
+ const yes=add(actions,'button','Сгенерировать'),no=add(actions,'button','Отклонить');
+ yes.dataset.action='generate';yes.disabled=true;
+ const status=add(box,'div','Подготавливаю…');status.setAttribute('role','status');
+ let ticket;
+ function close(){
+   const restore=box.contains(document.activeElement)||document.activeElement===document.body;
+   box.close();box.remove();
+   if(restore)(trigger.hidden?document.querySelector('[data-view][aria-current]'):trigger).focus();
+ }
+ no.onclick=close;
+ box.oncancel=e=>{e.preventDefault();if(!no.disabled)close()};
+ async function prepare(){
+   yes.disabled=true;status.textContent='Подготавливаю…';
+   try{
+     ({ticket}=await post({action:'prepareIncoming'}));
+     if(!box.isConnected)return;
+     yes.textContent='Сгенерировать';status.textContent='';
+   }catch(error){status.textContent=error.message;yes.textContent='Повторить подготовку'}
+   finally{yes.disabled=false}
+ }
+ yes.onclick=async()=>{
+   if(!ticket){await prepare();return}
+   if(yes.disabled)return;
+   yes.disabled=no.disabled=true;box.setAttribute('aria-busy','true');
+   try{
+     const result=await post({action:'incoming',ticket});
+     close();notifyIncome(result.receipt);
+   }catch(error){
+     status.textContent=error.message;
+     yes.textContent='Повторить зачисление';yes.disabled=no.disabled=false;yes.focus();
+   }finally{box.removeAttribute('aria-busy')}
+ };
+ box.showModal();no.focus();prepare();
+};
+
+installBalanceFloor(post);

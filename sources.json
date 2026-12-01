@@ -1,0 +1,13 @@
+{
+  "upstream": {
+    "vadarod-chat-hardened.tar.gz": {
+      "sha256": "b9986b81cd9356068d54c0613302e4b1e7ffac458166ab02bb5ea9bb4c3cd682",
+      "destination": "apps/bot"
+    },
+    "vadarod-bank-postgres-reviewed.tgz": {
+      "sha256": "59ed1592798767d755d46d4860ac122a6c66f9341b67290f2838cf05f19daded",
+      "destination": "apps/fresh-synthetic-bank"
+    }
+  },
+  "integrationChange": "Both vercel.json files add git.deploymentEnabled=false."
+}

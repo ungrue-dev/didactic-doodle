@@ -1,78 +1,14 @@
-# Сальдо
+# Vadarod local candidate
 
-«Сальдо» — прототип помощника бизнес-банка для ИП. В чате можно найти исходящий платёж, подготовить новый, повторить найденный и рассчитать остаток до конца месяца. В разделе «Документы» можно прочитать документ и подтвердить демо-подпись его конкретной версии.
+With Node 22 and Google Chrome installed, run `npm run verify`. Set CHROME_BIN to a Chromium executable when required. Set SCREENSHOT_DIR to save both desktop and mobile screenshots. The local verification uses synthetic data and a deterministic provider fixture. Bank and harness communicate over real loopback HTTP. Neither credentials nor hosted services are needed.
 
-## Запуск
+The tests check seeded history, exact balances, human confirmation and rejection, retry receipts, incoming credits, and the receipt drawer with default and reduced motion. Use npm start for a loopback UI without model access. Local ledger and sessions expire when the runner stops.
 
-Нужен Python 3.10+ с системной базой часовых поясов. Сервер, внутренний HTTP API и тесты используют стандартную библиотеку Python. Фронтенд работает без сборки.
+The bank project root is apps/fresh-synthetic-bank. For PostgreSQL integration instructions see its README and migration.sql. The hosted bank requires a shared transactional PostgreSQL service. The hosted harness requires protected human access and an authorized shared session store. See apps/bot/README.md. Keep automatic Git deployment disabled until storage, account allowance, private Git access, security review, and authenticated live smoke tests are verified.
 
-```sh
-python3 server.py
-```
+## Hosted setup after access and allowance are established
 
-Откройте `http://127.0.0.1:3000`. Переменные `HOST` и `PORT` задают адрес прослушивания. При первом открытии браузер получает отдельную демосессию. Баланс, платежи, документы, история чата и журнал сохраняются в SQLite в каталоге `.data/`. Путь можно изменить через `SALDO_DATA_DIR`.
-
-## Размещение на Vercel
-
-[Открыть демо](https://saldo-business-agent.vercel.app/) · [Встроенный модуль](https://saldo-business-agent.vercel.app/embed)
-
-Файл `vercel.json` направляет запросы страницы, встроенного модуля и API в Python-функцию `api/index.py`. Сборка публикует JavaScript, CSS и значок из `static/`. Конфигурация рассчитана на пресет Other и развёртывание из корня репозитория.
-
-Для хранения демосессий подключите к проекту приватное хранилище Vercel Blob. В текущем проекте создано хранилище `saldo-demo-sessions`. Vercel передаёт серверной функции `BLOB_READ_WRITE_TOKEN`. Сессия восстанавливается во временном каталоге на время запроса. При изменении функция сохраняет новую версию с проверкой ETag. Если две вкладки изменили одну версию одновременно, одна получает ошибку 409 и может обновить состояние. Ключ OpenRouter при наличии настраивается как секрет проекта.
-
-## OpenRouter
-
-Сервер принимает секрет `OPENROUTER_API_KEY` или `OPEN_ROUTER_API_KEY` (имя, используемое в текущем Vercel-проекте). Модель задаётся в [config/openrouter.json](config/openrouter.json) и переопределяется переменной `OPENROUTER_MODEL`. Выберите модель с поддержкой вызова инструментов. После изменения переменных Vercel требуется новый деплой.
-
-Для локального запуска через Bash скопируйте `.env.example` в `.env`, укажите ключ и выполните:
-
-```sh
-set -a
-source ./.env
-set +a
-python3 server.py
-```
-
-OpenRouter получает реплики текущего диалога и результаты инструментов по запросу модели. Каждая сумма в ответе инструмента передаётся модели в основных единицах с кодом валюты. Сумму нового платежа сервер переводит в копейки и проверяет по запросу пользователя. Модель может читать сведения о счёте, операциях и документах, запрашивать прогноз, уточнять параметры и предлагать черновик. Инструкции для модели находятся в [config/assistant.md](config/assistant.md). Чат сообщает о недоступности при сбое провайдера. Если ключ не задан, обзор счёта, просмотр и подписание документов, а также решение по открытому черновику продолжают работать.
-
-## Данные и сценарий демонстрации
-
-[Деморолик](demo/saldo-demo.mp4) показывает пример на исходных данных. [Макеты для Figma](design/README.md) иллюстрируют состояния интерфейса.
-
-Начальный бизнес-профиль берётся из [demo/catalog.json](demo/catalog.json). В каталоге задаются название компании, валюта с двумя десятичными разрядами, часовой пояс IANA, начальный баланс, контрагенты, история операций, график списаний и документы. Суммы задаются целыми числами в сотых долях валюты. Переменная `SALDO_CATALOG_PATH` выбирает другой JSON-файл. На Vercel файл должен входить в развёрнутую сборку. При создании сессии приложение фиксирует её профиль. Каждый пользователь видит историю, остатки и документы своей сессии.
-
-1. Попросите найти платёж контрагенту из выписки. Укажите имя или период в следующем сообщении. В ответе можно раскрыть данные найденной операции и источник.
-2. Попросите повторить показанный платёж. Сверьте получателя, счёт, назначение и сумму в карточке. Кнопка подтверждения или слово «Да» в контексте этого черновика исполнят демоплатёж. Отмена сохраняет баланс.
-3. Спросите, сколько останется после плановых списаний до конца месяца. Помощник получит текущий баланс и плановые обязательства сессии, объяснит допущения и покажет расчёт.
-4. В «Документах» откройте документ, прочитайте текст и подтвердите подпись его версии. Квитанция содержит время и SHA-256 текста. Повторный запрос возвращает ту же квитанцию.
-
-## Встраивание в СберБизнес
-
-Маршрут `/embed` предназначен для размещения внутри страницы банка. Он убирает дублирующую верхнюю панель. Для теста на одном origin его можно поместить в `iframe` сразу. Для размещения на другом origin укажите точный HTTPS origin хоста в `EMBED_PARENT_ORIGINS` и включите `COOKIE_SECURE=1`. Сервер добавит origin в `Content-Security-Policy: frame-ancestors` и выдаст cookie с атрибутами `Secure`, `HttpOnly`, `SameSite=None` и `Partitioned`. Приложение должно обслуживаться через HTTPS. Для наглядности ниже использованы домены-примеры.
-
-```sh
-EMBED_PARENT_ORIGINS=https://business.example.org COOKIE_SECURE=1 python3 server.py
-```
-
-```html
-<iframe src="https://saldo.example.org/embed" title="Сальдо — помощник бизнес-банка"
-        width="100%" height="900"></iframe>
-```
-
-Родительское приложение должно разрешить origin модуля в своей политике `frame-src`. В демо нет банковского SSO и вызовов промышленного API СберБизнеса. Прогноз, завершение платежа и подпись анимированы. Интерфейс учитывает системный режим уменьшенного движения.
-
-## Устройство
-
-- `server.py` обслуживает интерфейс и API сессии, сохраняет диалоги и сериализует параллельные действия в одной сессии. Браузер читает `GET /api/state` и вызывает `POST /api/chat`, `/api/decision` и `/api/sign`.
-- `dialogue.py` ведёт уточнения, передаёт модели описания доступных инструментов и результаты их вызовов. Модель формулирует ответ по этим результатам. Решение о платеже принимает отдельная ветка с проверкой явного ответа и ID черновика.
-- `bank_service.py` поднимает отдельный HTTP-сервис на loopback со случайным токеном процесса. При повторе платежа агент вызывает `/v1/accounts/snapshot`, `/v1/transactions/search` и `/v1/payment-drafts/create`. Последний вызов получает идентификатор, сумму и реквизиты найденной операции. После подтверждения вызывается `/v1/payment-drafts/decide`.
-- `bank.py` в одной транзакции SQLite фиксирует решение, новое списание и изменение баланса. Суммы хранятся в копейках. `documents.py` атомарно фиксирует версию, квитанцию и событие подписи.
-- `static/` содержит адаптивный интерфейс. Макет использует редактируемые компоненты [файла Figma](https://www.figma.com/design/1KHR2H0aVdJGp3lJYapptA).
-
-## Проверка
-
-```sh
-python3 -m unittest discover -s tests -v
-```
-
-Тесты поднимают сервисы на временных портах и временные базы SQLite. Вызовы модели в автоматических тестах эмулируются. Проверки охватывают уточнение контрагента, цепочку поиска и повтора, прогноз, отказ, двойное подтверждение, устаревшие черновики, изоляцию сессий, квитанцию подписи и ошибки внешнего сервиса.
+1. Use the private ungrue-dev/vadarod-hackathon repository and the two project roots above.
+2. Confirm existing no-extra-cost PostgreSQL capacity for both services, using separate least-privileged logins. Apply the supplied migration with a migration identity and grant the runtime identity the documented table permissions. Keep migrations separate from runtime startup.
+3. Configure the bank's BANK_DATABASE_URL, BANK_SERVICE_KEY and BANK_APPROVAL_KEY as managed server secrets. Configure the bot's BANK_URL with the exact HTTPS bank origin and APP_ORIGIN with the exact protected bot origin. Supply matching bank keys, separate SESSION_SECRET, and SESSION_DATABASE_URL for the restricted chat login after applying apps/bot/session-migration.sql. Provision OPENROUTER_API_KEY and ALLOWED_KEY_CAP_USD only under an established provider allowance. Use Vercel Authentication for the bot and verify its protection scope covers the deployed URL. Protect every sensitive banking route using its application credential.
+4. Check the exact Git revision, deploy each guarded project deliberately, and verify unauthenticated access denial and the synthetic approval flows on the hosted URLs before enabling access. Local verification does not exercise provider billing or production identity and routing.

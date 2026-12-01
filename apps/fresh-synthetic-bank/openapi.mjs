@@ -1,0 +1,35 @@
+import {writeFileSync} from 'node:fs'
+const object=(properties)=>({type:'object',required:Object.keys(properties),properties})
+const str={type:'string'}, amount={type:'integer',minimum:1,maximum:1000000000}
+const approval=object({approval:object({expires:{type:'integer',description:'Unix milliseconds; up to five minutes ahead'},signature:str})})
+const payment=object({accountId:{enum:['main','reserve','usd']},payeeId:str,currency:{enum:['BYN','USD']},amountMinor:amount})
+const replacement={...payment,additionalProperties:false}
+const paths={}
+for(const [method,path,summary,input] of [
+ ['post','sessions','Create session with service bearer'],
+ ['get','accounts','Read separate balances by account and currency'],['get','transactions','Read newest-first history'],['get','payees','Read synthetic counterparties'],
+ ['get','pending-drafts','List active unexpired drafts for the authenticated bank session'],
+ ['post','drafts','Create immutable payment terms',payment],['get','drafts/{id}','Read draft'],
+ ['post','drafts/{id}/replace','Replace a pending draft using the session proposal bearer',replacement],
+ ['post','drafts/{id}/confirm','Confirm and return receipt',approval],['post','drafts/{id}/cancel','Cancel pending draft'],
+ ['get','receipts/{id}','Read receipt'],['post','demo/incoming','Generate an explicitly approved synthetic deposit',approval]
+]){
+ const parameters=[]
+ if(path.includes('{id}'))parameters.push({name:'id',in:'path',required:true,schema:str})
+ if(input===approval || input===payment)parameters.push({name:'Idempotency-Key',in:'header',required:input===approval,schema:{type:'string',pattern:'^[A-Za-z0-9_-]{8,100}$'}})
+ if(path==='transactions')for(const [name,schema] of [['direction',{enum:['incoming','outgoing']}],['payeeId',str],['accountId',str]])parameters.push({name,in:'query',schema})
+ const op={summary,parameters,responses:{[method==='post' && ['sessions','drafts'].includes(path)?201:200]:{description:summary},default:{description:'JSON error code'}}}
+ if(input===payment)op.responses[200]={description:'Replay of the existing draft for the same optional Idempotency-Key'}
+ if(input===replacement)op.responses={200:{description:'Same replacement replay'},201:{description:'New pending draft'},409:{description:'Draft unavailable, replacement conflict or session draft limit'},default:{description:'JSON error code'}}
+ if(input)op.requestBody={required:true,content:{'application/json':{schema:input}}}
+ paths['/v1/'+path]={[method]:op}
+}
+const floorMinor={type:['integer','null'],minimum:0,maximum:Number.MAX_SAFE_INTEGER,description:'Minor units in the account currency. Null disables the warning.'}
+const floorList=object({accounts:{type:'array',items:object({id:str,name:str,currency:str,floorMinor})}})
+const floorResponse={description:'Current session account thresholds',content:{'application/json':{schema:floorList}}}
+paths['/v1/balance-floors']={
+ get:{summary:'Read thresholds for open accounts',responses:{200:floorResponse}},
+ post:{summary:'Set or clear a threshold with the proposal bearer',requestBody:{required:true,content:{'application/json':{schema:{...object({accountId:str,currency:str,floorMinor}),additionalProperties:false}}}},responses:{200:floorResponse,default:{description:'JSON error code'}}}
+}
+paths['/v1/drafts'].post.description='A pending draft may include balanceWarning with currency, feeMinor, projectedMinor and floorMinor when strictly below the threshold. Replacement and draft reads use the same calculation.'
+writeFileSync('openapi.json',JSON.stringify({openapi:'3.1.0',info:{title:'Synthetic ИП bank',version:'1.0.0'},components:{securitySchemes:{bearer:{type:'http',scheme:'bearer'}}},security:[{bearer:[]}],paths},null,2)+'\n')

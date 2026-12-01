@@ -1,0 +1,17 @@
+{
+  "outputDirectory": "public",
+  "rewrites": [
+    {
+      "source": "/v1/:path*",
+      "destination": "/api/bank"
+    }
+  ],
+  "functions": {
+    "api/bank.mjs": {
+      "maxDuration": 15
+    }
+  },
+  "git": {
+    "deploymentEnabled": false
+  }
+}

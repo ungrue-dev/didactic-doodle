@@ -1,0 +1,582 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Synthetic ИП bank",
+    "version": "1.0.0"
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "paths": {
+    "/v1/sessions": {
+      "post": {
+        "summary": "Create session with service bearer",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Create session with service bearer"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        }
+      }
+    },
+    "/v1/accounts": {
+      "get": {
+        "summary": "Read separate balances by account and currency",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Read separate balances by account and currency"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        }
+      }
+    },
+    "/v1/transactions": {
+      "get": {
+        "summary": "Read newest-first history",
+        "parameters": [
+          {
+            "name": "direction",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "incoming",
+                "outgoing"
+              ]
+            }
+          },
+          {
+            "name": "payeeId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "accountId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read newest-first history"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        }
+      }
+    },
+    "/v1/payees": {
+      "get": {
+        "summary": "Read synthetic counterparties",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Read synthetic counterparties"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        }
+      }
+    },
+    "/v1/pending-drafts": {
+      "get": {
+        "summary": "List active unexpired drafts for the authenticated bank session",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "List active unexpired drafts for the authenticated bank session"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        }
+      }
+    },
+    "/v1/drafts": {
+      "post": {
+        "summary": "Create immutable payment terms",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,100}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replay of the existing draft for the same optional Idempotency-Key"
+          },
+          "201": {
+            "description": "Create immutable payment terms"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "accountId",
+                  "payeeId",
+                  "currency",
+                  "amountMinor"
+                ],
+                "properties": {
+                  "accountId": {
+                    "enum": [
+                      "main",
+                      "reserve",
+                      "usd"
+                    ]
+                  },
+                  "payeeId": {
+                    "type": "string"
+                  },
+                  "currency": {
+                    "enum": [
+                      "BYN",
+                      "USD"
+                    ]
+                  },
+                  "amountMinor": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "A pending draft may include balanceWarning with currency, feeMinor, projectedMinor and floorMinor when strictly below the threshold. Replacement and draft reads use the same calculation."
+      }
+    },
+    "/v1/drafts/{id}": {
+      "get": {
+        "summary": "Read draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read draft"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        }
+      }
+    },
+    "/v1/drafts/{id}/replace": {
+      "post": {
+        "summary": "Replace a pending draft using the session proposal bearer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Same replacement replay"
+          },
+          "201": {
+            "description": "New pending draft"
+          },
+          "409": {
+            "description": "Draft unavailable, replacement conflict or session draft limit"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "accountId",
+                  "payeeId",
+                  "currency",
+                  "amountMinor"
+                ],
+                "properties": {
+                  "accountId": {
+                    "enum": [
+                      "main",
+                      "reserve",
+                      "usd"
+                    ]
+                  },
+                  "payeeId": {
+                    "type": "string"
+                  },
+                  "currency": {
+                    "enum": [
+                      "BYN",
+                      "USD"
+                    ]
+                  },
+                  "amountMinor": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/drafts/{id}/confirm": {
+      "post": {
+        "summary": "Confirm and return receipt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,100}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Confirm and return receipt"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "approval"
+                ],
+                "properties": {
+                  "approval": {
+                    "type": "object",
+                    "required": [
+                      "expires",
+                      "signature"
+                    ],
+                    "properties": {
+                      "expires": {
+                        "type": "integer",
+                        "description": "Unix milliseconds; up to five minutes ahead"
+                      },
+                      "signature": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/drafts/{id}/cancel": {
+      "post": {
+        "summary": "Cancel pending draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancel pending draft"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        }
+      }
+    },
+    "/v1/receipts/{id}": {
+      "get": {
+        "summary": "Read receipt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read receipt"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        }
+      }
+    },
+    "/v1/demo/incoming": {
+      "post": {
+        "summary": "Generate an explicitly approved synthetic deposit",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,100}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Generate an explicitly approved synthetic deposit"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "approval"
+                ],
+                "properties": {
+                  "approval": {
+                    "type": "object",
+                    "required": [
+                      "expires",
+                      "signature"
+                    ],
+                    "properties": {
+                      "expires": {
+                        "type": "integer",
+                        "description": "Unix milliseconds; up to five minutes ahead"
+                      },
+                      "signature": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/balance-floors": {
+      "get": {
+        "summary": "Read thresholds for open accounts",
+        "responses": {
+          "200": {
+            "description": "Current session account thresholds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "accounts"
+                  ],
+                  "properties": {
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name",
+                          "currency",
+                          "floorMinor"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "floorMinor": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 9007199254740991,
+                            "description": "Minor units in the account currency. Null disables the warning."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Set or clear a threshold with the proposal bearer",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "accountId",
+                  "currency",
+                  "floorMinor"
+                ],
+                "properties": {
+                  "accountId": {
+                    "type": "string"
+                  },
+                  "currency": {
+                    "type": "string"
+                  },
+                  "floorMinor": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "Minor units in the account currency. Null disables the warning."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current session account thresholds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "accounts"
+                  ],
+                  "properties": {
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name",
+                          "currency",
+                          "floorMinor"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "floorMinor": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 9007199254740991,
+                            "description": "Minor units in the account currency. Null disables the warning."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        }
+      }
+    }
+  }
+}

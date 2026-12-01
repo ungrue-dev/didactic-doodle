@@ -1,0 +1,208 @@
+/* Onest by Dmitri Voloshin and Andrey Kudryavtsev; SIL OFL 1.1.
+   Unmodified WOFF2 subsets from @fontsource-variable/onest 5.3.1.
+   Source: https://github.com/simpals/onest · License: /fonts/OFL.txt */
+@font-face {
+  font-family: Onest;
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/onest-cyrillic.woff2') format('woff2');
+  unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;
+}
+@font-face {
+  font-family: Onest;
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/onest-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+*{box-sizing:border-box}body{margin:0;color:#241e2b;background:#faf8f5;font:16px/1.55 Onest,system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}small{color:#756770}main{flex:1;overflow:auto;padding:32px max(18px,calc((100vw - 720px)/2))}#intro{margin-top:8vh}h1{font:normal clamp(42px,7vw,76px)/1.05 Onest,system-ui,sans-serif;margin:.25em 0}nav{display:flex;gap:8px;flex-wrap:wrap}button{cursor:pointer;background:white;color:inherit;border:1px solid #c9bdc2;border-radius:14px;padding:10px 16px;font:inherit}button:disabled{opacity:.5}article{white-space:pre-wrap;overflow-wrap:anywhere;margin:16px 0}.mine{background:#f1e6eb;border-radius:16px;padding:12px 16px;margin-left:auto;width:fit-content}aside{background:white;border:1px solid #c9bdc2;border-radius:16px;padding:16px}aside button:is([data-action=confirm],[data-action=generate]),form button{background:#891044;color:white}footer{background:#faf8f5;width:min(100%,756px);margin:auto;padding:12px 18px;text-align:center}form{border:1px solid #b9aeb4;background:white;border-radius:18px;padding:9px}form label{position:absolute;clip-path:inset(50%)}form div{display:flex}input{border:0;flex:1;min-width:0;font:inherit;padding:8px}footer small{font-size:12px}
+
+body{color:#12131d;background:#f0f1f3}footer{background:#f0f1f3}.mine{background:#ffd8e6}aside button:is([data-action=confirm],[data-action=generate]),form button{background:#d80957}button:focus-visible,input:focus-visible{outline:3px solid #de769d}aside button{margin:12px 8px 0 0}dialog{position:fixed;inset:0 0 0 auto;margin:0;width:min(420px,100vw);height:100dvh;max-height:none;max-width:none;border:0;padding:32px;color:#12131d}dialog::backdrop{background:#12131d55}@media(max-width:480px){dialog{width:100vw}}
+
+[hidden]{display:none!important}#log{border:0;background:transparent;box-shadow:none}#log article:not(.mine){white-space:normal}#log article p{margin:.5em 0}#activity ul{list-style:none;padding:0}#activity li{padding:12px 0;border-bottom:1px solid #ccc}#activity li small{display:block}#activity h1{font:600 clamp(28px,5vw,40px)/1.2 Onest,system-ui,sans-serif}button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #d80957;outline-offset:2px}@media(max-width:640px){main{padding-top:16px}}
+
+#msg:focus-visible{outline:none}
+footer form:has(#msg:focus-visible){border-color:#686b77}
+
+/* Timing adapted from Figma's Components companion (CC BY 4.0):
+   https://www.figma.com/community/file/1627053215388532830
+   https://creativecommons.org/licenses/by/4.0/
+   The 150ms ease-in-out button transition becomes a 6px message/card entrance.
+   Receipts travel 18px from their opening edge over 220ms. */
+:root{--motion-quick:150ms;--motion-panel:220ms;--motion-ease:cubic-bezier(.2,.75,.23,1)}
+#log .mine:not(.archived),#log .answer,#log aside{animation:message-arrival var(--motion-quick) var(--motion-ease)}
+dialog[open]{--receipt-x:18px;--receipt-y:0px;animation:appear var(--motion-panel) var(--motion-ease)}
+@media(max-width:480px){dialog[open]{--receipt-x:0px;--receipt-y:18px}}
+@keyframes message-arrival {
+  from { opacity: .65; transform: translateY(6px); }
+}
+@keyframes appear {
+  from { opacity: .65; transform: translate(var(--receipt-x), var(--receipt-y)); }
+}
+
+.draft-editor form{border:0;padding:0}
+.draft-editor label{position:static;clip-path:none;display:grid;gap:4px;margin:16px 0}
+.draft-editor select,.draft-editor input{min-width:0;width:100%;padding:10px;border:1px solid #b9aeb4;border-radius:8px;font:inherit;background:white;color:inherit}
+.draft-editor button{margin:4px}
+.draft-editor button[type=button]{background:white;color:inherit}
+
+.income-card{display:grid;gap:14px}
+.income-card [role=status]:empty{display:none}
+.income-actions{display:flex;flex-wrap:wrap;gap:8px}
+.income-actions button{margin:0;min-height:44px}
+@media(max-width:480px){.income-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(9em,100%),1fr))}}
+.income-actions button{transition:transform var(--motion-quick) var(--motion-ease)}
+.income-actions button:active:not(:disabled){transform:translateY(1px)}
+
+aside,dialog,#activity{font-variant-numeric:tabular-nums}
+
+body{--rail:clamp(200px,20vw,272px);padding-inline-start:var(--rail)}
+#rail-slot{position:fixed;inset:0 auto 0 0;width:var(--rail);background:#e9eaed;border-right:1px solid #d9dadf}
+#threads{height:100%;display:flex;flex-flow:column nowrap;align-items:stretch;gap:6px;padding:20px 14px;overflow:auto}
+#threads button{text-align:left}
+#new-chat{font-weight:600}
+#threads h2{margin:22px 8px 4px;font-size:13px;color:#585964}
+#thread-list{display:grid;gap:2px}
+#thread-list button{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:transparent;border:0;border-radius:8px}
+#thread-list [aria-current]{background:white;color:#9d1249}
+#thread-status{margin:6px 8px;font-size:14px;overflow-wrap:anywhere}
+#thread-status:empty,#drawer-open,#drawer-close{display:none}
+main{padding-inline:max(18px,calc((100vw - var(--rail) - 720px)/2))}
+@media(max-width:800px){
+ body{--rail:0px}
+ #rail-slot{display:none}
+ #drawer-open,#drawer-close{display:block}
+ dialog.thread-drawer{inset:0 auto 0 0;width:min(310px,90vw);padding:0;background:#e9eaed;animation:none}
+ #drawer-close{align-self:flex-end;background:transparent;border:0}
+}
+
+header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: clamp(16px, 2.4vw, 36px);
+  padding: 12px clamp(18px, 3vw, 44px);
+  border-bottom: 1px solid #d9dadf;
+}
+.header-brand { display: grid; gap: 3px; flex: none }
+.header-brand strong { color: #12131d; font-size: 23px; line-height: 1; font-weight: 650; letter-spacing: -.045em }
+.header-brand span { color: #585964; font-size: 12px; line-height: 1.2 }
+header nav { display: flex; align-items: center; gap: 2px; flex-wrap: nowrap }
+header button { font-size: 14px; line-height: 1.25; white-space: nowrap }
+header nav button, header #drawer-open {
+  color: #51525c;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  padding: 9px 10px;
+}
+header nav button[aria-current="page"] { background: #f6e3eb; color: #801039; font-weight: 600 }
+header nav button:hover, header #drawer-open:hover { background: #e5e5e9 }
+header #incoming { margin-inline-start: auto; padding: 7px 12px; background: transparent; border: 1px solid #c5c5ce; border-radius: 8px }
+header #incoming:hover { background: white }
+header button:focus-visible { outline: 2px solid #a30744; outline-offset: 2px }
+@media (max-width: 900px) {
+  header { gap: 12px; padding-inline: 16px }
+  header nav button { padding-inline: 8px }
+}
+@media (max-width: 640px) {
+  header { display: grid; grid-template-columns: auto 1fr auto; gap: 5px 8px; padding: 8px 12px 5px }
+  header #drawer-open { padding-inline: 6px; min-height: 44px }
+  .header-brand strong { font-size: 20px }
+  .header-brand span { font-size: 11px }
+  header #incoming { grid-column: 3; grid-row: 1; font-size: 12px; padding: 7px 9px }
+  header nav { grid-column: 1 / -1; grid-row: 2; gap: 3px }
+  header nav button { flex: auto; min-height: 44px; padding: 6px; font-size: 13px }
+}
+
+#income-notice{position:fixed;z-index:2;inset:76px 16px auto auto;width:min(340px,calc(100% - 32px));padding:16px 18px;color:#12131d;background:white;border:1px solid #d9dadf;border-inline-start:3px solid #d80957;border-radius:12px;box-shadow:0 6px 24px #12131d16}
+#income-notice strong{font-size:22px;font-variant-numeric:tabular-nums}
+#income-notice p{margin:2px 0 10px}
+#income-notice div{display:flex;flex-wrap:wrap;gap:8px}
+#income-notice button{padding:6px 9px;font-size:14px}
+#income-dismiss{border-color:transparent}
+#income-announcement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:640px){#income-notice{inset:8px 8px auto auto;width:min(340px,calc(100% - 16px))}#income-notice button{min-height:44px}}
+.income-mark{position:absolute;right:16px;top:16px;color:#a30744}
+#income-notice strong,#income-notice p{display:block;padding-inline-end:40px}
+#income-notice{animation:income-arrival 440ms cubic-bezier(.16,1,.3,1) both}
+.income-mark circle,.income-mark path{stroke-dasharray:1;animation:income-stroke 300ms ease-in-out 60ms both}
+.income-mark path{animation-duration:190ms;animation-delay:270ms}
+#income-amount{animation:income-detail 280ms ease-out 100ms both}
+#income-notice div{animation:income-detail 230ms ease-out 190ms both}
+@keyframes income-arrival{from{opacity:.2;transform:translateY(18px)}to{opacity:1;transform:translateY(0)}}
+@keyframes income-stroke{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes income-detail{from{opacity:.45;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+
+header nav button,#thread-list button{transition:background-color var(--motion-quick),color var(--motion-quick)}
+#rail-slot{animation:rail-entry var(--motion-panel) var(--motion-ease)}
+dialog.thread-drawer[open]{animation:rail-entry var(--motion-panel) var(--motion-ease)}
+@keyframes rail-entry{from{opacity:.65;transform:translateX(-12px)}}
+#activity>ul,.draft-editor form{animation:message-arrival var(--motion-quick) var(--motion-ease)}
+.waiting::after{content:'';display:inline-block;width:5px;height:5px;margin-inline-start:6px;border-radius:50%;background:#a30744;vertical-align:middle;animation:activity-breathe 1s ease-in-out infinite alternate}
+@keyframes activity-breathe{from{opacity:.4;transform:scale(.8)}to{opacity:.9;transform:scale(1)}}
+
+#income-prompt[open]{position:fixed;inset:0;margin:auto;height:fit-content;width:min(355px,calc(100% - 32px));padding:16px 18px;background:white;border:1px solid #d9dadf;border-inline-start:3px solid #d80957;border-radius:12px;box-shadow:0 6px 24px #12131d16;animation:message-arrival var(--motion-quick) var(--motion-ease)}
+#income-prompt [data-action=generate]{background:#ba104a;color:white}
+header nav button:is([data-view=transactions],[data-view=receipts],[data-view=pending]),#activity .activity-text{background:transparent;border:0;border-radius:0;text-underline-offset:4px}
+header nav button:is([data-view=transactions],[data-view=receipts],[data-view=pending])[aria-current],header nav button:is([data-view=transactions],[data-view=receipts],[data-view=pending]):hover,#activity .activity-text:hover{text-decoration:underline}
+#activity .activity-text{display:block;min-height:36px;padding:4px 0;font:inherit;font-weight:550;text-align:start;color:#292631;text-decoration:underline;text-decoration-color:#b5a8ad}
+@media(max-width:640px){#activity .activity-text{min-height:44px}}
+
+/* Business workspace */
+body{--line:#dce5df;--deep:#123a36;--green:#187653;--muted:#587068;color:#172f29;background:#f5f7f6}
+#rail-slot,dialog.thread-drawer{background:#fafcfb;border-color:var(--line)}
+.rail-brand{display:flex;align-items:center;gap:10px;margin:0 0 24px;font-size:20px;font-weight:720;letter-spacing:-.8px}
+.rail-brand span{display:grid;place-items:center;background:var(--deep);color:#d3fa87;width:36px;height:36px;border-radius:10px}
+header{background:white;border-bottom:1px solid var(--line)}
+header nav button[data-view=chat][aria-current=page],#thread-list button[aria-current=page]{background:#e4efe6;color:#145a42}
+header #incoming,#new-chat{color:#145a42;border-color:var(--line);background:white}
+main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(320px,1fr);gap:20px;padding:clamp(16px,2.4vw,40px);align-items:start;min-height:0}
+.overview h1{font-size:clamp(27px,2.8vw,42px);font-weight:650;letter-spacing:-.055em;margin:0 0 20px}
+.overview-hero{background:var(--deep);color:#fff;border-radius:18px;padding:clamp(20px,3vw,42px)}
+.overview-hero small{color:#d3fa87;letter-spacing:.09em;font-size:11px;font-weight:650}
+.overview-hero h2{font-size:clamp(28px,3vw,44px);line-height:1.1;letter-spacing:-.055em;margin:24px 0 12px}
+.overview-hero p{max-width:32ch;color:#dfede4;margin:0}
+.assistant-pane,#activity{min-width:0;border:1px solid var(--line);border-radius:17px;background:white;padding:18px}
+.assistant-pane{display:flex;flex-direction:column;max-height:100%;min-height:min(360px,100%)}
+.assistant-title{font-size:18px;letter-spacing:-.035em;margin:0;padding:0 0 14px;border-bottom:1px solid var(--line)}
+#intro{margin:0}#intro h3{font-size:18px;margin:24px 0 12px}
+#intro button{padding:8px 12px;border-color:var(--line);border-radius:9px;font-size:14px}
+#log{min-height:0;overflow:auto}.mine{background:#e8f3e9}
+.assistant-pane footer{width:100%;margin:auto 0 0;padding:15px 0 0;background:white}
+.assistant-pane form{border-color:var(--line);border-radius:12px}
+footer form button,aside button[data-action=confirm],#income-prompt [data-action=generate]{background:var(--green);color:white}
+main:has(#activity:not([hidden])){display:block}main:has(#activity:not([hidden])) :is(.overview,.assistant-pane){display:none}
+#activity{max-width:960px;margin:auto}
+@media(max-width:1000px){main{grid-template-columns:minmax(0,1fr) minmax(300px,1.1fr)}}
+@media(max-width:800px){main{display:flex;flex-direction:column;align-items:stretch;gap:14px;padding:14px}.overview h1{font-size:25px;margin-bottom:12px}.overview-hero{padding:16px 20px}.overview-hero h2{margin:8px 0;font-size:27px}.assistant-pane{flex:1;min-height:0}main:has(#intro[hidden]) .overview{display:none}}
+
+.payee-directory { max-width:32rem; margin-top:.75rem; }
+.payee-directory label { display:grid; gap:.35rem; }
+.payee-directory input,.payee-directory button { width:100%; min-height:44px; box-sizing:border-box; padding:.5rem .75rem; border:1px solid currentColor; border-radius:.5rem; color:inherit; background:transparent; font:inherit; }
+.payee-directory ul { display:grid; gap:.3rem; max-height:16rem; overflow:auto; list-style:none; padding:0; margin:.5rem 0; }
+.payee-directory button { text-align:left; overflow-wrap:anywhere; cursor:pointer; }
+.payee-directory :focus-visible { outline:2px solid currentColor; outline-offset:-3px; }
+.payee-directory p:empty { display:none; }
+
+#intro{min-height:0;overflow:auto}
+#intro h3{margin:16px 0 2px}
+#intro p{margin:0 0 10px;font-size:14px;color:var(--muted)}
+#intro nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:4px 8px}
+#intro button{text-align:start;line-height:1.3;padding:6px 8px;background:#fafcfb;color:#145a42;min-height:44px}
+#intro button:hover{background:#e4efe6}
+
+#balance-floor{margin:6px 0;font-size:.875rem}
+#balance-floor summary{cursor:pointer}
+#balance-floor section{display:grid;gap:.4rem;padding:.5rem;max-width:28rem}
+#balance-floor label{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+#balance-floor :is(select,input){min-width:0;max-width:55%;font:inherit}
+#balance-floor button{justify-self:start}
+.balance-floor-warning{padding:.5rem .75rem;border-left:3px solid #976100;background:#fff5da;color:#553800}
+
+.promised-incoming{background:#f3f4f5;color:#202326;padding:1.25rem;border-radius:1rem}.promised-incoming article{margin-block:1rem;padding-block:.75rem;border-top:1px solid #c7cbd0}.promised-incoming form,.promised-incoming label{display:grid;gap:.4rem}.promised-incoming form{max-width:28rem}.promised-incoming button,.promised-incoming select{margin:.25rem;max-width:100%}
+@media(max-width:640px){header nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:801px) and (max-width:1170px){header{flex-wrap:wrap}}
+#activity .pending-source{color:var(--green)}

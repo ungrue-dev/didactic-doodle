@@ -1,2 +1,0 @@
-# Used by the Vercel Functions adapter with an OIDC-connected private Blob store.
-vercel-oidc==0.12.0
