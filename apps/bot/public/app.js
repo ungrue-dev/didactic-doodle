@@ -11,17 +11,37 @@ if (/^\/embed\/?$/.test(location.pathname)) document.body.classList.add('embedde
 const log=document.querySelector('#log'),form=document.querySelector('form'),input=document.querySelector('#msg');
 const add=(parent,tag,value)=>{const e=document.createElement(tag);e.textContent=value;parent.append(e);return e};
 const scroll=()=>log.lastElementChild?.scrollIntoView({block:'end'});
-// Both entry points may create the first session. Dispatch them in order so
-// the second request carries the cookie installed by the first response.
-let sessionRequest=Promise.resolve();
-function post(body){
+// A short bank read installs the session cookie before the first model call.
+// Replies in different conversations can then finish independently.
+let sessionRequest=Promise.resolve(),bankReady=false,bootstrap;
+async function post(body){
+ if(body.action==='chat'){
+   await sessionRequest;
+   if(!bankReady){
+     bootstrap??=post({action:'getFloors'}).finally(()=>{bootstrap=undefined});
+     await bootstrap;
+   }
+   return sendRequest(body);
+ }
  if(body.action==='newChat' && historyUI?.id)return sendRequest(body);
- if(!['chat','prepareIncoming','newChat','getFloors','getOverview'].includes(body.action))return sendRequest(body);
+ if(!['prepareIncoming','newChat','getFloors','getOverview'].includes(body.action))return sendRequest(body);
  const result=sessionRequest.then(()=>sendRequest(body));
- sessionRequest=result.catch(()=>{});
+ sessionRequest=result.then(()=>{if(body.action!=='newChat')bankReady=true},()=>{});
  return result;
 }
-async function sendRequest(body){const r=await fetch('/api/chat',{...(body.action==='chat'?{signal:AbortSignal.timeout(60000)}:{}),method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Сервис недоступен.'),{code:d.code,status:r.status,actionLog:d.actionLog,historySaved:d.historySaved});return d}
+async function sendRequest(body){
+ let response,data;
+ try{
+   response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   data=await response.json();
+ }catch(error){
+   if(error instanceof SyntaxError)throw Error('Сервис вернул нечитаемый ответ.');
+   if(error instanceof TypeError)throw Error('Связь с сервисом прервалась. Проверьте историю чата.');
+   throw error;
+ }
+ if(!response.ok)throw Object.assign(Error(data.error||'Сервис недоступен.'),{code:data.code,status:response.status,actionLog:data.actionLog,historySaved:data.historySaved});
+ return data;
+}
 const fields={totalMinor:'Всего к списанию',expiresAt:'Действителен до',accountName:'Название счёта',payeeName:'Получатель',balanceAfterMinor:'Остаток',transaction:'Операция',draftId:'Черновик',at:'Время',direction:'Направление',eventKey:'Номер события',id:'Номер',accountId:'Счёт',payeeId:'Код получателя',amountMinor:'Сумма',currency:'Валюта',status:'Статус',feeMinor:'Комиссия'};
 function show(parent,obj){
  const states={pending:'На проверке',cancelled:'Отклонён',confirmed:'Подтверждён',incoming:'Поступление',outgoing:'Списание'};
@@ -382,7 +402,7 @@ async function submitChat(message,selection,sourceChat){
  sending.add(chatId);updateComposer();if(!selection)input.value='';
  document.querySelector('#intro').hidden=true;
  add(log,'article',message).className='mine';
- const line=add(log,'article','Готовлю ответ…');line.className='waiting';scroll();
+ const line=add(log,'article','Помощник готовит ответ…');line.className='waiting';line.setAttribute('role','status');scroll();
  const work=(async()=>{
    try{
      const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{})});

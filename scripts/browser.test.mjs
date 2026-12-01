@@ -259,17 +259,24 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     document.querySelector('#msg').value='баланс';document.querySelector('form').requestSubmit();
     document.querySelector('form').requestSubmit();true`);
   await waitFor('blankActions.includes("chat") && !document.querySelector("form button").disabled');
-  assert.deepEqual(await evaluate('blankActions'),['chat']);
+  assert.deepEqual(await evaluate('blankActions.filter(action=>action!=="getFloors")'),['chat']);
   assert.equal(await evaluate('document.querySelector("#msg").value'),'баланс');
-  await evaluate(`window.browserDeadlineMs=0;
-    const realTimeout=AbortSignal.timeout.bind(AbortSignal);
-    AbortSignal.timeout=ms=>{window.browserDeadlineMs=ms;return realTimeout(20)};
-    window.fetch=(url,init)=>new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(init.signal.reason),{once:true}));
+  await evaluate(`window.slowRequests=0;window.sentSignal=null;
+    window.fetch=(url,init)=>{
+      if(url!=='/api/chat' || JSON.parse(init.body).action!=='chat')return defaultFetch(url,init);
+      window.slowRequests++;window.sentSignal=Boolean(init.signal);
+      return new Promise(resolve=>{window.finishSlowReply=()=>resolve(Response.json({source:'model',message:'Ответ получен.'}))})
+    };
     document.querySelector('form').requestSubmit();true`);
-  await waitFor('browserDeadlineMs && !document.querySelector("form button").disabled');
-  assert.equal(await evaluate('browserDeadlineMs'),60000);
-  assert.equal(await evaluate('document.querySelector("#msg").value'),'баланс');
-  await evaluate('AbortSignal.timeout=realTimeout;window.fetch=defaultFetch;true');
+  await waitFor('slowRequests===1 && document.querySelector("#log .waiting")');
+  assert.equal(await evaluate('sentSignal'),false);
+  assert.equal(await evaluate('document.querySelector("#log .waiting").getAttribute("role")'),'status');
+  assert.equal(await evaluate('document.querySelector("form button").disabled'),true);
+  await evaluate('document.querySelector("form").requestSubmit();finishSlowReply();true');
+  await waitFor('!document.querySelector("form button").disabled && document.querySelector("#log .answer:last-child")');
+  assert.equal(await evaluate('slowRequests'),1);
+  assert.equal(await evaluate('document.querySelector("#log article:last-child").textContent'),'Ответ получен.');
+  await evaluate('window.fetch=defaultFetch;true');
   await openThreads();
   await clickControl('.archive-new');
   await waitFor('!document.querySelector("#intro").hidden && location.hash==="#chat" && !document.querySelector("#log article")');
