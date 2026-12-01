@@ -8,12 +8,13 @@ const deepseek = 'deepseek/deepseek-v4-flash-0731';
 const id = {type:'string', pattern:'^[a-zA-Z0-9_-]{1,80}$'};
 const accountId={type:'string',enum:['main','reserve','usd','archive']};
 const proposal = {accountId,payeeId:id,amountMinor:{type:'integer',minimum:1,maximum:1000000000},currency:{type:'string',enum:['BYN','USD']}};
-const specs = {collect:{mode:{type:"string",enum:["start","update"]}},accounts:{},transactions:{accountId},payees:{},status:{draftId:id},propose:proposal};
-const descriptions={collect:'Проверить поля текущего поручения по словам пользователя. start начинает новое поручение, update дополняет активное. Не создаёт черновик.',accounts:'Прочитать счета, валюты и остатки.',transactions:'Прочитать историю операций, при необходимости по счёту.',payees:'Прочитать справочник доступных получателей.',status:'Проверить фактическое состояние указанного черновика.',propose:'Только по просьбе подготовить новый перевод. Указать проверяемые условия и сумму в сотых долях валюты. Создаёт черновик для проверки человеком.'};
+const specs = {suggestPayees:{ids:{type:'array',items:id,minItems:1,maxItems:5,uniqueItems:true}},collect:{mode:{type:"string",enum:["start","update"]}},accounts:{},transactions:{accountId},payees:{},status:{draftId:id},propose:proposal};
+const descriptions={suggestPayees:'Показать варианты, когда нужен выбор получателя. Передай до пяти ID из справочника, затем задай вопрос.',collect:'Проверить поля текущего поручения по словам пользователя. start начинает новое поручение, update дополняет активное. Не создаёт черновик.',accounts:'Прочитать счета, валюты и остатки.',transactions:'Прочитать историю операций, при необходимости по счёту.',payees:'Прочитать справочник доступных получателей.',status:'Проверить фактическое состояние указанного черновика.',propose:'Только по просьбе подготовить новый перевод. Указать проверяемые условия и сумму в сотых долях валюты. Создаёт черновик для проверки человеком.'};
 const tools = Object.entries(specs).map(([name,properties])=>({type:'function',function:{name,description:descriptions[name],parameters:{type:'object',properties,required:name==='transactions'?[]:Object.keys(properties),additionalProperties:false}}}));
 function check(ok){if(!ok)throw Error('invalid')}
 function validate(name,args){
  check(Object.hasOwn(specs,name)&&args&&typeof args==='object'&&!Array.isArray(args));
+ if(name==='suggestPayees'){check(exactFields(args,['ids']) && Array.isArray(args.ids) && args.ids.length>=1 && args.ids.length<=5 && new Set(args.ids).size===args.ids.length && args.ids.every(x=>typeof x==='string' && new RegExp(id.pattern).test(x)));return}
  const fields=specs[name];if(name==='transactions' && !Object.keys(args).length)return;check(Object.keys(args).length===Object.keys(fields).length);
  for(const [k,r] of Object.entries(fields)){const x=args[k];check(r.pattern?typeof x==='string'&&new RegExp(r.pattern).test(x):r.enum?r.enum.includes(x):Number.isSafeInteger(x)&&x>=r.minimum&&x<=r.maximum)}
 }
@@ -340,7 +341,7 @@ export function makeHandler(env=process.env, request=fetch){
  const ordinal=recipientReference(body.message);
  const target=session.listedUntil>Date.now()?session.recipients?.[ordinal]:undefined;
  const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Если условий недостаточно, спроси только о недостающем. Используй только справочник и не запрашивай реквизиты. Явное поручение с полными условиями — propose, до трёх отдельных черновиков. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики.'},...conversation,{role:'system',content:JSON.stringify({verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
- let collectedThisTurn=false, cards=[], sealed=false;
+ let collectedThisTurn=false, cards=[], sealed=false, choices=[];
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
  const providerFailure=(code,error)=>cards.length?send(200,{...cardData(),code,message:error}):send(503,{code,error});
  const feedback=(calls,result)=>{for(const c of calls)messages.push({role:'tool',tool_call_id:c.id,content:JSON.stringify(result)})};
@@ -375,7 +376,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  if(!m.tool_calls?.length){
    if(!m.content?.trim())return providerFailure('model_malformed',completionErrors.malformed);
-   return send(200,{message:m.content.slice(0,2400),...cardData()});
+   return send(200,{message:m.content.slice(0,2400),...cardData(),...(choices.length && !cards.length?{counterpartyChoices:choices}:{})});
  }
  check(!sealed && round<4);
  check(m.tool_calls.length<=3);messages.push(m);
@@ -384,6 +385,14 @@ export function makeHandler(env=process.env, request=fetch){
    validate(name,args);
    return {name,args,id:call.id};
  });
+ if(calls.some(c=>c.name==='suggestPayees')){
+   choices=[];
+   if(calls.length!==1){feedback(calls,{validation:'suggest_separately'});continue}
+   const {payees}=await bank('payees');
+   const selected=calls[0].args.ids.map(id=>payees.find(row=>row.id===id));
+   if(selected.every(row=>row && typeof row.name==='string' && row.name.length>0 && row.name.length<=100))choices=selected.map(({id,name})=>({id,name}));
+   feedback(calls,{counterpartyChoices:choices});continue;
+ }
  if(calls.some(c=>c.name==='collect')){
    if(calls.length!==1){feedback(calls,{validation:'collect_separately'});continue}
    const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
