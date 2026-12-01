@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {bank} from '../fresh-synthetic-bank/bank.mjs';
-import {prepareDestinationProposal as prepare, validateDestinationTool as validate} from './review-destinations.js';
+import {prepareDestinationProposal as prepare, validateDestinationTool as validate,isDestinationChoiceReply} from './review-destinations.js';
 
 test('proposed screens resolve against the exact session without bank decisions',async t=>{
   const serviceKey=randomBytes(32).toString('hex'),approvalKey=randomBytes(32).toString('hex');
@@ -26,11 +26,29 @@ test('proposed screens resolve against the exact session without bank decisions'
     assert.equal((await a('document','Открой активный документ')).status,'clarify');
     const offer=await a('document','Открой документы');
     assert(offer.choices.length>=2);
+    const prior={kind:'document',ids:offer.choices.map(row=>row.id)};
+    for(const text of ['второй','вариант 2','смету','Смета на печать каталога']){
+      assert(isDestinationChoiceReply(text,prior),text);
+      const selected=await prepare('reviewDestination',{kind:'document',id:'estimate'},text,read,prior);
+      assert.equal(selected.preview.id,'estimate',text);
+      assert.match(selected.proof.revision,/^[a-f0-9]{64}$/u);
+      assert(!('revision' in selected.preview));
+    }
+    assert.equal((await prepare('reviewDestination',{kind:'document',id:'act'},'второй',read,prior)).status,'clarify');
+    assert.equal((await prepare('reviewDestination',{kind:'document',id:'act'},'второй',read)).status,'needs_explicit_request');
+    for(const text of ['да','нет','смету отмени','переведи деньги','открой другой раздел']){
+      assert(!isDestinationChoiceReply(text,prior),text);
+      assert(!((await prepare('reviewDestination',{kind:'document'},text,read,prior)).preview),text);
+    }
     const result=await a('document','Открой акт оказанных услуг на подпись',{id:'act'});
     assert.deepEqual(result.preview,{kind:'document',id:'act',label:'Открыть документ',
       title:docs[0].title,status:docs[0].status,number:docs[0].number,date:docs[0].date});
     assert.equal((await a('document','Открой смету на печать каталога',{id:'act'})).status,'clarify');
     assert.equal((await a('document','Открой документ no-such-doc',{id:'no-such-doc'})).status,'not_found');
+    for(const text of ['дай акт на подпись','Пожалуйста, дай акт на подпись','Дайте акт на подпись'])
+      assert.equal((await a('document',text,{id:'act'})).preview.id,'act',text);
+    for(const text of ['не давай акт на подпись','да'])
+      assert.equal((await a('document',text,{id:'act'})).status,'needs_explicit_request',text);
     assert.equal((await read('documents/act')).status,'pending');
   });
   await t.test('an active draft is checked again after it closes and never crosses sessions',async()=>{

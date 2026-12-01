@@ -24,7 +24,7 @@ export function validateDestinationTool(name,args){
 }
 const normalize=s=>s.toLowerCase().replace(/ё/gu,'е').replace(/[^\p{L}\p{N}-]+/gu,' ').trim();
 const tokens=s=>' '+normalize(s)+' ';
-const direct=/^(?:(?:пожалуйста|давай|теперь|тогда|можешь|можете|да)\s+)*(?:откро(?:й|йте)|покажи(?:те)?|выведи(?:те)?|перейди(?:те)?|переключи(?:те)?|подпиши(?:те)?|проверь(?:те)?|смоделируй(?:те)?|запусти(?:те)?|создай(?:те)?|хочу\s+(?:открыть|увидеть|посмотреть|подписать|проверить)|хотел(?:а)?\s+бы\s+(?:открыть|увидеть|посмотреть))(?=\s|$)/u;
+const direct=/^(?:(?:пожалуйста|давай|теперь|тогда|можешь|можете|да)\s+)*(?:дай(?:те)?|откро(?:й|йте)|покажи(?:те)?|выведи(?:те)?|перейди(?:те)?|переключи(?:те)?|подпиши(?:те)?|проверь(?:те)?|смоделируй(?:те)?|запусти(?:те)?|создай(?:те)?|хочу\s+(?:открыть|увидеть|посмотреть|подписать|проверить)|хотел(?:а)?\s+бы\s+(?:открыть|увидеть|посмотреть))(?=\s|$)/u;
 const disallowed=/(?:^|\s)(?:вместо|или|либо|кроме|если)(?=\s|$)|(?:^|\s)не\s+(?:надо|нужно|показыв|открыва|переходи)/u;
 const subjects={document:/документ|подпи[сш]|(?:^|\s)акт(?:[а-я]*)(?=\s|$)|смет|накладн/u,
   receipt:/квитанц|чек/u,draft:/черновик|ожидающ[а-я]*\s+(?:платеж|перевод)|(?:платеж|перевод)[а-я]*\s+на\s+подтвержден/u,
@@ -69,11 +69,43 @@ function described(row,text){
   return hay.split(' ').some(word=>word.length>=3 && word.startsWith(first.slice(0,Math.max(3,first.length-2))));
 }
 function genericReference(text){
-  return normalize(text).split(' ').every(word=>/^(?:мне|мой|мои|мою|моя|наш|эт[ауои]|его|ее|к|на|для|с|пожалуйста|давай|можешь|можете|теперь|тогда|хочу|откро[а-я]*|открыть|посмотреть|покаж[а-я]*|вывед[а-я]*|перей[а-я]*|провер[а-я]*|подпи[а-я]*|просмотр[а-я]*|текущ[а-я]*|последн[а-я]*|единственн[а-я]*|доступн[а-я]*|ожидающ[а-я]*|подтвержден[а-я]*|активн[а-я]*|документ[а-я]*|квитанц[а-я]*|чек[а-я]*|черновик[а-я]*|перевод[а-я]*|платеж[а-я]*)$/u.test(word));
+  return normalize(text).split(' ').every(word=>/^(?:мне|мой|мои|мою|моя|наш|эт[ауои]|его|ее|к|на|для|с|пожалуйста|давай|дай|дайте|можешь|можете|теперь|тогда|хочу|откро[а-я]*|открыть|посмотреть|покаж[а-я]*|вывед[а-я]*|перей[а-я]*|провер[а-я]*|подпи[а-я]*|просмотр[а-я]*|текущ[а-я]*|последн[а-я]*|единственн[а-я]*|доступн[а-я]*|ожидающ[а-я]*|подтвержден[а-я]*|активн[а-я]*|документ[а-я]*|квитанц[а-я]*|чек[а-я]*|черновик[а-я]*|перевод[а-я]*|платеж[а-я]*)$/u.test(word));
 }
 function choice(row){
   const {id,title,number,payeeName,amount,currency,at,status}=row;
   return Object.fromEntries(Object.entries({id,title,number,payeeName,amount,currency,at,status}).filter(([,v])=>v!==undefined));
+}
+const ordinals='перв втор трет четверт пят шест седьм восьм'.split(' ');
+function choiceText(text){
+  return normalize(text).replace(/^(?:я\s+)?(?:выбираю|выбрал|выбрала)\s+/u,'').replace(/\s+пожалуйста$/u,'');
+}
+function ordinal(text){
+  const n=/^(?:вариант\s+)?([1-8])(?:-(?:й|я|ю|e|е))?$/u.exec(text);
+  if(n)return Number(n[1])-1;
+  const word=/^([а-я]+)(?:\s+(?:вариант|документ|квитанцию|черновик))?$/u.exec(text)?.[1];
+  if(!word)return -1;
+  return ordinals.findIndex(stem=>new RegExp('^'+stem+'(?:ый|ой|ий|ью|ая|яя|ую|юю|ье|е|я|ю)$','u').test(word));
+}
+export function isDestinationChoiceReply(text,priorChoice){
+  if(typeof text!=='string' || !priorChoice || !['document','draft','receipt'].includes(priorChoice.kind) ||
+     !Array.isArray(priorChoice.ids) || !priorChoice.ids.length || priorChoice.ids.length>8 || text.length>130)return false;
+  const reply=choiceText(text);
+  if(!reply || /[?;\n]/u.test(text))return false;
+  if(ordinal(reply)>=0 || priorChoice.ids.includes(reply))return true;
+  return priorChoice.kind==='document' && /^(?:акт(?:а|у|ом|е)?|смет[ауые]|накладн(?:ая|ую|ой)|договор(?:а|у)?|соглашени[ея])(?:\s+[а-я0-9-]+){0,4}$/u.test(reply) &&
+    !/(?:отмен|отправ|запла|покаж|подпиш|измени|сдела|обнови|откро|оплати|удали|зачисли|переведи)/u.test(reply);
+}
+async function resolveChoice(args,text,bankGet,prior){
+  if(args.kind!==prior.kind)return generic('clarify','choose_from_previous_records');
+  const reply=choiceText(text),rank=ordinal(reply);
+  let id=rank>=0?prior.ids[rank]:prior.ids.find(candidate=>candidate===reply);
+  if(!id && rank<0 && args.kind==='document'){
+    const {documents}=await bankGet('documents');
+    const matches=documents.filter(row=>prior.ids.includes(row.id) && described(row,reply));
+    if(matches.length===1)id=matches[0].id;
+  }
+  if(!id || (args.id && args.id!==id))return generic('clarify','choose_from_previous_records');
+  return recordDestination(args.kind,{...args,id},'открой '+id,bankGet);
 }
 async function recordDestination(kind,args,text,bankGet){
   const listName={document:'documents',receipt:'receipts',draft:'pendingDrafts'}[kind];
@@ -113,13 +145,22 @@ async function recordDestination(kind,args,text,bankGet){
     }
   }
   const base={kind,id:selected.id,label:labels[kind]};
-  if(kind==='document')return review({...base,title:selected.title,status:selected.status,number:selected.number,date:selected.date});
+  if(kind==='document'){
+    let doc;
+    try{doc=await bankGet('documents/'+selected.id)}catch(error){
+      if(error.bankStatus===404)return generic('not_found','document_unavailable');
+      throw error;
+    }
+    if(doc.id!==selected.id || !/^[a-f0-9]{64}$/u.test(doc.revision))throw Error('invalid_bank_document');
+    return {...review({...base,title:doc.title,status:doc.status,number:doc.number,date:doc.date}),proof:{revision:doc.revision}};
+  }
   if(kind==='draft')return review({...base,accountName:selected.accountName,payeeName:selected.payeeName,amount:selected.amount,currency:selected.currency});
   return review({...base,receipt:selected});
 }
 
-export async function prepareDestinationProposal(name,args,userMessage,bankGet){
+export async function prepareDestinationProposal(name,args,userMessage,bankGet,priorChoice){
   validateDestinationTool(name,args);
+  if(isDestinationChoiceReply(userMessage,priorChoice))return resolveChoice(args,userMessage,bankGet,priorChoice);
   const text=normalize(userMessage);
   const directive=normalize(userMessage.replace(/«[^»]*»|"[^"]*"|„[^“]*“|“[^”]*”/gu,' '));
   if(!direct.test(directive) || disallowed.test(directive) || !subjects[args.kind].test(text))
