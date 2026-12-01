@@ -166,7 +166,7 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     await swipe(74,0);await showing(0);assert.deepEqual(await dates(),selectedDates)
     await swipe(-74,0);await showing(1);assert.deepEqual(await dates(),selectedDates)
   }
-  await view('documents');await view('overview');await showing(1)
+  await view('chats');await view('overview');await showing(1)
   assert.deepEqual(await dates(),selectedDates)
   const [main,reserve]=['main','reserve'].map(id=>model.accounts.find(row=>row.accountId===id))
   assert.equal(main.currency,reserve.currency)
@@ -190,18 +190,18 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
       return Response.json(data);
     };`)
   try{
-    await view('documents');await view('overview')
+    await view('chats');await view('overview')
     await waitFor(`document.querySelectorAll('${cards}').length===1 && document.querySelector('${active} [role=slider]')`)
     assert.equal(await evaluate(element(active)+'.dataset.accountId'),ids[0])
     assert.equal(await evaluate("[...document.querySelectorAll('[data-account-prev],[data-account-next]')].filter(el=>el.checkVisibility() && !el.disabled && el.getAttribute('aria-disabled')!=='true').length"),0)
     await evaluate('window.forecastAccountCount=0')
-    await view('documents');await view('overview')
+    await view('chats');await view('overview')
     await waitFor("document.querySelector('#dashboard')?.textContent.includes('Открытых счетов нет')")
     assert.equal(await evaluate(`document.querySelectorAll('${cards}').length`),0)
     assert.equal(await evaluate("document.querySelectorAll('#dashboard [data-account-prev],#dashboard [data-account-next]').length"),0)
   }finally{
     await evaluate('window.fetch=window.forecastFetch;delete window.forecastFetch;delete window.forecastAccountCount;true')
-    await view('documents');await view('overview')
+    await view('chats');await view('overview')
     await waitFor(`document.querySelectorAll('${cards}').length===${ids.length}`)
   }
   await evaluate('window.scrollTo(0,0)')
