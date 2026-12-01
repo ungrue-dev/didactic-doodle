@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {start} from '../../scripts/loopback.mjs';
 
 test('batch proposals preserve source order and independent human decisions across retries',async t=>{
-  let proposed=[],toolResult;
+  let proposed=[],toolResult,forceDirectory=false,wrongSummary=false,corrected=false;
   const model=(_url,options)=>{
     const {messages,tools,tool_choice}=JSON.parse(options.body), last=messages.at(-1);
     if(tool_choice==='none')assert.equal(tools,undefined);
@@ -12,8 +12,24 @@ test('batch proposals preserve source order and independent human decisions acro
       assert(tools.some(t=>t.function.name==='proposeBatch'));
       assert(!tools.some(t=>/confirm|approve|sign/i.test(t.function.name)));
     }
+    if(tool_choice==='none' && last.role==='user'){
+      assert(messages.some(m=>m.role==='system' && m.content.includes('"validation":"batch_limit"')));
+      return Response.json({choices:[{message:{content:'За раз можно подготовить до восьми платежей. Разделите поручение.'}}]});
+    }
+    if(forceDirectory && last.role==='user'){
+      assert.equal(tool_choice?.function?.name,'proposeBatch');
+      const context=messages.filter(m=>m.role==='system').map(m=>{try{return JSON.parse(m.content)}catch{return {}}}).find(v=>v.sourceAccounts);
+      assert(context.sourceAccounts.some(a=>a.id==='reserve'));
+      assert.equal(context.requestedRows.length,proposed.length);
+      assert(context.recipientDirectory.some(p=>p.id==='p0'));
+    }
     if(last.role==='tool'){
       toolResult=JSON.parse(last.content);
+      if(wrongSummary && toolResult.reviewedDrafts){
+        assert.equal(toolResult.reviewedDrafts[0].amount,'25.00 BYN');
+        assert(!JSON.stringify(messages).includes('amountMinor'));
+        if(!corrected){corrected=true;return Response.json({choices:[{message:{content:'Черновик на 2 500 BYN.'}}]})}
+      }
       return Response.json({choices:[{message:{content:toolResult.validation?'Уточните данные строки '+toolResult.item+'.':'Проверьте каждый черновик.'}}]});
     }
     const call={id:'batch',type:'function',function:{name:'proposeBatch',arguments:JSON.stringify({items:proposed})}};
@@ -22,11 +38,11 @@ test('batch proposals preserve source order and independent human decisions acro
   const demo=await start(0,{model,seed:()=>42});
   t.after(demo.close);
   const jar=new Map();
-  async function request(path,data){
+  async function request(path,data,status=200){
     const headers={Cookie:[...jar.values()].join('; '),Origin:demo.url,'Content-Type':'application/json'};
     const resp=await fetch(demo.url+path,{headers,method:data?'POST':'GET',body:data?JSON.stringify(data):undefined});
     for(const entry of resp.headers.getSetCookie()){const pair=entry.split(';')[0];jar.set(pair.split('=')[0],pair)}
-    const result=await resp.json();assert.equal(resp.status,200,JSON.stringify(result));return result;
+    const result=await resp.json();assert.equal(resp.status,status,result.code);return result;
   }
   const action=data=>request('/api/chat',data);
   const activity=async view=>(await request('/api/activity?view='+view))[view];
@@ -88,4 +104,30 @@ test('batch proposals preserve source order and independent human decisions acro
   const repeatedRecipient=await post('Подготовь два перевода получателю p0: '+proposed.map(p=>p.quote).join('; ')+'.');
   assert.deepEqual(repeatedRecipient.drafts.map(c=>[c.draft.payeeId,c.draft.amountMinor,c.draft.accountId]),
     [['p0',900,'main'],['p0',1200,'reserve']]);
+
+  const directory=[...new Map(originals.map(t=>[t.payeeId,{id:t.payeeId,name:t.payeeName}])).values()];
+  const sourceNames=directory.slice(0,8).map(p=>p.name);
+  proposed=sourceNames.map((name,i)=>{
+    const currency=i%2?'USD':'BYN',accountId=i%2?'usd':'main';
+    const value=i?i+1:25;
+    return {accountId,payeeId:directory[i].id,currency,amountMinor:value*100,
+      quote:`Подготовь перевод ${value} ${currency} с ${i%2?'валютного':'основного'} счёта получателю ${name}`};
+  });
+  const eight=proposed.map(p=>p.quote).join('; '),eightId=randomUUID();
+  forceDirectory=true;wrongSummary=true;
+  const boundary=await post(eight,eightId);
+  assert(corrected);assert(!boundary.message.includes('2 500 BYN'));
+  wrongSummary=false;
+  assert.equal(boundary.drafts.length,8);
+  assert.equal(new Set(boundary.drafts.map(c=>c.ticket)).size,8);
+  assert.deepEqual(boundary.drafts.map(c=>[c.draft.payeeId,c.draft.amountMinor,c.draft.currency]),
+    proposed.map(p=>[p.payeeId,p.amountMinor,p.currency]));
+  const existed=await activity('pending');
+  assert.deepEqual((await post(eight,eightId)).drafts.map(c=>c.draft.id),boundary.drafts.map(c=>c.draft.id));
+  const extra={...first,quote:'Подготовь перевод 25 BYN с основного счёта получателю p0'};
+  proposed.push(extra);
+  const tooMany=await post(eight+'; '+extra.quote);
+  assert.equal(tooMany.source,'model');assert(!tooMany.drafts && !tooMany.draft);
+  assert.deepEqual(await activity('pending'),existed);
+  assert.equal((await activity('transactions')).length,originals.length+1);
 });

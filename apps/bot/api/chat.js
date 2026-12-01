@@ -1,4 +1,5 @@
-import {batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
+import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
+import {explicitBatchRequest,batchRows,completeRowQuotes,batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
 import {documentAction,validDocumentRequest,humanDocumentAction} from '../business-documents.js';
 import {promiseAction,promiseRequest,verifiedPromise,promiseRead} from '../promised-incoming.js';
@@ -534,10 +535,25 @@ export function makeHandler(env=process.env, request=fetch){
  const unresolvedBatch=session.batchEvidence;
  const savedBatch=unresolvedBatch && (!unresolvedBatch.answered || unresolvedBatch.answered===body.requestId)?unresolvedBatch:null;
  if(savedBatch)messages.splice(-1,0,{role:'system',content:JSON.stringify({batchAwaitingDetails:{item:savedBatch.item,quotes:savedBatch.spans.map(([start,length])=>savedBatch.text.slice(start,start+length))}})});
+ const needsBatch=!repeating && !body.selection && explicitBatchRequest(body.message);
+ const requestedCount=needsBatch?body.message.trim().split(/\s*[;\n]\s*/u).length:0;
+ const batchOverLimit=requestedCount>8;
+ let batchDirectory;
+ if(batchOverLimit){
+   messages.splice(-1,0,{role:'system',content:JSON.stringify({validation:'batch_limit',requested:requestedCount,maximum:8,draftCreated:false})});
+ }else if(needsBatch){
+   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   batchDirectory={accounts,payees,rows:batchRows(body.message,accounts,payees,groundedRecipient,explicitAmountMinor)};
+   messages.splice(-1,0,{role:'system',content:JSON.stringify({
+     requestedTool:'proposeBatch',requestedRows:batchDirectory.rows,sourceAccounts:accounts.map(({id,name,currency,status})=>({id,name,currency,status})),
+     recipientDirectory:payees.map(({id,name})=>({id,name})),
+     quoteInstructions:'Каждая строка — одно полное предложение пользователя между разделителями, включая глагол. Выбери ID из справочника по названию.'
+   })});
+ }
  let keepBatchEvidence=false;
  messages[0].content+=' Для нескольких отдельных платежей используй proposeBatch одним вызовом со всеми строками. Для каждой укажи quote — её полный дословный фрагмент с реквизитами (без общей преамбулы). Сверь ID по справочнику. Сумма после «по» относится ко всем только при явном общем условии. При неизвестных полях опусти их и вызови proposeBatch со всеми строками. По результату проверки уточни номер строки и недостающие сведения. Для короткого уточнения по batchAwaitingDetails повтори все исходные quote и добавь к аргументам строки уточнённые поля. Каждый черновик подтверждается отдельно.';
  if(repeating)messages.splice(-1,0,{role:'system',content:'Пользователь повторяет проведённый исходящий платёж. Вызови transactions без фильтра. Для selected вызови transactionReference в режиме repeat с указанными ID, затем при sufficient вызови propose с точными verifiedTerms. При clarify_once задай один вопрос и перечисли варианты по порядку с номерами и ID. При unresolved, no_matching_payment, history_changed или недоступных условиях объясни результат без нового вопроса. Сообщай о черновике только после pending_human_review. Формулируй ответ своими словами.'});
- let collectedThisTurn=false, cards=[], sealed=false, checkedRecipient, accountRows;
+ let collectedThisTurn=false, cards=[], sealed=batchOverLimit, checkedRecipient, accountRows;
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
  const providerFailure=(code,error)=>cards.length || promiseReview
    ? send(200,{...cardData(),...(promiseReview?{promiseReview}:{}),code,error})
@@ -550,7 +566,8 @@ export function makeHandler(env=process.env, request=fetch){
  const collecting=!repeating && !body.selection && Boolean(
    (active && fragment) || standaloneName && !standaloneName.suffix && categoryForms[words(body.message)]
  );
- let expectedTool=collecting?'collect':undefined;
+ let expectedTool=needsBatch && !batchOverLimit?'proposeBatch':collecting?'collect':undefined;
+ let correctedDraftAmounts=false;
  let needsDirectory=Boolean(barePayment && body.chatId);
  modelLoop: for(let round=0;round<5;round++){
  let m,category='network';
@@ -558,7 +575,8 @@ export function makeHandler(env=process.env, request=fetch){
  const toolChoice=requestedTool?{type:'function',function:{name:requestedTool}}:(sealed || round===4 || repeating)?'none':undefined;
  const roundStarted=performance.now();
  try{
-   const requestMessages=toolChoice==='none'?messages.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать получателя.'}:m):messages;
+   const finalContext=toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards):messages;
+   const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать получателя.'}:m):messages;
    const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages:requestMessages,...(toolChoice==='none'?{}:{tools}),tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
    if(!response.ok){
      category=completionCategory(response.status);
@@ -597,6 +615,10 @@ export function makeHandler(env=process.env, request=fetch){
    continue;
  }
  if(!m.tool_calls?.length){
+   if(cards.length && m.content && !matchesDraftAmounts(m.content,cards)){
+     if(correctedDraftAmounts || round>=4)return providerFailure('model_malformed',completionErrors.malformed);
+     correctedDraftAmounts=true;continue;
+   }
    if(!m.content?.trim())return providerFailure('model_malformed',completionErrors.malformed);
    if(/(?:пришлите|сообщите|укажите|предоставьте|отправьте).{0,50}реквизит/iu.test(m.content)){
      if(round>=3)return providerFailure('model_malformed',completionErrors.malformed);
@@ -628,7 +650,7 @@ export function makeHandler(env=process.env, request=fetch){
    return send(200,{source:'model',message:answer,...(promiseReview?{promiseReview}:{}),...(directory && !cards.length?{payeeDirectory:directory}:{}),...(accountRows?{accounts:accountRows}:{}),...cardData()});
  }
  if(sealed || round>=4 || m.tool_calls.length>3)return providerFailure('model_malformed',completionErrors.malformed);
- messages.push(m);
+ messages.push({...m,role:'assistant'});
  let checkedTerms;
  const rejectTerms=(calls,validation,facts={})=>{
    checkedTerms?.('terms_incomplete');feedback(calls,{draftCreated:false,validation,...facts});
@@ -650,9 +672,10 @@ export function makeHandler(env=process.env, request=fetch){
  }
  if(calls.some(c=>c.name==='proposeBatch')){
    if(calls.length!==1 || repeating || selectedPayee){feedback(calls,{validation:'batch_requires_separate_request'});continue}
+   expectedTool=undefined;
    const finish=actions.begin('terms_unknown');
-   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
-   const rawItems=calls[0].args.items;
+   const {accounts,payees}=batchDirectory || await Promise.all([bank('accounts'),bank('payees')]).then(([a,p])=>({accounts:a.accounts,payees:p.payees}));
+   const rawItems=batchDirectory?completeRowQuotes(calls[0].args.items,batchDirectory.rows):calls[0].args.items;
    const slotReply=savedBatch && (paymentSlots(body.message,accounts,payees) || payees.some(p=>[p.id,p.name].includes(body.message.trim())));
    const evidence=completeBatchEvidence(body.message,rawItems,savedBatch,slotReply);
    const result=verifyBatch(evidence.text,evidence.items,accounts,payees,groundedRecipient,explicitAmountMinor);
@@ -662,7 +685,7 @@ export function makeHandler(env=process.env, request=fetch){
      if(missing && body.chatId){
        await remember({...session,batchEvidence:missing});keepBatchEvidence=true;
      }
-     feedback(calls,result);continue;
+     feedback(calls,result);sealed=true;continue;
    }
    if(evidence.continued && body.requestId){
      await remember({...session,batchEvidence:{...savedBatch,answered:body.requestId}});keepBatchEvidence=true;
