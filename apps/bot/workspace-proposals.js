@@ -1,0 +1,93 @@
+import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
+import {namespace} from './redis-config.js';
+import {redisTransport} from './chat-memory.js';
+import {threadId} from './chat-history.js';
+import {settingsProposalTools,validateSettingsTool,prepareSettingsProposal} from './settings-proposals.js';
+import {promiseProposalTools,validatePromiseProposalTool,preparePromiseProposal} from './promise-review-handoff.js';
+import {destinationProposalTools,validateDestinationTool,prepareDestinationProposal} from './review-destinations.js';
+
+const groups=[
+  [settingsProposalTools,validateSettingsTool,prepareSettingsProposal],
+  [promiseProposalTools,validatePromiseProposalTool,preparePromiseProposal],
+  [destinationProposalTools,validateDestinationTool,prepareDestinationProposal]
+];
+export const proposalTools=groups.flatMap(([tools])=>tools);
+const handlers=new Map();
+for(const [tools,validate,prepare] of groups){
+  for(const tool of tools)handlers.set(tool.function.name,{validate,prepare});
+}
+export const isWorkspaceProposal=name=>handlers.has(name);
+export function validateWorkspaceProposal(name,args){handlers.get(name).validate(name,args)}
+const kinds={
+  prepareBalanceFloor:['balanceFloor'],prepareTaxUpdate:['taxUpdate'],preparePromiseReview:['reviewPromise'],
+  reviewDestination:['document','receipt','draft','incoming','cashflow']
+};
+export const proposalInstructions='По явной просьбе пользователя изменить порог используй prepareBalanceFloor, изменить налоговые данные — prepareTaxUpdate, изменить, отменить или сверить обещание — preparePromiseReview. По явной просьбе перейти к конкретному документу, квитанции, черновику, графику или форме демопоступления вызывай reviewDestination. Для вопросов о состоянии используй инструменты чтения. При status=review создана карточка для пользователя. Скажи, какие полученные из банка данные можно проверить и что делает кнопка. Подготовка карточки ничего не меняет. Не утверждай, что режим изменён, документ подписан, обещание отменено или деньги переведены. Если status иной, объясни результат и уточни недостающие данные; не заявляй о карточке.';
+
+// The model may describe a proposed change, but cannot report executing it.
+export function claimsWorkspaceExecution(text,preview){
+  if(!preview)return false;
+  const clauses=text.toLowerCase().replace(/ё/g,'е').split(/[.!?;\n]+/u);
+  return clauses.some(clause=>{
+    if(/(?:не|будет|будут|буду|после|когда|если|можно|чтобы)\s/u.test(clause))return false;
+    if(/(?:^|\s)(?:я\s+)?(?:установил|изменил|поменял|записал|отменил|сверил|зачислил|перевел|подписал)[аи]?\s+(?:новый\s+|ваш[аиуе]?\s+)?(?:порог|режим|налоговы[ей]|обещание|поступление|деньги|документ|акт)/u.test(clause))return true;
+    if(['balanceFloor','taxUpdate','reviewPromise','incoming'].includes(preview.kind)){
+      return /(?:порог|режим|обещание|поступление|изменения)\s+(?:уже\s+|успешно\s+)?(?:установлен|изменен|отменен|сверен|зачислен|сохранен|применен)/u.test(clause);
+    }
+    return false;
+  });
+}
+
+function problem(status,code,message){return Object.assign(Error(message),{status,code})}
+const stale=()=>problem(409,'review_stale','Данные изменились или предложение уже использовано. Проверьте раздел и при необходимости подготовьте новое предложение.');
+const missing=()=>problem(404,'review_unavailable','Предложение недоступно в текущей сессии. Попросите помощника подготовить его снова.');
+
+export function workspaceProposals(env,request,owner,chatId,bankSessionId,until,bankGet){
+  const {command}=redisTransport(env,request);
+  const base=namespace(env)+':workspace-review:v1:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+owner+':'+chatId+':';
+  function lifetime(){const seconds=Math.floor((until-Date.now())/1000);if(seconds<1)throw missing();return Math.min(86400,seconds)}
+  async function load(id){
+    const value=await command(['GET',base+id],32768);
+    if(!value)throw missing();
+    const saved=JSON.parse(value);
+    if(saved.bankSessionId!==bankSessionId)throw missing();
+    return saved;
+  }
+  async function prepare(name,args,userMessage,requestId,priorChoice){
+    const {prepare}=handlers.get(name);
+    const {proof,...result}=await prepare(name,args,userMessage,bankGet,priorChoice);
+    if(!result || typeof result.status!=='string' || Buffer.byteLength(JSON.stringify(result))>12288)throw Error('Invalid proposal result');
+    if(result.status!=='review')return {result};
+    if(!kinds[name]?.includes(result.preview?.kind) || Buffer.byteLength(JSON.stringify(result.preview))>8192)throw Error('Invalid review');
+    const id=threadId(requestId)?requestId:randomUUID();
+    const state={bankSessionId,name,args,userMessage,preview:result.preview,...(proof===undefined?{}:{proof}),...(priorChoice?{priorChoice}:{})};
+    // Keep evidence for revalidation inside the session. The long-lived message only stores a pointer.
+    const exists=await command(['SET',base+id,JSON.stringify({...state,decisionKey:randomUUID()}),'EX',lifetime(),'NX']);
+    if(exists!=='OK'){
+      const {decisionKey,...original}=await load(id);
+      if(!isDeepStrictEqual(original,state))throw stale();
+    }
+    return {result,review:{chatId,id,preview:result.preview}};
+  }
+  async function open(id,apply,writeBank,issueIncoming){
+    const saved=await load(id);
+    const {name,args,userMessage,preview}=saved;
+    if(await command(['GET',base+id+':used']))throw stale();
+    const result=await handlers.get(name).prepare(name,args,userMessage,bankGet,saved.priorChoice);
+    if(result.status!=='review' || !isDeepStrictEqual(result.preview,preview) || !isDeepStrictEqual(result.proof,saved.proof))throw stale();
+    if(!apply)return preview.kind==='incoming'?{preview,actionTicket:issueIncoming(saved.decisionKey)}:{preview};
+    if(!['taxUpdate','balanceFloor'].includes(preview.kind))throw problem(400,'human_action_required','Используйте действие в соответствующем разделе.');
+    // One claim per proposal, even if a response was lost or the user later restores the old values.
+    if(await command(['SET',base+id+':used','1','EX',lifetime(),'NX'])!=='OK')throw stale();
+    try{
+      if(preview.kind==='taxUpdate')await writeBank('taxes',{version:preview.version,inputs:preview.inputs});
+      else await writeBank('balance-floors',{accountId:preview.accountId,currency:preview.currency,floorMinor:preview.floorMinor,expectedFloorMinor:preview.previousMinor});
+    }catch(error){
+      if(error.bankStatus===409)throw stale();
+      throw problem(503,'review_outcome_unknown','Не удалось подтвердить результат изменения. Проверьте текущие настройки перед новой попыткой.');
+    }
+    return {status:'applied',preview};
+  }
+  return {prepare,open};
+}

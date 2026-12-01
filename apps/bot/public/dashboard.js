@@ -15,11 +15,12 @@ function node(parent,tag,text,className) {
 export function installDashboard(post) {
   const root=document.querySelector('#dashboard');
   let chosen=null,version=0;
-  function show(data) {
+  function show(data,review) {
     root.replaceChildren();
     document.querySelector('#business-caption').textContent=data.customer;
     const currencies=[...new Set(data.accounts.map(a=>a.currency))];
     if(!currencies.length){node(root,'p','Открытых счетов нет.');renderTaxes(root,data.taxes,post,refresh);return;}
+    if(review?.kind==='cashflow' && currencies.includes(review.currency))chosen=review.currency;
     if(!currencies.includes(chosen))chosen=currencies[0];
     const tax=data.taxes,flow=data.monthlyCashflow;
     const series=flow?.currencies?.find(item=>item.currency===chosen && item.days?.length);
@@ -49,7 +50,10 @@ export function installDashboard(post) {
       const value=node(projection,'strong',Number.isSafeInteger(net)?money(net):'—','large-value');
       node(value,'small',' '+chosen);
       node(projection,'p','Ожидаемый остаток на '+dateLabel(through)+' '+through.slice(0,4));
-      renderCashflow(hero,series,flow.today);
+      const requested=review?.kind==='cashflow';
+      const available=requested && series.currency===review.currency && series.days.some(day=>day.date===review.date);
+      renderCashflow(hero,series,flow.today,available?review.date:undefined);
+      if(requested && !available)node(hero,'p','Выбранная дата или валюта больше не входит в текущий график.').setAttribute('role','status');
       const sum=key=>schedule.reduce((total,row)=>total+(row[key]??0),0);
       metric('Обещано к поступлению',sum('expectedIncomingMinor'));
       const note=node(hero,'div',undefined,'projection-note');
@@ -77,10 +81,10 @@ export function installDashboard(post) {
     if(!data.transactions.length)node(panel,'p','Операций пока нет.');
     renderTaxes(root,tax,post,refresh);
   }
-  async function refresh(){
+  async function refresh(review){
     if(document.body.dataset.page!=='overview')return;
     const own=++version;
-    try{const data=await post({action:'getOverview'});if(own===version)show(data);}
+    try{const data=await post({action:'getOverview'});if(own===version && document.body.dataset.page==='overview')show(data,review);}
     catch(error){
       if(own!==version)return;
       root.replaceChildren();

@@ -1,0 +1,171 @@
+import {readRecordsTool} from './records-read-tools.js';
+
+const kinds=['document','receipt','draft','incoming','cashflow'];
+const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const docId=/^[a-z][a-z0-9-]{0,40}$/;
+const props={
+  kind:{type:'string',enum:kinds},
+  id:{type:'string',maxLength:80,description:'ID существующей банковской записи. При неоднозначности опусти поле.'},
+  date:{type:'string',description:'Для графика: дата ISO, today, tomorrow или monthEnd.'},
+  currency:{type:'string',enum:['BYN','USD']}
+};
+export const destinationProposalTools=[{type:'function',function:{name:'reviewDestination',
+  description:'По явной просьбе пользователя предложить открыть документ для просмотра/подписи, квитанцию, активный платёжный черновик, диалог учебного поступления или точку месячного графика. Только проверка и ссылка на штатный экран; переход и все решения делает человек. При нескольких вариантах предложи открыть конкретный по названию или ID.',
+  parameters:{type:'object',properties:props,required:['kind'],additionalProperties:false}}}];
+
+export function validateDestinationTool(name,args){
+  if(name!=='reviewDestination' || !args || typeof args!=='object' || Array.isArray(args) ||
+      !kinds.includes(args.kind) || Object.keys(args).some(k=>!Object.hasOwn(props,k)))throw Error('invalid_destination');
+  const {kind,id,date,currency}=args;
+  if(id!==undefined && (typeof id!=='string' || (kind==='document'?!docId.test(id):!['receipt','draft'].includes(kind)||!uuid.test(id))))throw Error('invalid_destination_id');
+  if((date!==undefined || currency!==undefined) && kind!=='cashflow')throw Error('invalid_chart_fields');
+  if(currency!==undefined && !props.currency.enum.includes(currency))throw Error('invalid_currency');
+  if(date!==undefined && (typeof date!=='string' || !/^(?:\d{4}-\d{2}-\d{2}|today|tomorrow|monthEnd)$/.test(date)))throw Error('invalid_date');
+}
+const normalize=s=>s.toLowerCase().replace(/ё/gu,'е').replace(/[^\p{L}\p{N}-]+/gu,' ').trim();
+const tokens=s=>' '+normalize(s)+' ';
+const direct=/^(?:(?:пожалуйста|давай|теперь|тогда|можешь|можете|да)\s+)*(?:дай(?:те)?|откро(?:й|йте)|покажи(?:те)?|выведи(?:те)?|перейди(?:те)?|переключи(?:те)?|подпиши(?:те)?|проверь(?:те)?|смоделируй(?:те)?|запусти(?:те)?|создай(?:те)?|хочу\s+(?:открыть|увидеть|посмотреть|подписать|проверить)|хотел(?:а)?\s+бы\s+(?:открыть|увидеть|посмотреть))(?=\s|$)/u;
+const disallowed=/(?:^|\s)(?:вместо|или|либо|кроме|если)(?=\s|$)|(?:^|\s)не\s+(?:надо|нужно|показыв|открыва|переходи)/u;
+const subjects={document:/документ|подпи[сш]|(?:^|\s)акт(?:[а-я]*)(?=\s|$)|смет|накладн/u,
+  receipt:/квитанц|чек/u,draft:/черновик|ожидающ[а-я]*\s+(?:платеж|перевод)|(?:платеж|перевод)[а-я]*\s+на\s+подтвержден/u,
+  incoming:/(?:демо|учебн|тестов)[а-я-]*\s*поступлен|поступлен[а-я]*\s+(?:демо|учебн|тестов)/u,cashflow:/график|диаграмм/u};
+const generic=(status,reason,choices)=>({status,reason,...(choices?{choices}:{})});
+const review=preview=>({status:'review',preview});
+const labels={document:'Открыть документ',receipt:'Открыть квитанцию',draft:'Проверить черновик',incoming:'Открыть демо-поступление',cashflow:'Открыть график'};
+const months='января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(' ');
+const relative=(date,flow)=>date==='today'?flow.today:date==='tomorrow'?new Date(Date.parse(flow.today+'T12:00:00Z')+86400000).toISOString().slice(0,10):date==='monthEnd'?flow.endInclusive:date;
+
+async function chart(args,text,raw,bankGet){
+  const flow=await bankGet('monthly-cashflow');
+  const units=new Set();
+  for(const match of text.matchAll(/(?:^|\s)(byn|usd|рубл[а-я]*|доллар[а-я]*)(?=\s|$)/gu))
+    units.add(/^(?:usd|доллар)/u.test(match[1])?'USD':'BYN');
+  const dates=new Set(text.match(/\b\d{4}-\d{2}-\d{2}\b/g)||[]);
+  for(const [,d,m,y] of raw.matchAll(/(?<!\d)(\d{1,2})[./](\d{1,2})[./](\d{4})(?!\d)/gu))
+    dates.add(y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0'));
+  if(/следующ[а-я]*\s+(?:месяц|год)|предыдущ[а-я]*\s+месяц|прошл[а-я]*\s+(?:месяц|год)/u.test(text))return generic('not_found','outside_month_or_currency_unavailable');
+  for(const [tag,pattern] of [['today',/сегодня/u],['tomorrow',/(?:^|\s)завтра(?=\s|$)/u],['monthEnd',/кон(?:ец|це)\s+месяца/u]])
+    if(pattern.test(text))dates.add(relative(tag,flow));
+  const monthDate=new RegExp('(?:^|\\s)([0-3]?\\d)(?:-?(?:е|го|й))?\\s+('+months.join('|')+')(?:\\s+(\\d{4}))?(?=\\s|$)','gu');
+  for(const [,d,m,y] of text.matchAll(monthDate))dates.add((y||flow.today.slice(0,4))+'-'+String(months.indexOf(m)+1).padStart(2,'0')+'-'+d.padStart(2,'0'));
+  if(!dates.size){
+    const day=/(?:^|\s)(?:на|за)\s+([0-3]?\d)(?:-?(?:е|го|й))?(?:\s+число)?(?=\s|$)/gu;
+    for(const [,d] of text.matchAll(day))dates.add(flow.month+'-'+d.padStart(2,'0'));
+  }
+  if(units.size!==1 || dates.size!==1)return generic('clarify','specify_one_date_and_currency');
+  const [currency]=units,[date]=dates;
+  if((args.date && relative(args.date,flow)!==date) || (args.currency && args.currency!==currency))return generic('clarify','chart_terms_conflict');
+  if(!flow.currencies.some(c=>c.currency===currency && c.days.some(d=>d.date===date)))return generic('not_found','outside_month_or_currency_unavailable');
+  return review({kind:'cashflow',label:labels.cashflow,date,currency});
+}
+
+function described(row,text){
+  const hay=tokens(text);
+  const fields=[row.id,row.number,row.title,row.payeeName];
+  if(fields.filter(Boolean).some(value=>hay.includes(tokens(value))))return true;
+  if(!row.title)return false;
+  const first=normalize(row.title).split(' ')[0];
+  if(first.length<=3)return hay.split(' ').some(word=>[first,first+'а',first+'у',first+'ом',first+'е'].includes(word));
+  return hay.split(' ').some(word=>word.length>=3 && word.startsWith(first.slice(0,Math.max(3,first.length-2))));
+}
+function genericReference(text){
+  return normalize(text).split(' ').every(word=>/^(?:мне|мой|мои|мою|моя|наш|эт[ауои]|его|ее|к|на|для|с|пожалуйста|давай|дай|дайте|можешь|можете|теперь|тогда|хочу|откро[а-я]*|открыть|посмотреть|покаж[а-я]*|вывед[а-я]*|перей[а-я]*|провер[а-я]*|подпи[а-я]*|просмотр[а-я]*|текущ[а-я]*|последн[а-я]*|единственн[а-я]*|доступн[а-я]*|ожидающ[а-я]*|подтвержден[а-я]*|активн[а-я]*|документ[а-я]*|квитанц[а-я]*|чек[а-я]*|черновик[а-я]*|перевод[а-я]*|платеж[а-я]*)$/u.test(word));
+}
+function choice(row){
+  const {id,title,number,payeeName,amount,currency,at,status}=row;
+  return Object.fromEntries(Object.entries({id,title,number,payeeName,amount,currency,at,status}).filter(([,v])=>v!==undefined));
+}
+const ordinals='перв втор трет четверт пят шест седьм восьм'.split(' ');
+function choiceText(text){
+  return normalize(text).replace(/^(?:я\s+)?(?:выбираю|выбрал|выбрала)\s+/u,'').replace(/\s+пожалуйста$/u,'');
+}
+function ordinal(text){
+  const n=/^(?:вариант\s+)?([1-8])(?:-(?:й|я|ю|e|е))?$/u.exec(text);
+  if(n)return Number(n[1])-1;
+  const word=/^([а-я]+)(?:\s+(?:вариант|документ|квитанцию|черновик))?$/u.exec(text)?.[1];
+  if(!word)return -1;
+  return ordinals.findIndex(stem=>new RegExp('^'+stem+'(?:ый|ой|ий|ью|ая|яя|ую|юю|ье|е|я|ю)$','u').test(word));
+}
+export function isDestinationChoiceReply(text,priorChoice){
+  if(typeof text!=='string' || !priorChoice || !['document','draft','receipt'].includes(priorChoice.kind) ||
+     !Array.isArray(priorChoice.ids) || !priorChoice.ids.length || priorChoice.ids.length>8 || text.length>130)return false;
+  const reply=choiceText(text);
+  if(!reply || /[?;\n]/u.test(text))return false;
+  if(ordinal(reply)>=0 || priorChoice.ids.includes(reply))return true;
+  return priorChoice.kind==='document' && /^(?:акт(?:а|у|ом|е)?|смет[ауые]|накладн(?:ая|ую|ой)|договор(?:а|у)?|соглашени[ея])(?:\s+[а-я0-9-]+){0,4}$/u.test(reply) &&
+    !/(?:отмен|отправ|запла|покаж|подпиш|измени|сдела|обнови|откро|оплати|удали|зачисли|переведи)/u.test(reply);
+}
+async function resolveChoice(args,text,bankGet,prior){
+  if(args.kind!==prior.kind)return generic('clarify','choose_from_previous_records');
+  const reply=choiceText(text),rank=ordinal(reply);
+  let id=rank>=0?prior.ids[rank]:prior.ids.find(candidate=>candidate===reply);
+  if(!id && rank<0 && args.kind==='document'){
+    const {documents}=await bankGet('documents');
+    const matches=documents.filter(row=>prior.ids.includes(row.id) && described(row,reply));
+    if(matches.length===1)id=matches[0].id;
+  }
+  if(!id || (args.id && args.id!==id))return generic('clarify','choose_from_previous_records');
+  return recordDestination(args.kind,{...args,id},'открой '+id,bankGet);
+}
+async function recordDestination(kind,args,text,bankGet){
+  const listName={document:'documents',receipt:'receipts',draft:'pendingDrafts'}[kind];
+  const explicitUUIDs=text.match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/gu)||[];
+  if(explicitUUIDs.length>1 || (args.id && explicitUUIDs.length && !explicitUUIDs.includes(args.id)))
+    return generic('clarify','specify_one_record');
+  let selected;
+  const id=explicitUUIDs[0]||args.id;
+  const exactId=id && tokens(text).includes(tokens(id));
+  if(kind==='receipt' && exactId){
+    const result=await readRecordsTool('receiptDetail',{id},bankGet);
+    if(!result.found)return generic('not_found','receipt_unavailable');
+    selected=result.receipt;
+  }else{
+    const page=await readRecordsTool(listName,{limit:15},bankGet);
+    const rows=page[listName];
+    const matches=rows.filter(row=>described(row,text));
+    // An explicitly quoted bank ID wins, including beyond the first list page.
+    if(kind==='draft' && exactId){
+      selected=rows.find(row=>row.id===id);
+      if(!selected && page.nextOffset!==undefined){
+        const {pending}=await bankGet('pending-drafts');
+        const row=pending.find(r=>r.id===id);
+        if(row)selected={...row,amount:(row.amountMinor/100).toFixed(2)+' '+row.currency};
+      }
+    }else if(matches.length===1 && (page.total===rows.length || exactId))selected=matches[0];
+    else if(!matches.length && genericReference(text) && page.total===1 && (!id || id===rows[0].id))selected=rows[0];
+    else if(!matches.length && genericReference(text) && /последн[а-я]*/u.test(text) && kind!=='document')selected=rows[0];
+    if(!selected && id && !rows.some(r=>r.id===id) && (exactId||kind==='document'))return generic('not_found','record_unavailable');
+    if(!selected && page.total)return generic('clarify','choose_record_by_name_or_id',(matches.length?matches:rows).slice(0,8).map(choice));
+    if(!selected)return generic('not_found','record_unavailable');
+    if(args.id && args.id!==selected.id)return generic('clarify','selected_record_conflicts_with_request');
+    if(kind==='receipt'){
+      const detail=await readRecordsTool('receiptDetail',{id:selected.id},bankGet);
+      if(!detail.found)return generic('not_found','receipt_unavailable');
+      selected=detail.receipt;
+    }
+  }
+  const base={kind,id:selected.id,label:labels[kind]};
+  if(kind==='document'){
+    let doc;
+    try{doc=await bankGet('documents/'+selected.id)}catch(error){
+      if(error.bankStatus===404)return generic('not_found','document_unavailable');
+      throw error;
+    }
+    if(doc.id!==selected.id || !/^[a-f0-9]{64}$/u.test(doc.revision))throw Error('invalid_bank_document');
+    return {...review({...base,title:doc.title,status:doc.status,number:doc.number,date:doc.date}),proof:{revision:doc.revision}};
+  }
+  if(kind==='draft')return review({...base,accountName:selected.accountName,payeeName:selected.payeeName,amount:selected.amount,currency:selected.currency});
+  return review({...base,receipt:selected});
+}
+
+export async function prepareDestinationProposal(name,args,userMessage,bankGet,priorChoice){
+  validateDestinationTool(name,args);
+  if(isDestinationChoiceReply(userMessage,priorChoice))return resolveChoice(args,userMessage,bankGet,priorChoice);
+  const text=normalize(userMessage);
+  const directive=normalize(userMessage.replace(/«[^»]*»|"[^"]*"|„[^“]*“|“[^”]*”/gu,' '));
+  if(!direct.test(directive) || disallowed.test(directive) || !subjects[args.kind].test(text))
+    return generic('needs_explicit_request','ask_to_open_the_bank_screen');
+  if(args.kind==='incoming')return review({kind:'incoming',label:labels.incoming});
+  if(args.kind==='cashflow')return chart(args,text,userMessage,bankGet);
+  return recordDestination(args.kind,args,text,bankGet);
+}

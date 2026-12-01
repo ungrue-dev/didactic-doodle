@@ -4,7 +4,7 @@ async function post(body){
   const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const data=await response.json();if(!response.ok)throw Error(data.error||'Не удалось загрузить обещания.');return data;
 }
-export async function renderPromises(panel){
+export async function renderPromises(panel,preview){
   const root=el(panel,'section');root.className='promised-incoming';
   const status=el(root,'p','Загружаю…');status.setAttribute('role','status');
   let data;
@@ -25,20 +25,45 @@ export async function renderPromises(panel){
   const notice=el(root,'p');notice.setAttribute('role','status');
   const editor=el(root,'div');
   const button=(parent,label,fn)=>{const b=el(parent,'button',label);b.type='button';b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){notice.textContent=e.message}finally{b.disabled=false}};return b};
-  function edit(row){
-    editor.replaceChildren();const f=el(editor,'form');
+  function reviewHeading(row,title){
+    el(editor,'h3',title);
+    el(editor,'p',row.payer+' · '+money(row.amountMinor,row.currency)+' · '+row.dueDate);
+  }
+  function edit(row,proposal){
+    editor.replaceChildren();
+    if(proposal)reviewHeading(row,'Проверка изменения обещания');
+    const f=el(editor,'form');
     function field(label,tag,type,value){const l=el(f,'label',label+' '),input=el(l,tag);if(type)input.type=type;if(value)input.value=value;input.required=true;return input}
     const payer=field('Плательщик','input','text',row?.payer);payer.maxLength=80;
-    const amount=field('Сумма','input','text',row?(row.amountMinor/100).toFixed(2):'');amount.inputMode='decimal';
-    const currency=field('Валюта','select');for(const c of ['BYN','USD'])el(currency,'option',c);currency.value=row?.currency||'BYN';
-    const date=field('Дата оплаты','input','date',row?.dueDate);
+    const amount=field('Сумма','input','text',row?((proposal?.proposedAmountMinor??row.amountMinor)/100).toFixed(2):'');amount.inputMode='decimal';
+    const currency=field('Валюта','select');for(const c of ['BYN','USD'])el(currency,'option',c);currency.value=proposal?.proposedCurrency||row?.currency||'BYN';
+    const date=field('Дата оплаты','input','date',proposal?.proposedDate||row?.dueDate);
     const save=el(f,'button','Сохранить');save.type='submit';const requestId=crypto.randomUUID();
     button(f,'Закрыть',()=>editor.replaceChildren());
     f.onsubmit=async e=>{e.preventDefault();const m=/^(\d{1,8})(?:[.,](\d{1,2}))?$/.exec(amount.value.trim());if(!m){notice.textContent='Введите сумму цифрами, до двух знаков после запятой.';return}
       save.disabled=true;try{const terms={payer:payer.value.trim(),amountMinor:Number(m[1])*100+Number((m[2]||'').padEnd(2,'0')),currency:currency.value,date:date.value};
         await post(row?{action:'editPromise',id:row.id,version:row.version,terms}:{action:'addPromise',requestId,terms});await refresh();
       }catch(err){notice.textContent=err.message}finally{save.disabled=false}};
-    payer.focus();
+    const first=proposal?.proposedDate?date:proposal?.proposedAmountMinor?amount:payer;
+    first.focus();
+  }
+  const available=row=>data.incoming.filter(t=>t.currency===row.currency&&t.amountMinor===row.amountMinor);
+  function matchControls(parent,row,matches,proposal){
+    const choice=el(parent,'select');choice.setAttribute('aria-label','Фактическое поступление для сверки');
+    if(proposal && !proposal.transactionId){
+      const empty=el(choice,'option','Выберите поступление');empty.value='';
+    }
+    for(const tx of matches){
+      const date=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Minsk'}).format(new Date(tx.at));
+      const option=el(choice,'option',date+' · '+money(tx.amountMinor,tx.currency)+' · '+tx.id);option.value=tx.id;
+    }
+    if(proposal?.transactionId)choice.value=proposal.transactionId;
+    const confirm=button(parent,'Подтвердить сверку',async()=>{
+      if(!matches.some(tx=>tx.id===choice.value))return;
+      await post({action:'matchPromise',id:row.id,version:row.version,transactionId:choice.value});await refresh();
+    });
+    confirm.disabled=!choice.value;choice.onchange=()=>{confirm.disabled=!choice.value};
+    return choice;
   }
   button(root,'Добавить обещание',()=>edit());
   for(const row of data.records){
@@ -47,11 +72,32 @@ export async function renderPromises(panel){
     if(!['open','overdue'].includes(row.status))continue;
     button(item,'Изменить',()=>edit(row));
     button(item,'Отменить обещание',async()=>{await post({action:'cancelPromise',id:row.id,version:row.version});await refresh()});
-    const matches=data.incoming.filter(t=>t.currency===row.currency&&t.amountMinor===row.amountMinor);
-    if(matches.length){
-      const choice=el(item,'select');choice.setAttribute('aria-label','Фактическое поступление для сверки');
-      for(const tx of matches){const o=el(choice,'option',new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Minsk'}).format(new Date(tx.at))+' · '+money(tx.amountMinor,tx.currency)+' · '+tx.id);o.value=tx.id}
-      button(item,'Подтвердить сверку',async()=>{await post({action:'matchPromise',id:row.id,version:row.version,transactionId:choice.value});await refresh()});
-    }
+    const matches=available(row);
+    if(matches.length)matchControls(item,row,matches);
+  }
+  if(preview?.kind!=='reviewPromise')return;
+  const row=data.records.find(r=>r.id===preview.id);
+  const stale=()=>{
+    notice.textContent='Условия обещания или поступления изменились. Проверьте актуальные записи ниже.';
+    notice.tabIndex=-1;notice.focus();
+  };
+  if(!row || !['open','overdue'].includes(row.status) ||
+    ['version','status','payer','amountMinor','currency','dueDate'].some(k=>row[k]!==preview[k]))return stale();
+  if(preview.mode==='edit'){edit(row,preview);return}
+  if(preview.mode==='cancel'){
+    reviewHeading(row,'Проверка отмены обещания');
+    button(editor,'Подтвердить отмену',async()=>{
+      await post({action:'cancelPromise',id:row.id,version:row.version});await refresh();
+    });
+    button(editor,'Закрыть',()=>editor.replaceChildren()).focus();return;
+  }
+  if(preview.mode==='match'){
+    const matches=available(row);
+    if(!matches.length || matches.length!==preview.matchCount ||
+      (preview.transactionId && !matches.some(tx=>tx.id===preview.transactionId)))return stale();
+    reviewHeading(row,'Проверка сверки обещания');
+    const select=matchControls(editor,row,matches,preview);
+    button(editor,'Закрыть',()=>editor.replaceChildren());
+    select.focus();
   }
 }

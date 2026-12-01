@@ -13,6 +13,14 @@ function el(parent,tag,text) {
 function amount(value,currency) {
   return Number.isSafeInteger(value) ? new Intl.NumberFormat('ru-RU',{style:'currency',currency}).format(value/100) : 'Нет данных';
 }
+export function taxChangeDisplay({field,before,after},currency){
+  const name=inputs.find(([key])=>key===field)?.[1];
+  if(name)return [name,amount(before,currency),amount(after,currency)];
+  if(field==='regime')return ['Режим налогообложения',regimes[before]||before,regimes[after]||after];
+  if(field==='year')return ['Налоговый год',before,after];
+  if(field==='quarter')return ['Отчётный квартал',before,after];
+  throw Error('Изменилось описание налоговых полей. Откройте расчёт снова.');
+}
 function edit(tax,post,refresh) {
   const dialog=el(document.body,'dialog');dialog.className='tax-dialog';dialog.setAttribute('aria-labelledby','tax-edit-title');
   el(dialog,'h2','Налоговые данные ИП').id='tax-edit-title';

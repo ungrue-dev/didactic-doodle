@@ -32,7 +32,7 @@ function balanceScale(values) {
   return Array.from({length:upper-lower+1},(_,i)=>(upper-i)*step);
 }
 
-export function renderCashflow(parent,model,today) {
+export function renderCashflow(parent,model,today,selectedDate) {
   const {days,currency,taxKnown}=model;
   const current=days.findIndex(day=>day.date===today);
   const figure=element(parent,'figure','monthly-cashflow');
@@ -176,5 +176,7 @@ export function renderCashflow(parent,model,today) {
       event.preventDefault();show(next[event.key]);
     }
   });
-  show(current<0?0:current);
+  const initial=selectedDate?days.findIndex(day=>day.date===selectedDate):current;
+  show(initial<0?0:initial);
+  if(selectedDate)stage.focus();
 }

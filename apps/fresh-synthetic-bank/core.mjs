@@ -123,7 +123,13 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
         else if(pathname==='/v1/balance-floors' && (method==='GET'||method==='POST')){
           if(method==='POST'){
             const account=sourceAccount(accounts,b.accountId,b.currency)
-            check(Object.keys(b).length===3 && (b.floorMinor===null || Number.isSafeInteger(b.floorMinor) && b.floorMinor>=0),400,'invalid_floor')
+            const compared=Object.hasOwn(b,'expectedFloorMinor')
+            const validFloor=value=>value===null || Number.isSafeInteger(value) && value>=0
+            check(Object.keys(b).length===(compared?4:3) && validFloor(b.floorMinor) && (!compared || validFloor(b.expectedFloorMinor)),400,'invalid_floor')
+            if(compared){
+              const current=listFloors(s,[account]).accounts[0].floorMinor
+              check(current===b.expectedFloorMinor || current===b.floorMinor,409,'floor_changed')
+            }
             setFloor(s,account,b.floorMinor)
           }
           result=listFloors(s,accounts)

@@ -45,7 +45,7 @@ const floorList=object({accounts:{type:'array',items:object({id:str,name:str,cur
 const floorResponse={description:'Current session account thresholds',content:{'application/json':{schema:floorList}}}
 paths['/v1/balance-floors']={
  get:{summary:'Read thresholds for open accounts',responses:{200:floorResponse}},
- post:{summary:'Set or clear a threshold with the proposal bearer',requestBody:{required:true,content:{'application/json':{schema:{...object({accountId:str,currency:str,floorMinor}),additionalProperties:false}}}},responses:{200:floorResponse,default:{description:'JSON error code'}}}
+ post:{summary:'Set or clear a threshold. An optional expectedFloorMinor compares the reviewed value in the same transaction.',requestBody:{required:true,content:{'application/json':{schema:{...object({accountId:str,currency:str,floorMinor,expectedFloorMinor:floorMinor}),required:['accountId','currency','floorMinor'],additionalProperties:false}}}},responses:{200:floorResponse,409:{description:'Reviewed threshold has changed'},default:{description:'JSON error code'}}}
 }
 paths['/v1/drafts'].post.parameters.push({name:'X-Check-Draft-Funds',in:'header',required:false,schema:{type:'string',enum:['1']},
  description:'For a new draft require current available balance to cover the amount and fee. No funds are reserved. An idempotent replay retrieves the original draft.'})

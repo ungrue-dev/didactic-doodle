@@ -12,6 +12,7 @@ export function app(api=handler,readActivity=activity){return http.createServer(
  if(req.url.split('?')[0]==='/api/activity')return readActivity(req,res);
  const pages={
    '/navigation.css':['navigation.css','text/css'], '/navigation.js':['navigation.js','text/javascript'],
+   '/workspace-review.js':['workspace-review.js','text/javascript'],
    '/tax-ui.js':['tax-ui.js','text/javascript'],
    '/cashflow-chart.js':['cashflow-chart.js','text/javascript'],
    '/dashboard.js':['dashboard.js','text/javascript'],

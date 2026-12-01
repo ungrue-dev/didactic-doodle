@@ -862,7 +862,7 @@
         }
       },
       "post": {
-        "summary": "Set or clear a threshold with the proposal bearer",
+        "summary": "Set or clear a threshold. An optional expectedFloorMinor compares the reviewed value in the same transaction.",
         "requestBody": {
           "required": true,
           "content": {
@@ -882,6 +882,15 @@
                     "type": "string"
                   },
                   "floorMinor": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "Minor units in the account currency. Null disables the warning."
+                  },
+                  "expectedFloorMinor": {
                     "type": [
                       "integer",
                       "null"
@@ -943,6 +952,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Reviewed threshold has changed"
           },
           "default": {
             "description": "JSON error code"
