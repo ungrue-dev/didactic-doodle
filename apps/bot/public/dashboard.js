@@ -63,7 +63,7 @@ export function installDashboard(post) {
     const outflows=known && relevant ? [[tax.dueDate,tax.dueMinor],[tax.priorDueDate,tax.priorOutstandingMinor]]
       .filter(([day,value])=>day>=data.today && day<=data.through && Number.isSafeInteger(value) && value>0)
       .map(([dueDate,value])=>({dueDate,amountMinor:-value})) : [];
-    const taxDue=-outflows.reduce((total,row)=>total+row.amountMinor,0);
+    const taxDue=outflows.reduce((total,row)=>total-row.amountMinor,0);
     const net=balance+expected-taxDue;
     const hero=node(root,'article',undefined,'overview-hero');
     const head=node(hero,'div',undefined,'dashboard-head');
