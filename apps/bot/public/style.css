@@ -323,3 +323,4 @@ header nav svg{display:none}
 @media(prefers-reduced-motion:reduce){
  *,*::before,*::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
+.promise-review time,.promise-review>small{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}

@@ -204,7 +204,7 @@ function renderPromiseReview(line,review,chatId){
  }
  const status=add(section,'p','Запись появится в списке обещаний после подтверждения.');status.setAttribute('role','status');
  const buttons=add(section,'div','');buttons.className='promise-actions';
- for(const [action,label] of [['acceptPromise','Подтвердить запись'],['declinePromise','Отказаться']]){
+ for(const [action,label] of [['acceptPromise','Записать обещание'],['declinePromise','Отказаться']]){
    const button=add(buttons,'button',label);button.type='button';button.dataset.promiseDecision=action;
    button.onclick=async()=>{
      if(historyUI.id!==chatId || navigating || !section.isConnected || button.disabled)return;
@@ -213,6 +213,8 @@ function renderPromiseReview(line,review,chatId){
        const result=await post({action,ticket:review.ticket});
        if(!['accepted','declined'].includes(result.decision))throw Error('Сервис не подтвердил решение. Проверьте раздел «Обещания».');
        buttons.remove();status.textContent=result.decision==='accepted'?'Обещание записано.':'Вы отказались от записи.';
+       if(result.at){const time=add(section,'time',new Date(result.at).toLocaleString('ru-RU'));time.dateTime=result.at;}
+       if(result.decision==='accepted' && result.id)add(section,'small','Номер записи · '+result.id);
        if(result.decision==='accepted')refreshDashboard();
      }catch(error){
        status.textContent=error.message;
