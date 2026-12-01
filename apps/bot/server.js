@@ -1,12 +1,17 @@
+import embed from './api/embed.js';
+import {securityPolicy} from './embed-policy.js';
 import activity from './api/activity.js';
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import handler from './api/chat.js';
 export function app(api=handler,readActivity=activity){return http.createServer(async(req,res)=>{
- res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+ const path = req.url.split('?')[0];
+ if(['/embed','/embed/'].includes(path))return embed(req,res);
+ res.setHeader('Content-Security-Policy',securityPolicy());
  if(req.url==='/api/chat')return api(req,res);
  if(req.url.split('?')[0]==='/api/activity')return readActivity(req,res);
  const pages={
+   '/mark.svg':['mark.svg','image/svg+xml'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'],
    '/fonts/onest-cyrillic.woff2':['fonts/onest-cyrillic.woff2','font/woff2'],
    '/fonts/onest-latin.woff2':['fonts/onest-latin.woff2','font/woff2'],
    '/fonts/OFL.txt':['fonts/OFL.txt','text/plain'],

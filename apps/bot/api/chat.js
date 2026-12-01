@@ -1,3 +1,4 @@
+import {trustedParents} from '../embed-policy.js';
 import {promiseAction,promiseRequest,promiseIntent,promiseModel} from '../promised-incoming.js';
 import {agentActions,readTool} from '../agent-actions.js';
 import {actionLogFields} from '../public/action-log.js';
@@ -229,7 +230,10 @@ export function makeHandler(env=process.env, request=fetch){
  const getCookie=name=>cookies.find(c=>c.startsWith(name+'='))?.slice(name.length+1);
  const issued=[];
  function issue(name,value,age){
-   issued.push(name+'='+value+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+age+(origin.protocol==='https:'?'; Secure':''));
+   const flags=origin.protocol==='https:'
+     ? (trustedParents(env).length ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Strict; Secure')
+     : 'SameSite=Strict';
+   issued.push(name+'='+value+'; HttpOnly; '+flags+'; Path=/; Max-Age='+age);
    res.setHeader('Set-Cookie',issued.length===1?issued[0]:issued);
  }
  if(historyAction || (isChat && body.chatId)){

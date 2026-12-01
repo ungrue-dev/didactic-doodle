@@ -1,6 +1,7 @@
 import {installBalanceFloor,showFloorWarning} from './balance-floor.js';
 import {renderActionLog} from './action-log.js';
 import {markdown,installViews,installHistory} from './views.js';
+if (/^\/embed\/?$/.test(location.pathname)) document.body.classList.add('embedded');
 const log=document.querySelector('#log'),form=document.querySelector('form'),input=document.querySelector('#msg');
 const add=(parent,tag,value)=>{const e=document.createElement(tag);e.textContent=value;parent.append(e);return e};
 const scroll=()=>log.lastElementChild?.scrollIntoView({block:'end'});
