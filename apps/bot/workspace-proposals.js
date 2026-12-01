@@ -1,11 +1,12 @@
+import {reviewLabels} from './public/workspace-review-labels.js';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {namespace} from './redis-config.js';
 import {redisTransport} from './chat-memory.js';
 import {threadId} from './chat-history.js';
-import {settingsProposalTools,validateSettingsTool,prepareSettingsProposal} from './settings-proposals.js';
-import {promiseProposalTools,validatePromiseProposalTool,preparePromiseProposal} from './promise-review-handoff.js';
-import {destinationProposalTools,validateDestinationTool,prepareDestinationProposal} from './review-destinations.js';
+import {settingsProposalTools,validateSettingsTool,prepareSettingsProposal,requestedSettingTool} from './settings-proposals.js';
+import {promiseProposalTools,validatePromiseProposalTool,preparePromiseProposal,requestedPromiseTool} from './promise-review-handoff.js';
+import {destinationProposalTools,validateDestinationTool,prepareDestinationProposal,requestedDestinationKind} from './review-destinations.js';
 
 const groups=[
   [settingsProposalTools,validateSettingsTool,prepareSettingsProposal],
@@ -23,13 +24,27 @@ const kinds={
   prepareBalanceFloor:['balanceFloor'],prepareTaxUpdate:['taxUpdate'],preparePromiseReview:['reviewPromise'],
   reviewDestination:['document','receipt','draft','incoming','cashflow']
 };
-export const proposalInstructions='По явной просьбе пользователя изменить порог используй prepareBalanceFloor, изменить налоговые данные — prepareTaxUpdate, изменить, отменить или сверить обещание — preparePromiseReview. По явной просьбе перейти к конкретному документу, квитанции, черновику, графику или форме демопоступления вызывай reviewDestination. Для вопросов о состоянии используй инструменты чтения. При status=review создана карточка для пользователя. Скажи, какие полученные из банка данные можно проверить и что делает кнопка. Подготовка карточки ничего не меняет. Не утверждай, что режим изменён, документ подписан, обещание отменено или деньги переведены. Если status иной, объясни результат и уточни недостающие данные; не заявляй о карточке.';
+export function requestedWorkspaceReview(text){
+  const kind=requestedDestinationKind(text);
+  if(kind)return {name:'reviewDestination',kind};
+  const name=requestedSettingTool(text) || requestedPromiseTool(text);
+  return name?{name}:undefined;
+}
+export function reviewPresentation(preview){
+  return {buttonLabel:preview.label || reviewLabels[preview.kind],opensOnUserClick:true,screenOpened:false,bankChanged:false,
+    ...(preview.kind==='incoming'?{amountKnown:false,detailsShownBeforeCredit:false}:{})};
+}
+
+export const proposalInstructions='По явной просьбе пользователя изменить порог используй prepareBalanceFloor, изменить налоговые данные — prepareTaxUpdate, изменить, отменить или сверить обещание — preparePromiseReview. По явной просьбе перейти к конкретному документу, квитанции, черновику, графику или форме демопоступления вызывай reviewDestination. Для вопросов о состоянии используй инструменты чтения. При status=review карточка подготовлена, экран ещё не открыт. Назови настоящую кнопку из presentation.buttonLabel и объясни своими словами, что пользователь может нажать её. Фразы «я открыл», «открываю» и «форма уже открыта» неверны. В форме демопоступления нет заранее указанных суммы и реквизитов. Подготовка карточки ничего не меняет. Не утверждай, что режим изменён, документ подписан, обещание отменено или деньги переведены. Если status иной, объясни результат и уточни недостающие данные; не заявляй о карточке.';
 
 // The model may describe a proposed change, but cannot report executing it.
 export function claimsWorkspaceExecution(text,preview){
   if(!preview)return false;
   const clauses=text.toLowerCase().replace(/ё/g,'е').split(/[.!?;\n]+/u);
   return clauses.some(clause=>{
+    if(/(?:^\s*|[,:—]\s*|(?:^|\s)я\s+)(?:уже\s+)?(?:открыл[аи]?|открываю)(?=\s|$)/u.test(clause))return true;
+    if(/(?:форм[ауы]|экран|график|карточк[ауи]|документ)\s+(?:уже\s+)?открыт[аы]?/u.test(clause) && !/(?:не |будет |после )/u.test(clause))return true;
+    if(preview.kind==='incoming' && /(?:провер|ввести|введи|укаж|указа|покажа|показан).{0,55}(?:сумм|реквизит)/u.test(clause) && !/(?:не |после )/u.test(clause))return true;
     if(/(?:не|будет|будут|буду|после|когда|если|можно|чтобы)\s/u.test(clause))return false;
     if(/(?:^|\s)(?:я\s+)?(?:установил|изменил|поменял|записал|отменил|сверил|зачислил|перевел|подписал)[аи]?\s+(?:новый\s+|ваш[аиуе]?\s+)?(?:порог|режим|налоговы[ей]|обещание|поступление|деньги|документ|акт)/u.test(clause))return true;
     if(['balanceFloor','taxUpdate','reviewPromise','incoming'].includes(preview.kind)){

@@ -1,12 +1,8 @@
+import {reviewLabels as labels} from './workspace-review-labels.js';
 import {taxChangeDisplay} from './tax-ui.js';
 
 const settings=new Set(['balanceFloor','taxUpdate']);
-const labels={
-  balanceFloor:'Проверить изменение порога',taxUpdate:'Проверить налоговые данные',
-  document:'Открыть документ',receipt:'Открыть квитанцию',draft:'Проверить черновик',
-  incoming:'Открыть форму поступления',cashflow:'Открыть график',
-  reviewPromise:'Проверить обещание'
-};
+
 
 function element(parent,tag,text){
   const node=document.createElement(tag);if(text!==undefined)node.textContent=text;parent.append(node);return node;

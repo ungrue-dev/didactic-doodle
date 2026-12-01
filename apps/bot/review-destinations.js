@@ -158,11 +158,24 @@ async function recordDestination(kind,args,text,bankGet){
   return review({...base,receipt:selected});
 }
 
+const directiveOf=message=>normalize(message.replace(/«[^»]*»|"[^"]*"|„[^“]*“|“[^”]*”/gu,' '));
+
+// Only explicit requests for a UI action constrain model tool choice. Reading
+// document contents or explaining what a chart shows remains a data question.
+export function requestedDestinationKind(message){
+  const text=directiveOf(message);
+  if(!direct.test(text) || disallowed.test(text) ||
+    /(?:^| )(?:что|сколько|какой|какая|какие|почему|объясни|назови|перечисли|номер договора|содержимое|содержание)(?: |$)/u.test(text))return;
+  const navigate=/(?:^| )(?:откро(?:й|йте)|открыть|перейди(?:те)?|подпиши(?:те)?|подписать|запусти(?:те)?|смоделируй(?:те)?|на подпись|для подписания|форму|диалог)(?: |$)/u;
+  if(!navigate.test(text) && !(/(?:покаж|вывед)/u.test(text) && subjects.cashflow.test(text)))return;
+  return kinds.find(kind=>subjects[kind].test(text));
+}
+
 export async function prepareDestinationProposal(name,args,userMessage,bankGet,priorChoice){
   validateDestinationTool(name,args);
   if(isDestinationChoiceReply(userMessage,priorChoice))return resolveChoice(args,userMessage,bankGet,priorChoice);
   const text=normalize(userMessage);
-  const directive=normalize(userMessage.replace(/«[^»]*»|"[^"]*"|„[^“]*“|“[^”]*”/gu,' '));
+  const directive=directiveOf(userMessage);
   if(!direct.test(directive) || disallowed.test(directive) || !subjects[args.kind].test(text))
     return generic('needs_explicit_request','ask_to_open_the_bank_screen');
   if(args.kind==='incoming')return review({kind:'incoming',label:labels.incoming});
