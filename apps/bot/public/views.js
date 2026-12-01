@@ -118,7 +118,7 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft)
             const link=element(item,'button','Исходный чат');link.className='pending-source';
             link.setAttribute('aria-label',label+' — открыть исходный чат');
             link.onclick=async()=>{
-              if(live?.isConnected){select('chat');live.focus();return}
+              if(live?.isConnected){await select('chat',false);if(live.isConnected)live.focus();return}
               if(!await historyUI.openChat(row.chatId) && current===version){
                 status.textContent='Не удалось открыть исходный чат.';status.hidden=false;
               }
