@@ -12,6 +12,7 @@ import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
 import {documentAction,validDocumentRequest,humanDocumentAction} from '../business-documents.js';
 import {invalidFloorAmount} from '../settings-proposals.js';
 import {classifyIntent} from '../jev-intent.js';
+import {counterpartyIntent,counterpartyPrompt,ungroundedCounterparty} from '../counterparty-intent.js';
 import {requestsPayerDirectory} from '../promise-evidence.js';
 import {collectionPrompt,clarificationQuestion,inaccurateClarification,claimsPromiseSaved,claimsPromiseCard} from '../promise-collection.js';
 import {promiseAction,promiseRequest,promiseEvidence,verifiedPromise,promiseRead} from '../promised-incoming.js';
@@ -262,7 +263,7 @@ export function makeHandler(env=process.env, request=fetch){
  const timingStarted=performance.now();
  let timing;
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
- let record,archiveOwner,reviewChat,workspaceReview,payerQuestionId,payerDirectory;
+ let record,archiveOwner,reviewChat,workspaceReview,payerQuestionId,payerDirectory,counterpartyTurn,counterpartyForm;
  let conversation=[],promiseInputs=[],priorPromiseBinding,promiseBinding,paymentTrail=[],lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
  const actions=agentActions();
  const send=async(status,data)=>{
@@ -388,7 +389,7 @@ export function makeHandler(env=process.env, request=fetch){
      if(accepted===-1)return send(404,{error:'Чат не найден.'});
      if(accepted===-2)return send(409,{code:'request_changed',error:'С этим идентификатором уже принято другое сообщение.'});
      if(accepted===0)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
-     record=response=>history.append(body.chatId,requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide,promiseBinding);
+     record=response=>history.append(body.chatId,requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide,promiseBinding,counterpartyTurn);
      const window=await history.conversation(body.chatId,requestId,body.message);
      if(!window)return send(404,{error:'Чат не найден.'});
      conversation=window.messages;promiseInputs=window.promiseInputs;priorPromiseBinding=window.promiseBinding;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;lastReview=window.lastReview;lastReviewGuide=window.lastReviewGuide;reference=window.reference;
@@ -637,8 +638,11 @@ export function makeHandler(env=process.env, request=fetch){
  }
  const priorPromise=body.chatId?(priorPromiseBinding===binding?promiseInputs:[]):session.promiseInputs||[];
  if(!body.chatId && priorPromise.length)conversation=priorPromise.map(content=>({role:'user',content}));
- const newPromise=!command && !body.selection && !/^плательщик:/iu.test(body.message.trim()) && promiseEvidence([body.message]);
- const promiseMessages=[...(newPromise?[]:priorPromise),body.message];
+ const counterparty=!command && !body.selection && !body.payerQuestionId && counterpartyIntent(body.message,session.counterpartyName===true);
+ counterpartyTurn=Boolean(counterparty);
+ if(session.counterpartyName)await remember({...session,counterpartyName:undefined});
+ const newPromise=!counterparty && !command && !body.selection && !/^плательщик:/iu.test(body.message.trim()) && promiseEvidence([body.message]);
+ const promiseMessages=counterparty?priorPromise:[...(newPromise?[]:priorPromise),body.message];
  let collection=!command && !body.selection && (newPromise || (priorPromise.length?promiseEvidence(promiseMessages):null));
  let promiseToday;
  if(collection){
@@ -646,6 +650,10 @@ export function makeHandler(env=process.env, request=fetch){
    ({date:promiseToday}=await bank('promise-reviews?date='+encodeURIComponent('сегодня')));
    check(typeof promiseToday==='string' && /^\d{4}-\d{2}-\d{2}$/u.test(promiseToday));
    collection=promiseEvidence(promiseMessages,promiseToday);
+ }
+ if(counterparty && collection?.complete)collection=null;
+ if(counterparty && !counterparty.declined){
+   counterpartyForm={name:counterparty.name,mode:collection?'promise':'standalone',...(collection && payerQuestionId?{questionId:payerQuestionId}:{})};
  }
  const jev=await classifyIntent({env,request,key,message:body.message,
    context:priorPromise.length && active?'both':priorPromise.length?'promise':active?'payment':'none',signal:client.signal,timing});
@@ -658,7 +666,7 @@ export function makeHandler(env=process.env, request=fetch){
  const pending=session.repeatChoice;
  const declinedRepeat=!collection && !command && !body.selection && declinesRepeat(body.message,Boolean(pending));
  if(declinedRepeat && pending)await remember({...session,repeatChoice:undefined});
- const choice=!declinedRepeat && !collection && !command && !body.selection && pending && (!pending.answered || (body.requestId && pending.answered===body.requestId)) ? pending : undefined;
+ const choice=!counterparty && !declinedRepeat && !collection && !command && !body.selection && pending && (!pending.answered || (body.requestId && pending.answered===body.requestId)) ? pending : undefined;
  const repeating=Boolean(command || choice);
  const selector=command?.[1]?.trim() ?? choice?.selector ?? '';
  let repeatStep=repeating?'transactions':undefined, selected, nextChoice;
@@ -670,7 +678,7 @@ export function makeHandler(env=process.env, request=fetch){
    return {result:repeatSelection(transactions,payees,selector,choice,body.message),payees};
  }
  let writtenFields,writtenTerms;
- if(!collection && !repeating && !declinedRepeat && !body.selection && paymentOrder.test(body.message.trim()) && !explicitBatchRequest(body.message)){
+ if(!counterparty && !collection && !repeating && !declinedRepeat && !body.selection && paymentOrder.test(body.message.trim()) && !explicitBatchRequest(body.message)){
    const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
    writtenFields=writtenPaymentFields(body.message,accounts,payees);
    if(writtenFields && Object.keys(proposal).every(key=>writtenFields[key]!==undefined)){
@@ -681,11 +689,11 @@ export function makeHandler(env=process.env, request=fetch){
  if(declinedRepeat)messages.splice(-1,0,{role:'system',content:JSON.stringify({repeatDeclined:true,newDrafts:0,existingPaymentsChanged:false,
    instruction:'Пользователь отказался повторять перевод. Коротко подтверди, что повтор пропущен. Пользователь не просил оформить другой платёж или отменить уже существующие переводы.'})});
  const unresolvedBatch=session.batchEvidence;
- const savedBatch=!collection && unresolvedBatch && (!unresolvedBatch.answered || unresolvedBatch.answered===body.requestId)?unresolvedBatch:null;
+ const savedBatch=!counterparty && !collection && unresolvedBatch && (!unresolvedBatch.answered || unresolvedBatch.answered===body.requestId)?unresolvedBatch:null;
  if(savedBatch)messages.splice(-1,0,{role:'system',content:JSON.stringify({batchAwaitingDetails:{item:savedBatch.item,quotes:savedBatch.spans.map(([start,length])=>savedBatch.text.slice(start,start+length))}})});
  const commonFollow=savedBatch && commonBatchReply(savedBatch,body.message);
  const batchText=commonFollow?savedBatch.text+'\n'+body.message:body.message;
- const needsBatch=!collection && !repeating && !body.selection && Boolean(commonFollow || explicitBatchRequest(body.message));
+ const needsBatch=!counterparty && !collection && !repeating && !body.selection && Boolean(commonFollow || explicitBatchRequest(body.message));
  const requestedCount=needsBatch?batchCount(batchText):0;
  const batchOverLimit=requestedCount>8;
  let batchDirectory;
@@ -709,7 +717,7 @@ export function makeHandler(env=process.env, request=fetch){
  const destinationChoice=offeredDestination?.until>Date.now() && isDestinationChoiceReply(body.message,offeredDestination)
    ?{kind:offeredDestination.kind,ids:offeredDestination.ids,...(offeredDestination.kind==='cashflow'?{date:offeredDestination.date}:{})}:undefined;
  if(offeredDestination || (previousDocument && !readReference))await remember({...session,destinationChoice:undefined,lastReadDocument:readReference?previousDocument:undefined});
- let reviewRoute=referringToDocument?{name:'reviewDestination',kind:'document'}:destinationChoice?{name:'reviewDestination',kind:destinationChoice.kind}:requestedWorkspaceReview(body.message);
+ let reviewRoute=counterparty?undefined:referringToDocument?{name:'reviewDestination',kind:'document'}:destinationChoice?{name:'reviewDestination',kind:destinationChoice.kind}:requestedWorkspaceReview(body.message);
  const negativeFloor=reviewRoute?.name==='prepareBalanceFloor' && invalidFloorAmount(body.message);
  if(negativeFloor){
    reviewRoute=undefined;
@@ -719,7 +727,7 @@ export function makeHandler(env=process.env, request=fetch){
  if(reviewRoute)collection=null;
  if(collection){
    if(collection.complete)reviewRoute={name:'registerPromise'};
-   if(collection.missing.includes('payer')){
+   if(!counterparty?.declined && (collection.missing.includes('payer') || counterpartyForm)){
      payerDirectory={payers:[],source:'unavailable',requested:requestsPayerDirectory(body.message),...(payerQuestionId?{questionId:payerQuestionId}:{})};
      try{
        const {payers}=await bank('promise-payers');
@@ -728,10 +736,11 @@ export function makeHandler(env=process.env, request=fetch){
        }
      }catch(error){if(client.signal.aborted)throw error}
    }
-   messages.splice(-1,0,{role:'system',content:JSON.stringify(collectionPrompt(collection,payerDirectory))});
+   if(!counterparty)messages.splice(-1,0,{role:'system',content:JSON.stringify(collectionPrompt(collection,payerDirectory))});
    if(!collection.complete)promiseBinding=binding;
  }
 
+ if(counterparty)messages.splice(-1,0,{role:'system',content:JSON.stringify(counterpartyPrompt(counterpartyForm))});
  if(reviewRoute && reviewRoute.name!=='registerPromise')messages.splice(-1,0,{role:'system',content:JSON.stringify({
    requestedTool:reviewRoute.name,kind:reviewRoute.kind,offeredChoice:destinationChoice,
    ...(referringToDocument?{previouslyReadDocumentId:readReference?.lastReadId??null,
@@ -804,9 +813,9 @@ export function makeHandler(env=process.env, request=fetch){
  if(declinedRepeat)sealed=true;
  modelLoop: for(let round=0;round<5;round++){
  let m,category='network';
- const requestedTool=negativeFloor || declinedRepeat?undefined:repeatStep && repeatStep!=='done'?repeatStep:expectedTool || (needsDirectory?'payees':undefined);
- const toolChoice=requestedTool?{type:'function',function:{name:requestedTool}}:(sealed || round===4 || repeating)?'none':undefined;
- const facts=declinedRepeat || collection && !collection.complete?null:actionFacts({directory,selectedPayee,promiseReview,cards,decision,active,accountChoices});
+ const requestedTool=counterparty || negativeFloor || declinedRepeat?undefined:repeatStep && repeatStep!=='done'?repeatStep:expectedTool || (needsDirectory?'payees':undefined);
+ const toolChoice=requestedTool?{type:'function',function:{name:requestedTool}}:(counterparty || sealed || round===4 || repeating)?'none':undefined;
+ const facts=counterparty || declinedRepeat || collection && !collection.complete?null:actionFacts({directory,selectedPayee,promiseReview,cards,decision,active,accountChoices});
  const roundStarted=performance.now();
  let finishModel;
  try{
@@ -851,7 +860,7 @@ export function makeHandler(env=process.env, request=fetch){
    else if(category==='malformed' && error instanceof TypeError)category='network';
    return providerFailure('model_'+category,completionErrors[category]);
  }
- if(collection && !collection.complete &&
+ if(!counterparty && collection && !collection.complete &&
     (m.tool_calls?.length || !m.content?.trim() || containsModelInstructions(m.content) || inaccurateClarification(m.content,collection,payerDirectory) || /<\s*\|\s*DSML/iu.test(m.content))){
    if(retriedPromise || round>=4){
      await rememberPromise();
@@ -885,6 +894,16 @@ export function makeHandler(env=process.env, request=fetch){
    retriedToolFormat=true;
    messages.push({role:'system',content:'Предыдущий ответ нарушил формат API. Ответь обычным текстом либо вызови доступный инструмент только через структурированное поле tool_calls.'});
    continue;
+ }
+ if(counterparty){
+   if(m.tool_calls?.length || !m.content?.trim() || ungroundedCounterparty(m.content,counterpartyForm)){
+     if(round>=1)return providerFailure('model_malformed',completionErrors.malformed);
+     messages.push({role:'system',content:'Ответь обычным текстом по фактам: '+JSON.stringify(counterpartyPrompt(counterpartyForm))});
+     continue;
+   }
+   if(counterpartyForm && !counterpartyForm.name)await remember({...session,counterpartyName:true});
+   await rememberPromise();
+   return send(200,{source:'model',message:m.content.trim().slice(0,2400),...(counterpartyForm?{counterpartyForm}:{}),...(payerDirectory?{payerDirectory}:{})});
  }
  if(!m.tool_calls?.length){
    const draftFacts=paymentIssue || paymentReport || (cards.length?draftIssue(cards.map(c=>({status:c.draft.status})),cards.length):null);

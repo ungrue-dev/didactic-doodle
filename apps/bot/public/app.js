@@ -418,7 +418,7 @@ async function submitChat(message,selection,sourceChat,payerQuestionId){
      else{renderAssistantAnswer(line,d.message,d.actionLog,d.workspaceReview);line.className='answer'}
      log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
      if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
-     if(d.payerDirectory)payerUI.show(line,d.payerDirectory,chatId);
+     if(d.payerDirectory || d.counterpartyForm)payerUI.show(line,d.payerDirectory,chatId,d.counterpartyForm);
      if(d.promiseReview)renderPromiseReview(line,d.promiseReview,chatId);
      if(d.draft)card(d);
      else if(d.drafts?.length){
