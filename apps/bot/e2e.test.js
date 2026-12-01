@@ -272,10 +272,24 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  await historyPost({action:'openArchive',chatId:iterative.id});
  assert.equal((await scoped(iterative.id,'Какой у нас талисман?')).message,'сапфировая выдра');
  assert.equal((await scoped(isolated.id,'Какой у нас талисман?')).message,'не знаю');
- for(let i=0;i<8;i++)await scoped(iterative.id,'баланс');
- assert.equal((await scoped(iterative.id,'Какой у нас талисман?')).message,'не знаю');
+ for(let i=0;i<13;i++)await scoped(iterative.id,'баланс');
+ assert.equal((await scoped(iterative.id,'Какой у нас талисман?')).message,'сапфировая выдра');
  const visible=await historyPost({action:'openArchive',chatId:iterative.id});
  assert(visible.messages.some(m=>m.role==='user' && m.text==='Наш талисман — сапфировая выдра.'));
+ const savedFlow=(await historyPost({action:'newChat'})).chat;
+ for(const msg of ['отправь бабки','типографии хочу перевести','7к','нет, лучше 6к','мастерской хочу перевести'])
+   assert(!(await scoped(savedFlow.id,msg)).draft);
+ for(let i=0;i<13;i++)await scoped(savedFlow.id,'кому ты можешь перевести деньги?');
+ await redis.elapse();
+ await historyPost({action:'openArchive',chatId:savedFlow.id});
+ assert(!(await scoped(isolated.id,'продолжи перевод')).draft);
+ const beforeRestore=draftPosts;
+ const reminder=await scoped(savedFlow.id,'с основного');
+ assert(!reminder.draft);assert.match(reminder.message,/6000 BYN/);assert.match(reminder.message,/Мастерская/);
+ assert.equal(draftPosts,beforeRestore);
+ const restored=(await scoped(savedFlow.id,'продолжи перевод')).draft;
+ assert.deepEqual([restored.payeeId,restored.accountId,restored.currency,restored.amountMinor,restored.status],['p0','main','BYN',600000,'pending']);
+ assert(!(await scoped(savedFlow.id,'продолжи перевод')).draft);
  const beforeThreadDrafts=draftPosts;
  const setup=await scoped(firstThread.id,'переведи деньги');
  assert.match(setup.message,/сумму/);

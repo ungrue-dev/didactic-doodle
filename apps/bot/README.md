@@ -30,4 +30,6 @@ A signed session owns one revisioned Redis value with a 120-second TTL. The bot 
 
 ### Saved conversation context
 
-For each named chat the model receives up to eight most recent completed user/assistant pairs, limited to 8 KiB of sanitized text. Older turns remain visible in chat history. Each model request reads only the signed archive owner’s selected thread. Tool calls, approval tickets and receipts are excluded. The separate verified payment context expires after 120 seconds. Archive text cannot authorize a draft or confirm a transfer.
+Each request for a saved chat includes all available sanitized text in chronological user/assistant pairs. The archive admits up to 100 pairs of 600 characters per role (120,000 characters before role framing); older chats use the same archive. No transcript is shared between threads. Financial reads and receipts retain their existing redacted summaries.
+
+A verified partial transfer also saves its selected fields separately from transcript text. It is bound to the chat and bank session and rechecked against the live directory and open accounts. After the two-minute active context expires, a completed set of saved terms can be reviewed and resumed with «продолжи перевод». Starting a new transfer, cancelling or producing a draft retires the saved partial instruction. Payment authorization remains on the human confirmation card.

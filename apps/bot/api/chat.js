@@ -176,7 +176,7 @@ export function makeHandler(env=process.env, request=fetch){
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
  let record,archiveQuestion,financialRead=false;
- let conversation=[];
+ let conversation=[],savedTransfer,transferUpdate;
  const send=async(status,data)=>{
    if(record && status===200){
      try{if(!await record(data,financialRead,archiveQuestion)){data={...data,historySaved:false,historyError:'archive_limit'}}}
@@ -237,9 +237,9 @@ export function makeHandler(env=process.env, request=fetch){
    }
    const window=await history.conversation(body.chatId,body.requestId);
    if(!window)return send(404,{error:'Чат не найден.'});
-   conversation=window.messages;
+   conversation=window.messages;savedTransfer=window.transferContext;
    if(!window.remaining)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
-   record=(response,read,question)=>history.append(body.chatId,body.requestId,body.message,response,read,question);
+   record=(response,read,question)=>history.append(body.chatId,body.requestId,body.message,response,read,question,(response.draft||response.drafts)?null:transferUpdate);
  }
  const cookie=getCookie('vsession');
  let identity;
@@ -376,18 +376,39 @@ export function makeHandler(env=process.env, request=fetch){
  }
  let typed;
  const startPayment=/^(?:переведи|отправь|новый\s+перевод|подготовь\s+(?:чек|перевод|черновик))(?:\s+(?:деньги|бабки))?(?:\s+(.+?))?[.!]?$/iu.exec(body.message.trim());
- const collecting=collection?.until>Date.now();
+ const resume=/^продолж(?:и|им)(?:\s+(?:этот|наш))?\s+перевод[.!]?$/iu.test(body.message.trim());
+ const cancel=/^(?:отмена|отмени|отмени перевод|отменить перевод)[.!]?$/iu.test(body.message.trim());
+ const binding=createHmac('sha256',env.SESSION_SECRET).update('conversation-payment:'+memoryScope).digest('hex');
+ const saved=savedTransfer?.binding===binding?savedTransfer:undefined;
+ if(startPayment||cancel)transferUpdate=null;
+ if(resume && !collection && !saved)return send(200,{message:'Какой перевод подготовить? Укажите получателя, сумму, валюту и счёт.'});
+ const live=collection?.until>Date.now();
  const affirmative=/^да[.!]?$/iu.test(body.message.trim());
+ const collecting=live || Boolean(saved && !startPayment && !affirmative);
  if(affirmative && !collecting && !(pending?.until>Date.now()))return send(200,{message:'Что именно вы хотите сделать? Для отправки подготовленного черновика используйте кнопку подтверждения.'});
- if(collecting && /^(?:отмена|отмени|отмени перевод|отменить перевод)[.!]?$/iu.test(body.message.trim()))return send(200,{message:'Подготовка перевода отменена.'});
+ if((collecting||saved) && cancel)return send(200,{message:'Подготовка перевода отменена.'});
  if(startPayment || (collecting && !readInterruption)){
    const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
-   const fragment=startPayment?startPayment[1]:body.message;
-   const yes=collecting && !startPayment && affirmative;
+   const fragment=startPayment?startPayment[1]:resume?null:body.message;
+   const previous=live?collection:(saved && {...saved.terms,key:saved.operation});
+   const yes=live && !startPayment && affirmative;
    const acceptPayee=yes && collection.confirmPayee && !collection.confirmUnit;
+   function checkpoint(state){
+     const terms={};
+     for(const name of ['accountId','payeeId','currency','amountMinor'])if(state[name]!==undefined)terms[name]=state[name];
+     // A pending suggestion or unit question has not been selected by the user.
+     if(state.confirmPayee)delete terms.payeeId;
+     if(state.confirmUnit)delete terms.currency;
+     transferUpdate={binding,terms,operation:state.key};
+   }
    const update=acceptPayee?{confirmPayee:false}:yes && collection.confirmUnit?{currency:'BYN',confirmUnit:false}:fragment?paymentSlots(fragment,accounts,payees):{};
+   if(!update && collecting && /^(?:нет|лучше|поправка|исправление|точнее)(?:\s|[,.:])/iu.test(body.message)){
+     transferUpdate=null;
+     return send(200,{message:'Уточните новые условия перевода: получателя, сумму, валюту и счёт.'});
+   }
    if(!update && collecting && !startPayment && /^\s*\d[^?;]*(?:\sили\s|\sлибо\s)\d/iu.test(body.message)){
-     const next={...collection};delete next.amountMinor;
+     const next={...previous,until:Date.now()+120000};delete next.amountMinor;
+     checkpoint(next);
      await remember({...session,collection:next});
      return send(200,{message:'Укажите одну точную сумму перевода.'});
    }
@@ -395,9 +416,9 @@ export function makeHandler(env=process.env, request=fetch){
      delete update.currency;update.confirmUnit=true;
    }
    if(update?.currency)update.confirmUnit=false;
-   if(update && !yes && collection?.confirmPayee)update.confirmPayee=false;
+   if(update && !yes && collection?.confirmPayee && update.payeeId)update.confirmPayee=false;
    if(update){
-     const prior=startPayment?{}:collection;
+     const prior=startPayment?{}:previous||{};
      const state={...prior,...update,key:prior.key||randomUUID(),until:Date.now()+120000};
      if(update.recipientHint)delete state.payeeId;
      if(update.payeeId)delete state.recipientHint;
@@ -415,8 +436,13 @@ export function makeHandler(env=process.env, request=fetch){
      // Keep existing complete single-turn commands on their validated path.
      if(!startPayment || missing.length){
        if(missing.length){
+         checkpoint(state);
          await remember({...session,collection:state});
          return send(200,{message:state.confirmUnit?'Вы имели в виду белорусские рубли (BYN)?':'Укажите '+missing.join(', ')+'.'});
+       }
+       if(!live && saved && !resume){
+         checkpoint(state);
+         return send(200,{message:'Сохранены условия: '+payee.name+', '+(state.amountMinor/100)+' '+state.currency+', '+account.name+'. Чтобы подготовить новый черновик, напишите «продолжи перевод».'});
        }
        typed={collected:true,acceptedPayee:acceptPayee,key:state.key,account,payee,args:{payeeId:payee.id,accountId:account.id,currency:state.currency,amountMinor:state.amountMinor}};
      }

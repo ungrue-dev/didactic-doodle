@@ -48,8 +48,9 @@ export function fixtureRedis(){
    cache.clear();
  }
  async function elapse(){
-   if(!process.env.TEST_REDIS_PORT)return expire();
-   await Promise.all([...keys].map(key=>command(['EXPIRE',key,1])));
+   const pending=[...keys].filter(key=>key.startsWith('vadarod:chat-memory:'));
+   if(!process.env.TEST_REDIS_PORT){for(const key of pending)cache.delete(key);return}
+   await Promise.all(pending.map(key=>command(['EXPIRE',key,1])));
    await new Promise(done=>setTimeout(done,1200));
  }
  return {env,url,request,expire,elapse};

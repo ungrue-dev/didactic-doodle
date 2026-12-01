@@ -49,15 +49,13 @@ export function chatHistory(env,request,sid){
    async conversation(id,requestId){
      const raw=await command(['HGET',key,id],1048576);
      if(!raw)return null;
-     const turns=JSON.parse(raw),messages=[];
-     let bytes=0;
-     for(const turn of turns.filter(t=>t.id!==requestId).slice(-8).reverse()){
-       const user=safeText(turn.user),assistant=safeText(turn.assistant);
-       bytes+=Buffer.byteLength(user)+Buffer.byteLength(assistant);
-       if(bytes>8192)break;
-       messages.unshift({role:'user',content:user},{role:'assistant',content:assistant});
-     }
-     return {remaining:100-turns.length,messages};
+     const turns=JSON.parse(raw);
+     // Archive admission limits each thread to 100 pairs of 600 characters per role.
+     const messages=turns.filter(turn=>turn.id!==requestId).flatMap(turn=>[
+       {role:'user',content:safeText(turn.user)},{role:'assistant',content:safeText(turn.assistant)}
+     ]);
+     const last=turns.findLast(turn=>Object.hasOwn(turn,'transferContext'));
+     return {remaining:100-turns.length,messages,transferContext:last?.transferContext};
    },
    async read(id,cursor,includeIndex=false){
      const [index,raw]=await command(['EVAL',readThread,1,key,id],1048576);
@@ -67,10 +65,10 @@ export function chatHistory(env,request,sid){
      const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=includeIndex?0:Math.max(0,end-25);
      return {chat,...(includeIndex?{chats}:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:'assistant',text:t.assistant}])};
    },
-   async append(id,requestId,message,response,financialRead,archiveQuestion){
+   async append(id,requestId,message,response,financialRead,archiveQuestion,transferContext){
      const user=safeText(message);
      const assistant=response.draft||response.drafts?'Подготовлен учебный черновик.':response.receipt?'Квитанция учебной операции.':response.accounts?'Показаны сведения учебного банка.':financialRead?(archiveQuestion||'Показаны сведения учебного банка.'):safeText(response.message);
-     const turn={id:requestId||randomUUID(),user,assistant};
+     const turn={id:requestId||randomUUID(),user,assistant,...(transferContext!==undefined?{transferContext}:{})};
      return await command(['EVAL',appendPair,1,key,id,JSON.stringify(turn),user.slice(0,60)||'Новый чат',new Date().toISOString()])===1;
    }
  };
