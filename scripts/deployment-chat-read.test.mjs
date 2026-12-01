@@ -87,11 +87,10 @@ test('Every open account has its own monthly balance, posted movements and proje
       assert.equal(day.actualCloseMinor, balance)
       balance -= income - outflow
     }
-    const eligible = accounts.filter(other => other.currency === account.currency)
     balance = account.balanceMinor
     for (const day of series.days.slice(current)) {
       const expected = records.filter(p => p.status === 'open' && !p.transactionId && p.dueDate === day.date
-        && p.currency === account.currency && (p.accountId === account.id || (!p.accountId && eligible.length === 1)))
+        && p.currency === account.currency && p.accountId === account.id)
         .reduce((sum, p) => sum + p.amountMinor, 0)
       assert.equal(day.expectedIncomingMinor, expected)
       assert.ok(Number.isSafeInteger(day.estimatedOutgoingMinor) && day.estimatedOutgoingMinor >= 0)
@@ -100,6 +99,12 @@ test('Every open account has its own monthly balance, posted movements and proje
       assert.equal(day.projectedCloseMinor, balance)
     }
   }
+  const unassigned = new Map(flow.unassigned.map(row => [row.currency, row.expectedIncomingMinor]))
+  const expectedUnassigned = new Map()
+  for (const p of records) if (!p.accountId && p.status === 'open' && !p.transactionId && p.dueDate >= flow.today && p.dueDate <= flow.endInclusive) {
+    expectedUnassigned.set(p.currency, (expectedUnassigned.get(p.currency) ?? 0) + p.amountMinor)
+  }
+  assert.deepEqual(unassigned, expectedUnassigned)
 })
 
 test('Live assistant reads the synthetic bank and preserves financial state', async t => {
