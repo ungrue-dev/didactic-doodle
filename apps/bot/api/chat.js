@@ -5,7 +5,7 @@ import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspacePro
 import {workspaceReadTools,isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
 import {actionFacts,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
-import {explicitBatchRequest,batchRows,completeRowQuotes,batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
+import {batchCount,commonBatchReply,explicitBatchRequest,batchRows,completeRowQuotes,batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
 import {documentAction,validDocumentRequest,humanDocumentAction} from '../business-documents.js';
 import {promiseAction,promiseRequest,verifiedPromise,promiseRead} from '../promised-incoming.js';
@@ -578,19 +578,21 @@ export function makeHandler(env=process.env, request=fetch){
  const unresolvedBatch=session.batchEvidence;
  const savedBatch=unresolvedBatch && (!unresolvedBatch.answered || unresolvedBatch.answered===body.requestId)?unresolvedBatch:null;
  if(savedBatch)messages.splice(-1,0,{role:'system',content:JSON.stringify({batchAwaitingDetails:{item:savedBatch.item,quotes:savedBatch.spans.map(([start,length])=>savedBatch.text.slice(start,start+length))}})});
- const needsBatch=!repeating && !body.selection && explicitBatchRequest(body.message);
- const requestedCount=needsBatch?body.message.trim().split(/\s*[;\n]\s*/u).length:0;
+ const commonFollow=savedBatch && commonBatchReply(savedBatch,body.message);
+ const batchText=commonFollow?savedBatch.text+'\n'+body.message:body.message;
+ const needsBatch=!repeating && !body.selection && Boolean(commonFollow || explicitBatchRequest(body.message));
+ const requestedCount=needsBatch?batchCount(batchText):0;
  const batchOverLimit=requestedCount>8;
  let batchDirectory;
  if(batchOverLimit){
    messages.splice(-1,0,{role:'system',content:JSON.stringify({validation:'batch_limit',requested:requestedCount,maximum:8,draftCreated:false})});
  }else if(needsBatch){
    const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
-   batchDirectory={accounts,payees,rows:batchRows(body.message,accounts,payees,groundedRecipient,explicitAmountMinor)};
+   batchDirectory={accounts,payees,rows:batchRows(batchText,accounts,payees,groundedRecipient,explicitAmountMinor)};
    messages.splice(-1,0,{role:'system',content:JSON.stringify({
      requestedTool:'proposeBatch',requestedRows:batchDirectory.rows,sourceAccounts:accounts.map(({id,name,currency,status})=>({id,name,currency,status})),
      recipientDirectory:payees.map(({id,name})=>({id,name})),
-     quoteInstructions:'Каждая строка — одно полное предложение пользователя между разделителями, включая глагол. Выбери ID из справочника по названию.'
+     quoteInstructions:'Скопируй каждую строку requestedRows по порядку, включая её quote и проверенные поля. В одном предложении quote может быть одной суммой; при явном «по» строки могут иметь одинаковую цитату. Для неполных полей используй только подтверждённые в сообщении сведения.'
    })});
  }
  const referringToDocument=refersToReadDocument(body.message);
@@ -619,7 +621,7 @@ export function makeHandler(env=process.env, request=fetch){
      documentsRead.set(result.id,result.revision);
    return result;
  });
- messages[0].content+=' Для нескольких отдельных платежей используй proposeBatch одним вызовом со всеми строками. Для каждой укажи quote — её полный дословный фрагмент с реквизитами (без общей преамбулы). Сверь ID по справочнику. Сумма после «по» относится ко всем только при явном общем условии. При неизвестных полях опусти их и вызови proposeBatch со всеми строками. По результату проверки уточни номер строки и недостающие сведения. Для короткого уточнения по batchAwaitingDetails повтори все исходные quote и добавь к аргументам строки уточнённые поля. Каждый черновик подтверждается отдельно.';
+ messages[0].content+=' Для нескольких отдельных платежей используй proposeBatch одним вызовом со всеми строками. Для каждой укажи quote из requestedRows или её дословный фрагмент с суммой. Общие реквизиты могут быть названы один раз. Сверь ID по справочнику. Сумма после «по» относится ко всем только при явном общем условии. При неизвестных полях опусти их и вызови proposeBatch со всеми строками. По результату проверки уточни номер строки и недостающие сведения. Для короткого уточнения по batchAwaitingDetails повтори все исходные quote и добавь к аргументам строки уточнённые поля. Каждый черновик подтверждается отдельно.';
  if(repeating)messages.splice(-1,0,{role:'system',content:'Пользователь повторяет проведённый исходящий платёж. Вызови transactions без фильтра. Для selected вызови transactionReference в режиме repeat с указанными ID, затем при sufficient вызови propose с точными verifiedTerms. При clarify_once задай один вопрос и перечисли варианты по порядку с номерами и ID. При unresolved, no_matching_payment, history_changed или недоступных условиях объясни результат без нового вопроса. Сообщай о черновике только после pending_human_review. Формулируй ответ своими словами.'});
  let collectedThisTurn=false, cards=[], sealed=batchOverLimit, checkedRecipient, accountRows;
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
@@ -823,11 +825,12 @@ export function makeHandler(env=process.env, request=fetch){
    const {accounts,payees}=batchDirectory || await Promise.all([bank('accounts'),bank('payees')]).then(([a,p])=>({accounts:a.accounts,payees:p.payees}));
    const rawItems=batchDirectory?completeRowQuotes(calls[0].args.items,batchDirectory.rows):calls[0].args.items;
    const slotReply=savedBatch && (paymentSlots(body.message,accounts,payees) || payees.some(p=>[p.id,p.name].includes(body.message.trim())));
-   const evidence=completeBatchEvidence(body.message,rawItems,savedBatch,slotReply);
+   const evidence=commonFollow?{text:batchText,items:rawItems,continued:true}:completeBatchEvidence(body.message,rawItems,savedBatch,slotReply);
    const result=verifyBatch(evidence.text,evidence.items,accounts,payees,groundedRecipient,explicitAmountMinor);
    if(!result.rows){
      finish('terms_incomplete');
-     const missing=clarificationEvidence(evidence.text,evidence.items,result);
+     const missing=result.commonEvidence || clarificationEvidence(evidence.text,evidence.items,result);
+     delete result.commonEvidence;
      if(missing && body.chatId){
        await remember({...session,batchEvidence:missing});keepBatchEvidence=true;
      }

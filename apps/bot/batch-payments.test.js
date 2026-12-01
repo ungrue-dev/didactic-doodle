@@ -140,3 +140,89 @@ test('draft narrative checks decimal, currency, grouping and sign against the ba
   for(const text of ['600 000 BYN','6 000 USD','Сумма: 600 000','0,25 BYN','−0.25 USD','USD -0.25','Сумма: -0,25'])
     assert.equal(matchesDraftAmounts(text,cards),false,text);
 });
+
+test('two drafts for one verified payee bind shared terms and each monetary occurrence without posting money',async t=>{
+  let nomination,lastTool;
+  const model=(_url,opt)=>{
+    const req=JSON.parse(opt.body),last=req.messages.at(-1);
+    if(last.role==='tool'){
+      lastTool=JSON.parse(last.content);
+      return Response.json({choices:[{message:{content:lastTool.validation?'Уточните реквизиты.':'Проверьте подготовленные черновики.'}}]});
+    }
+    const context=req.messages.map(m=>{try{return JSON.parse(m.content)}catch{return null}}).find(m=>m?.requestedRows);
+    assert.equal(req.tool_choice?.function?.name,'proposeBatch');
+    return Response.json({choices:[{message:{tool_calls:[{id:'one-payee',type:'function',function:{name:'proposeBatch',
+      arguments:JSON.stringify({items:nomination(context.requestedRows)})}}]}}]});
+  };
+  const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+  const jar=new Map();
+  async function req(path,body){
+    const resp=await fetch(demo.url+path,{headers:{Cookie:[...jar.values()].join('; '),Origin:demo.url,'Content-Type':'application/json'},
+      ...(body?{method:'POST',body:JSON.stringify(body)}:{})});
+    for(const line of resp.headers.getSetCookie()){const pair=line.split(';')[0];jar.set(pair.split('=')[0],pair)}
+    const data=await resp.json();assert.equal(resp.status,200,JSON.stringify(data));return data;
+  }
+  const action=body=>req('/api/chat',body);
+  const {chat}=await action({action:'newChat'});
+  const send=(message,requestId=randomUUID())=>action({action:'chat',chatId:chat.id,message,requestId});
+  const ledger=()=>req('/api/activity?view=transactions').then(d=>d.transactions);
+  const pending=()=>req('/api/activity?view=pending').then(d=>d.pending);
+  const balance=await action({action:'getOverview'}).then(d=>d.accounts);
+  const initial=await ledger(),payee=initial.find(row=>row.payeeId==='p0').payeeName;
+  const args=(amountMinor,quote)=>({quote,payeeId:'p0',amountMinor,currency:'BYN',accountId:'main'});
+  async function pair(msg,make,sums,recipient='p0'){
+    nomination=make;const key=randomUUID();
+    const res=await send(msg,key);
+    assert.ok(res.drafts,JSON.stringify({msg,out:lastTool}));
+    const drafts=res.drafts.map(c=>c.draft);
+    assert.deepEqual(drafts.map(d=>[d.payeeId,d.accountId,d.amountMinor]),sums.map(sum=>[recipient,'main',sum]));
+    assert.equal(new Set(res.drafts.map(c=>c.ticket)).size,2);
+    assert.equal(new Set(drafts.map(d=>d.id)).size,2);
+    assert.deepEqual((await send(msg,key)).drafts.map(c=>c.draft.id),drafts.map(d=>d.id));
+  }
+  const stem='Подготовь два отдельных платежа ';
+  await pair('Подготовь два отдельных платежа получателю Бумага «Крапинка» с основного счёта: 200 и 400 BYN.',
+    rows=>rows,[20000,40000],'p3');
+  await pair(stem+'получателю '+payee+' на 200 и 400 BYN с основного счёта',
+    ()=>[args(40000,payee),args(20000,payee)],[20000,40000]);
+  await pair(stem+'с основного счёта на 200 BYN и 400 BYN получателю '+payee,rows=>rows,[20000,40000]);
+  await pair(stem+'получателю '+payee+' с основного: первый — 200 BYN, второй — 400 BYN',rows=>rows,[20000,40000]);
+  await pair('Подготовь 2 платежа по 200 BYN с основного счёта получателю '+payee,rows=>rows,[20000,20000]);
+  await pair('2 платежа по 200 BYN с основного счёта получателю '+payee,rows=>rows,[20000,20000]);
+  const full=amount=>'Подготовь перевод '+amount+' BYN с основного счёта получателю '+payee;
+  await pair(full(200)+'; '+full(400),()=>[args(40000,payee),args(20000,payee)],[20000,40000]);
+  await pair(full(200)+'; '+full(200),()=>[args(20000,payee),args(20000,payee)],[20000,20000]);
+  const existing=await pending();
+  const correct=stem+'получателю '+payee+' на 200 и 400 BYN с основного счёта';
+  for(const [text,make] of [
+    [correct,()=>[args(20000,payee),args(30000,payee)]],
+    [correct,()=>[args(20000,payee),{...args(40000,payee),payeeId:'p1'}]],
+    [correct,()=>[args(20000,payee),{...args(40000,payee),accountId:'reserve'}]],
+    [correct,()=>[args(20000,payee),{...args(40000,payee),currency:'USD'}]],
+    [correct,()=>[args(20000,payee),args(20000,payee)]],
+    [correct,()=>[args(20000,'неизвестный фрагмент'),args(40000,payee)]],
+    [correct,()=>[args(20000,'20'),args(40000,payee)]],
+    [correct,()=>[args(20000,'Ма'),args(40000,payee)]],
+    [correct.replace('400','−400'),()=>[args(20000,payee),args(40000,payee)]],
+    [correct.replace('400','не 400'),()=>[args(20000,payee),args(40000,payee)]],
+  ]){
+    nomination=make;
+    const out=await send(text);assert(!out.draft && !out.drafts,text);assert.equal(lastTool.draftCreated,false);
+    assert.deepEqual(await pending(),existing);
+  }
+  nomination=rows=>rows;
+  const incomplete=await send(stem+'получателю '+payee+' на 200 и 400 BYN');
+  assert(!incomplete.draft && !incomplete.drafts);assert.equal(lastTool.validation,'source_account_needs_clarification');
+  assert.deepEqual(await pending(),existing);
+  const clarificationId=randomUUID(),completed=await send('с основного',clarificationId);
+  assert.deepEqual(completed.drafts.map(c=>c.draft.amountMinor),[20000,40000]);
+  assert.deepEqual((await send('с основного',clarificationId)).drafts.map(c=>c.draft.id),completed.drafts.map(c=>c.draft.id));
+  const noUnits=await send(stem+'получателю '+payee+' на 200 и 400');
+  assert(!noUnits.drafts);assert.equal(lastTool.validation,'amount_or_currency_needs_clarification');
+  const units=await send('в BYN');
+  assert(!units.drafts);assert.equal(lastTool.validation,'source_account_needs_clarification');
+  const source=await send('основного счёта');
+  assert.deepEqual(source.drafts.map(c=>c.draft.amountMinor),[20000,40000]);
+  assert.deepEqual(await ledger(),initial);
+  assert.deepEqual((await action({action:'getOverview'})).accounts,balance);
+});
