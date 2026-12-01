@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {preparePromiseProposal,validatePromiseProposalTool} from './promise-review-handoff.js';
+import {preparePromiseProposal,requestedPromiseTool,validatePromiseProposalTool} from './promise-review-handoff.js';
 
 const name='preparePromiseReview';
 const one={id:'00000000-0000-4000-8000-000000000001',version:2,status:'open',payer:'ООО «Колос»',dueDate:'2026-07-26',currency:'BYN',amountMinor:40000};
@@ -58,6 +58,25 @@ test('wrong, missing, ambiguous or closed promises cannot open an unrelated form
   ]){
     const result=await generate(args,text);assert.equal(result.reason,reason);assert.equal(result.preview,undefined);
   }
+  unchanged();
+});
+
+test('delete by promise ID and payer opens only the cancellation review',async()=>{
+  const {generate,calls,unchanged}=setup();
+  const message='Удали обещание '+one.id+' от '+one.payer;
+  assert.equal(requestedPromiseTool(message),name);
+  assert.deepEqual(await generate({mode:'cancel',id:one.id},message),{
+    status:'review',preview:{kind:'reviewPromise',mode:'cancel',...one}
+  });
+  for(const payer of [two.payer,'Незнакомый плательщик']){
+    const result=await generate({mode:'cancel',id:one.id},'Удалите обещание '+one.id+' от '+payer);
+    assert.equal(result.reason,'selection_does_not_match_request');
+    assert.equal(result.preview,undefined);
+  }
+  const negated='Не удали обещание '+one.id;
+  assert.equal(requestedPromiseTool(negated),undefined);
+  assert.equal((await generate({mode:'cancel',id:one.id},negated)).reason,'specify_requested_action');
+  assert.deepEqual(calls,['promises','promises','promises']);
   unchanged();
 });
 

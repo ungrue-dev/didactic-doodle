@@ -67,3 +67,33 @@ test('directory queries preserve an active missing payer but never become a paye
     assert.ok(!candidate.terms.currency,suffix);
   }
 });
+
+test('incoming debt survives the observed typos, and a malformed month cannot consume the amount',()=>{
+  const noisy='Добвь обещние, мне должны выплотить 120 бун 12 декабяр';
+  const known={amountMinor:12000,currency:'BYN'};
+  assert.deepEqual(evidence([noisy],today),{terms:known,missing:['payer','date'],ambiguous:['date'],complete:false});
+  assert.deepEqual(evidence(['Добавь обещние, мне должны выплатить 120 BYN 12 декабря.'],today),
+    {terms:{...known,date:'12 декабря'},missing:['payer'],ambiguous:[],complete:false});
+  assert.deepEqual(evidence(['Добвь обещние мне должны выплотить 120 бун 12 декабря'],today).missing,['payer']);
+  const clear='Добавь обещание. Ромашка обещала выплатить 120 BYN 12 декабря.';
+  assert.deepEqual(evidence([noisy,clear],today).terms,{...known,date:'12 декабря',payer:'Ромашка'});
+  assert.deepEqual(evidence(['Добавь обещание: Галерея «Штрих» обещает выплатить 120 BYN 12 декабря.'],today).terms,
+    {...known,date:'12 декабря',payer:'Галерея «Штрих»'});
+  for(const other of ['Оплати 120 BYN 12 декабря','Я должен выплатить 120 BYN 12 декабря','Сколько мне должны выплатить 12 декабря?','Не добавляй обещание: мне должны выплатить 120 BYN'])
+    assert.equal(evidence([other],today),null);
+});
+
+test('a negative amount can never authorize a positive incoming promise, including later corrections',()=>{
+  const positive={...full,amountMinor:1000};
+  for(const sign of ['минус ','МИНУС ','минус: ','минус ровно ','-','−','–','—','‐','- ','− ','-\u00a0']){
+    for(const text of ['Запиши обещание: плательщик Ромашка, '+sign+'10 BYN 12 декабря.',
+      'Добавь обещание: '+sign+'10 BYN 12 декабря от Ромашка.']){
+      const invalid=evidence([text],today);
+      assert.equal(invalid.complete,false,text);assert.ok(invalid.ambiguous.includes('amountMinor'),text);
+      assert.equal(verifiedPromise(positive,[text],today),null,text);
+    }
+    const change=['Ромашка обещала 10 BYN 12 декабря','Поправка: '+sign+'10 BYN'];
+    assert.equal(verifiedPromise(positive,change,today),null);
+    assert.deepEqual(evidence([...change,'Сумма 12,30 BYN'],today).terms,{...positive,amountMinor:1230});
+  }
+});

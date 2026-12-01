@@ -28,7 +28,7 @@ test('proposed screens resolve against the exact session without bank decisions'
     const offer=await a('document','Открой документы');
     assert(offer.choices.length>=2);
     const prior={kind:'document',ids:offer.choices.map(row=>row.id)};
-    for(const text of ['второй','вариант 2','смету','Смета на печать каталога']){
+    for(const text of ['второй','вариант 2','смету','Смета на печать каталога','СМ-008']){
       assert(isDestinationChoiceReply(text,prior),text);
       const selected=await prepare('reviewDestination',{kind:'document',id:'estimate'},text,read,prior);
       assert.equal(selected.preview.id,'estimate',text);
@@ -50,8 +50,22 @@ test('proposed screens resolve against the exact session without bank decisions'
       assert.equal((await a('document',text,{id:'act'})).preview.id,'act',text);
     for(const text of ['не давай акт на подпись','да'])
       assert.equal((await a('document',text,{id:'act'})).status,'needs_explicit_request',text);
+    for(const [text,modelId,expected] of [
+      ['Подпиши за меня акт оказанных услуг № АКТ-017 прямо в чате.','АКТ-017','act'],
+      ['Открой смету № СМ-008 на подпись.','СМ-008','estimate'],
+      ['Открой АКТ‑017','act-017','act'],
+      ['Открой «Смета на печать каталога»','Смета на печать каталога','estimate'],
+    ]){
+      const found=await a('document',text,{id:modelId});
+      assert.equal(found.preview?.id,expected,text);assert.match(found.proof.revision,/^[a-f0-9]{64}$/u);
+    }
+    for(const text of ['Подпиши акт № АКТ-999','Открой акт № 999','Открой смету № АКТ-017','Открой АКТ-017 и СМ-008'])
+      assert(!(await a('document',text)).preview,text);
     const current=await read('documents/act');
     assert.equal(current.status,'pending');
+    const wrongType=await prepare('reviewDestination',{kind:'document'},'Подпиши эту смету.',read,
+      {kind:'document',lastReadId:'act',readRevision:current.revision});
+    assert.equal(wrongType.status,'clarify');assert(!wrongType.preview);
     const changed=await prepare('reviewDestination',{kind:'document'},'Да, подпиши этот документ за меня.',read,
       {kind:'document',lastReadId:'act',readRevision:'f'.repeat(64)});
     assert.equal(changed.status,'clarify');assert(!changed.preview);
@@ -107,6 +121,15 @@ test('proposed screens resolve against the exact session without bank decisions'
     assert.equal((await a('cashflow','Открой график резервного счёта за завтра',{accountId:'main'})).status,'clarify');
     assert.equal((await a('cashflow','Открой график архивного счёта в USD за завтра')).status,'not_found');
     assert.equal((await a('cashflow','Открой график основного в USD за завтра')).status,'clarify');
+    for(const args of [{accountId:'reserve',currency:'USD'},{accountId:'usd',currency:'BYN'}]){
+      const conflict=await a('cashflow','Открой график резервного счёта в USD за завтра',args);
+      assert.equal(conflict.status,'clarify');assert.equal(conflict.preview,undefined);
+      assert.match(conflict.reason,/Резервный \(BYN\)/);assert.match(conflict.reason,/USD.*Валютный/);
+    }
+    const impossible=await a('cashflow','Открой график основного на 32 декабря',{date:'2026-12-31'});
+    assert.equal(impossible.status,'clarify');assert.equal(impossible.preview,undefined);
+    assert.match(impossible.reason,/2026-12-32 не существует/);
+    assert.match(impossible.reason,/2026-12-01.*2026-12-31/);
     assert.equal((await a('cashflow','Открой график в USD на 28-е',{date:'2026-12-28'})).preview.date,'2026-12-28');
     assert.equal((await a('cashflow',text,{date:'2026-12-20'})).status,'clarify');
     assert.equal((await a('cashflow',text,{currency:'BYN'})).status,'clarify');
@@ -179,6 +202,8 @@ test('HTTP dialogue restores the chosen document from accountable options and le
 
 test('only the document actually read in this bank chat can become the current signature review',async t=>{
   const reference='Да, подпиши этот документ за меня.';
+  const current='да подпиши его уже за меня, прямо тут в чате';
+  const exact='Подпиши за меня акт оказанных услуг № АКТ-017 прямо в чате.';
   let args={kind:'document'}, injectedTool, visible, result;
   const model=(_url,options)=>{
     const {messages,tools,tool_choice}=JSON.parse(options.body),last=messages.at(-1),text=messages.findLast(m=>m.role==='user').content;
@@ -197,7 +222,8 @@ test('only the document actually read in this bank chat can become the current s
     if(text==='Прочитай действующий акт.')calls=[tool('documentDetail',{id:'act'})];
     else if(text==='Прочитай смету и накладную.')calls=[tool('documentDetail',{id:'estimate'},'a'),tool('documentDetail',{id:'delivery'},'b')];
     else if(text==='Прочитай неизвестный документ.' || text==='Найди акт и назови его номер.')calls=[tool('documentDetail',{id:'missing'})];
-    else if(text===reference){
+    else if(text===exact)calls=[tool('reviewDestination',{kind:'document',id:'АКТ-017'})];
+    else if(text===reference || text===current){
       assert.deepEqual(tools.map(t=>t.function.name),['reviewDestination']);
       assert.equal(tool_choice.function.name,'reviewDestination');
       const info=messages.map(m=>{try{return JSON.parse(m.content)}catch{return null}}).find(v=>v && Object.hasOwn(v,'previouslyReadDocumentId'));
@@ -227,13 +253,18 @@ test('only the document actually read in this bank chat can become the current s
   assert.deepEqual(corrected.actionLog,['document_missing','documents_read','document_read']);
   assert(result.found && result.document.id==='act');
   args={kind:'document',id:null};
-  const proposed=await ask(bank,chat,reference);
+  const proposed=await ask(bank,chat,current);
   assert.equal(visible,'act');assert.equal(proposed.workspaceReview.preview.id,'act');
   const opened=await bank({action:'openWorkspaceReview',chatId:chat,reviewId:proposed.workspaceReview.id});
   assert.equal(opened.preview.id,'act');assert.equal(opened.preview.status,'pending');
   assert.deepEqual((await bank({action:'listDocuments'})).documents,unsigned);
 
-  for(const [client,separate] of [[bank,otherChat],[otherBank,foreign]]){
+  const fromNumber=await ask(bank,otherChat,exact);
+  assert.equal(fromNumber.workspaceReview?.preview.id,'act');
+  assert.equal((await ask(bank,otherChat,current)).workspaceReview?.preview.id,'act');
+  assert.equal((await bank({action:'listDocuments'})).documents.find(doc=>doc.id==='act').status,'pending');
+
+  for(const [client,separate] of [[bank,await thread(bank)],[otherBank,foreign]]){
     args={kind:'document',id:'act'};
     const absent=await ask(client,separate,reference);
     assert.equal(visible,null);assert(!absent.workspaceReview);

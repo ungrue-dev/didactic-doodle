@@ -24,8 +24,8 @@ function instruction(message) {
   if (/[?«»"'<>]/u.test(normalized)) return null;
   // Removing the request marker in place accepts either order (account first or
   // action first). The field-specific evidence below must explain the rest.
-  const text=normalized.replace(/(?<!\p{L})пожалуйста(?!\p{L})/gu,' ').replace(/[.!]$/u,'').trim();
-  const marker=/(?<!\p{L})(?:хочу\s+(?:держать|установить|изменить|обновить|поменять|отключить)|установи(?:те)?|поставь(?:те)?|измени(?:те)?|обнови(?:те)?|настрой(?:те)?|задай(?:те)?|поменяй(?:те)?|укажи(?:те)?|запиши(?:те)?|сделай(?:те)?|отключи(?:те)?|выключи(?:те)?|убери(?:те)?|сними(?:те)?)(?!\p{L})/u;
+  const text=normalized.replace(/(?:[.!]\s*|,\s*)не сохраняй(?:те)? без моего (?:нажатия|подтверждения)[.!]?$/u,'').replace(/(?<!\p{L})пожалуйста(?!\p{L})/gu,' ').replace(/[.!]$/u,'').trim();
+  const marker=/(?<!\p{L})(?:подготовь(?:те)?\s+(?:изменение|установку)|хочу\s+(?:держать|установить|изменить|обновить|поменять|отключить)|установи(?:те)?|поставь(?:те)?|измени(?:те)?|обнови(?:те)?|настрой(?:те)?|задай(?:те)?|поменяй(?:те)?|укажи(?:те)?|запиши(?:те)?|сделай(?:те)?|отключи(?:те)?|выключи(?:те)?|убери(?:те)?|сними(?:те)?)(?!\p{L})/u;
   const match=marker.exec(text);
   if (!match) return null;
   return {disable:/отключ|выключ|убер|сними/u.test(match[0]),text:text.replace(marker,' ').replace(/^[,\s]+|[,\s]+$/gu,'')};
@@ -46,10 +46,10 @@ const accountWords = {main:/основн(?:ой|ого|ому|ом|ый)|main/gu
 const clearGlue=text=>text.replace(/(?<!\p{L})(?:для|на|по|мне|моем|моего|новый|новое|сумм[аеуы]|равн(?:ым|ой)|до|в|размере|значение|значением)(?!\p{L})|[\s:=]/gu,'');
 const clarify=reason=>({status:'clarify',reason});
 function groundedFloor(args,order) {
-  if (!order || order.disable!==(args.floorMinor===null) || !/(?:порог|минимум)(?!\p{L})/u.test(order.text)) return false;
+  if (!order || order.disable!==(args.floorMinor===null) || !/(?:порог(?:а)?|минимум)(?!\p{L})/u.test(order.text)) return false;
   const account=accountWords[args.accountId];
   if ([...order.text.matchAll(account)].length!==1) return false;
-  let rest=order.text.replace(/,(?!\d)/gu,' ').replace(account,' ').replace(/(?<!\p{L})(?:порог|минимум|предупреждени[яей]|остатк[ауе]|счет(?:а|у|е)?)(?!\p{L})/gu,' ');
+  let rest=order.text.replace(/,(?!\d)/gu,' ').replace(account,' ').replace(/(?<!\p{L})(?:порог(?:а)?|минимум|предупреждени[яей]|остатк[ауе]|счет(?:а|у|е)?)(?!\p{L})/gu,' ');
   if (order.disable) {
     // An optional stated currency must still agree with the selected bank account.
     const codes=[...rest.matchAll(currencyToken)];
@@ -66,7 +66,14 @@ function groundedFloor(args,order) {
 export function requestedSettingTool(message){
   const order=instruction(message);
   if(!order || /(?:^|\s)(?:не|если|как|почему|ли|поясни|объясни|приведи|фразу|скажи)(?=\s|$)/u.test(order.text))return;
-  if(/(?:^|\s)(?:порог|минимум)(?:\s|$)/u.test(order.text))return 'prepareBalanceFloor';
+  if(/(?:^|\s)(?:порог(?:а)?|минимум)(?:\s|$)/u.test(order.text))return 'prepareBalanceFloor';
+}
+
+// Validate the signed amount before asking for a tool whose schema only accepts nonnegative values.
+export function invalidFloorAmount(message){
+  const order=instruction(message);
+  return Boolean(order && /(?:порог|минимум)/u.test(order.text) &&
+    /(?:минус\s+|[-−]\s*)\d/u.test(order.text));
 }
 
 export async function prepareSettingsProposal(name,args,userMessage,bankGet) {

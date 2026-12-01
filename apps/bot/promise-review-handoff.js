@@ -10,7 +10,7 @@ const fields={
   transactionId:{type:'string',pattern:'^[a-zA-Z0-9_-]{1,64}$',description:'Для match, если клиент указал конкретное поступление.'}
 };
 export const promiseProposalTools=[{type:'function',function:{name:'preparePromiseReview',
-  description:'Подготовить форму изменения или переноса (edit), отмены (cancel) или сверки с фактическим поступлением (match) для существующего обещания. Пользователь сам проверяет и подтверждает операцию в форме. Если цель неясна, запроси точный ID.',
+  description:'Подготовить форму изменения или переноса (edit), отмены (cancel, в том числе при просьбе «удали обещание») или сверки с фактическим поступлением (match) для существующего обещания. Пользователь сам проверяет и подтверждает операцию в форме. Если цель неясна, запроси точный ID.',
   parameters:{type:'object',properties:fields,required:['mode'],additionalProperties:false}}}];
 
 export function validatePromiseProposalTool(name,args){
@@ -33,7 +33,7 @@ const words=value=>String(value??'').normalize('NFKC').toLocaleLowerCase('ru').r
 const mentions=(text,part)=>Boolean(part) && (' '+text+' ').includes(' '+part+' ');
 const intent={
   edit:/(?:^| )(?:измени(?:те|ть)?|изменим|исправ(?:ь|ьте|ить|им)|(?:от)?редактир(?:уй|уйте|овать)|поменя(?:й|йте|ть|ем)|перенес(?:и|ите|ем|ти)|переносим|сдвин(?:ь|ьте|уть)|поправ(?:ь|ьте|ить))(?: |$)/u,
-  cancel:/(?:^| )(?:отмени(?:те|ть|м)?|аннулир(?:уй|уйте|овать)|сними(?:те)?)(?: |$)/u,
+  cancel:/(?:^| )(?:отмени(?:те|ть|м)?|аннулир(?:уй|уйте|овать)|сними(?:те)?|удали(?:те)?)(?: |$)/u,
   match:/(?:^| )(?:свер(?:ь|ьте|ить|им)|сопостав(?:ь|ьте|ить|им)|привяж(?:и|ите)|привязать)(?: |$)/u
 };
 export function requestedPromiseTool(message){
@@ -47,11 +47,12 @@ const live=row=>row.status==='open' || row.status==='overdue';
 function summary({id,version,status,payer,currency,amountMinor,dueDate,accountId}){
   return {id,version,status,payer,currency,amountMinor,dueDate,...(accountId?{accountId}:{})};
 }
-function payerMention(text,payer){
+function payerNames(payer){
   const normalized=words(payer);
   const distinctive=normalized.replace(/^(?:(?:ооо|оао|зао|ип|чуп|уп) )+/u,'');
-  return mentions(text,normalized) || mentions(text,distinctive);
+  return [normalized,distinctive];
 }
+const payerMention=(text,payer)=>payerNames(payer).some(name=>mentions(text,name));
 
 function amountInRequest(message,amountMinor,currency){
   const pattern=/(?<![\d.,-])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d{1,8})(?:[.,](\d{1,2}))?\s*(BYN|USD|белорусских рублей|доллар(?:ов|а)?)(?![\p{L}\d])/giu;
@@ -89,6 +90,12 @@ export async function preparePromiseProposal(name,args,userMessage,bank){
     return {status:'clarify',reason:'specify_payer_or_promise_id',total:candidates.length,candidates:candidates.slice(0,8).map(summary)};
   }
   const row=candidates[0];
+  if(args.mode==='cancel' && explicit.length){
+    const payerAfterId=text.split(words(row.id)+' от ')[1]?.replace(/ пожалуйста$/u,'');
+    if(payerAfterId!==undefined && !payerNames(row.payer).includes(payerAfterId)){
+      return {status:'clarify',reason:'selection_does_not_match_request'};
+    }
+  }
   if((args.id && args.id.toLowerCase()!==row.id.toLowerCase()) || (args.payer && !payerMention(words(row.payer),args.payer))){
     return {status:'clarify',reason:'selection_does_not_match_request'};
   }

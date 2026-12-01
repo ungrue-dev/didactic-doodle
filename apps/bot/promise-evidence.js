@@ -1,12 +1,18 @@
 const months=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 const boundary='(?<![\\p{L}\\d])';
 const end='(?![\\p{L}\\d])';
-const dateTokens=new RegExp(boundary+'(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\.\\d{1,2}\\.\\d{4}|\\d{1,2}\\s+(?:'+months.join('|')+')(?:\\s+\\d{2,4}(?:\\s+года)?)?|послезавтра|завтра|сегодня|через\\s+(?:(?:две|\\d{1,3})\\s+)?(?:неделю|недели|недель|день|дня|дней))'+end,'giu');
-const declaration=/(?:обеща(?:л[аои]?|ют|ет)(?!\p{L})|(?:добав(?:ь|ить)|запи(?:ши|сать)|зарегистрируй|созда(?:й|ть)|подготовь|внеси|оформи)(?:те)?[^.!?]{0,40}обещани[ея])/iu;
+// Recognize a possible month for clarification; only calendar() validates a date.
+const monthWord='(?:янв|фев|мар|апр|июн|июл|авг|сен|окт|ноя|дек)[а-я]{0,8}|ма[яй]';
+const dateTokens=new RegExp(boundary+'(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\.\\d{1,2}\\.\\d{4}|\\d{1,2}\\s+(?:'+monthWord+')(?:\\s+\\d{2,4}(?:\\s+года)?)?|послезавтра|завтра|сегодня|через\\s+(?:(?:две|\\d{1,3})\\s+)?(?:неделю|недели|недель|день|дня|дней))'+end,'giu');
+const declaration=/(?:обеща(?:л[аои]?|ют|ет)(?!\p{L})|(?:добав(?:ь|ить)|запи(?:ши|сать)|зарегистрируй|созда(?:й|ть)|подготовь|внеси|оформи)(?:те)?[^.!?]{0,40}обеща?ни[ея])/iu;
+// The debt is explicitly incoming even when the Russian word for "promise" is mistyped.
+const incomingDebt=/(?:^|[,;:.!]\s*|(?<!\p{L})обеща?ни[ея]\s+)(?:мне|нам)\s+должны\s+(?:выпл[ао]тить|заплатить|перечислить)(?!\p{L})/iu;
+const creationPrefix=/^(?:добавь|запиши|зарегистрируй|создай|подготовь|внеси|оформи)(?:те)?\s+(?:новое\s+)?обеща?ни[ея](?!\p{L})[,.!;:\s]*/iu;
+const promisedBy=/^(.+?)\s+обеща(?:л[аои]?|ет|ют)(?=\s|[,.]|$)/iu;
 const normalize=text=>text.normalize('NFKC').toLowerCase().replace(/ё/g,'е').trim();
 const blocked=/(?:^|\s)(?:не|отмени|отмена|если|какие|сколько|покажи|какой|перечисли|прогноз|почему|объясни|оплати|переведи|подпиши|открой|спасибо|подтверждаю|подтверди|отказываюсь|готово|согласен|согласна|окей|привет|приветствую|пока|баланс|документы|операции|платеж|погода|как дела|отчёт|отчет|расскажи|проверь|забудь|помоги)(?=[\s,.!?]|$)|\?/iu;
 const corrections=/^(?:(?:нет|точнее|поправка|исправление)[,:\s]+|(?:исправь|поменяй|замени|смени)\s+(?:(?:сумму|дату|плательщика)\s+)?(?:на\s+)?)/iu;
-const moneyToken=/(?<![\p{L}\d.,+−-])([+−-]?\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)(?!\d|[.,]\d)/gu;
+const moneyToken=/(?<![\p{L}\d.,+−-])((?:(?:минус\s*[:,]?\s*(?:(?:ровно|около|примерно|byn|usd)\s+)?|[+−‐–—-])\s*)?\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)(?!\d|[.,]\d)/giu;
 const ruble='руб(?:л(?:ей|ями|ях|и|я|ь)|\\.)?';
 const russianRuble='(?:(?:российск[а-я]*|рос[.]?)\\s+'+ruble+'|'+ruble+'\\s+(?:рф|россии)|rub|rur|₽)';
 const currencies=new RegExp('(?<!\\p{L})(?:'+russianRuble+'|byn|бун(?:ах|ами|ов|ы|а)?|белорусск(?:их|ие|ий|ого|ими)\\s+'+ruble+'|usd|доллар(?:ов|ами|ах|а|ы)?|eur|евро|'+ruble+')'+end,'giu');
@@ -85,7 +91,7 @@ function payerName(raw){
 function party(text,standalone){
   const named=/^(?:\s*плательщик\s*[:—-]?\s*|\s*от\s+)(.+)$/iu.exec(text);
   if(named)return payerName(named[1].split(/(?:\s*[,;]\s*|\s+(?=\d|на сумму|к дате))/iu)[0]);
-  const subject=/^(.+?)\s+обеща(?:л[аои]?|ет|ют)(?=\s|[,.]|$)/iu.exec(text);
+  const subject=promisedBy.exec(text);
   if(subject && payerName(subject[1]))return payerName(subject[1]);
   const after=/^(?:мне|нам)\s+обеща(?:л[аои]?|ют|ет)\s+(.+?)(?=\s+(?:\d|оплатить|перечислить|перевести|заплатить|завтра|сегодня)|[,.]|$)/iu.exec(text);
   if(after)return payerName(after[1]);
@@ -109,13 +115,14 @@ export function promiseEvidence(messages,today=minsk.format(Date.now())){
     }
     const replacing=corrections.test(text);
     text=text.replace(corrections,'').replace(/^не\s+[^,]+,\s*а\s+/iu,'');
-    const declared=declaration.test(text);
+    const declared=declaration.test(text) || incomingDebt.test(text);
     if(!text || blocked.test(text.replace(/сч[её]т\s+не\s+указан/giu,''))){active=false;continue}
     if(declared){
       for(const field of Object.keys(terms))delete terms[field];
       errors.clear();active=true;
     }
     if(!active)continue;
+    if(declared)text=text.replace(creationPrefix,'');
     let touched=declared;
     function put(key,value){
       touched=true;
@@ -123,7 +130,7 @@ export function promiseEvidence(messages,today=minsk.format(Date.now())){
       else{errors.delete(key);terms[key]=value;}
     }
     // A name such as ООО «12 декабря» supplies no payment date or numeric amount.
-    const subject=/^(.+?)\s+обеща(?:л[аои]?|ет|ют)(?=\s|[,.]|$)/iu.exec(text);
+    const subject=promisedBy.exec(text);
     const details=(subject?text.slice(subject[1].length):text).replace(/«[^»]*»|"[^"]*"|„[^“”]*[“”]|“[^”]*”/gu,' ');
     const dates=Array.from(details.matchAll(dateTokens),m=>m[0]);
     if(dates.length)put('date',dates.length===1 && calendar(dates[0],today)?dates[0]:undefined);

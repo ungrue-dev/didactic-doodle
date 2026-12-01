@@ -37,10 +37,10 @@ export function reviewPresentation(preview){
     ...(kind==='document' && status==='pending'?{nextButton:{label:decisionLabels.documentReview,effect:'show_signature_confirmation'}}:{}),
     finalButton:finalLabel?{label:finalLabel,location:'inside_opened_screen',requiresSeparateHumanClick:true}:null,
     ...(kind==='draft'?{alternativeDecisionLabel:decisionLabels.rejectDraft}:{}),
-    ...(kind==='incoming'?{amountKnown:false,detailsShownBeforeCredit:false}:{})};
+    ...(kind==='incoming'?{amountKnown:false,detailsShownBeforeCredit:false,editableFields:[],parametersSelectedBy:'bank',dismissButton:'Отклонить'}:{})};
 }
 
-export const proposalInstructions='По явной просьбе пользователя изменить порог используй prepareBalanceFloor, изменить, отменить или сверить обещание — preparePromiseReview. По явной просьбе перейти к конкретному документу, квитанции, черновику, графику или форме демопоступления вызывай reviewDestination. Для вопросов о состоянии используй инструменты чтения. При status=review карточка подготовлена, экран ещё не открыт. Назови настоящую кнопку из presentation.buttonLabel и объясни своими словами, что пользователь может нажать её. Кнопка карточки только открывает экран и никогда не сохраняет изменение. Если объясняешь, как применить предложение, раздельно назови первую кнопку и точное имя finalButton.label внутри открытой формы. Если указан nextButton, он открывает отдельное подтверждение перед finalButton. Для finalButton=null описывай доступный просмотр, не предлагай подпись или проведение. Фразы «я открыл», «открываю» и «форма уже открыта» неверны. В форме демопоступления нет заранее указанных суммы и реквизитов. Подготовка карточки ничего не меняет. Не утверждай, что документ подписан, обещание отменено или деньги переведены. Если status иной, объясни результат и уточни недостающие данные; не заявляй о карточке.';
+export const proposalInstructions='По явной просьбе пользователя изменить порог используй prepareBalanceFloor, изменить, отменить или сверить обещание — preparePromiseReview. По явной просьбе перейти к конкретному документу, квитанции, черновику, графику или форме демопоступления вызывай reviewDestination. Для вопросов о состоянии используй инструменты чтения. При status=review карточка подготовлена, экран ещё не открыт. Назови настоящую кнопку из presentation.buttonLabel и объясни своими словами, что пользователь может нажать её. Кнопка карточки только открывает экран и никогда не сохраняет изменение. Если объясняешь, как применить предложение, раздельно назови первую кнопку и точное имя finalButton.label внутри открытой формы. Если указан nextButton, он открывает отдельное подтверждение перед finalButton. Для finalButton=null описывай доступный просмотр, не предлагай подпись или проведение. Фразы «я открыл», «открываю» и «форма уже открыта» неверны. В диалоге демопоступления нет полей ввода: «Сгенерировать» поручает учебному банку выбрать параметры и провести поступление, «Отклонить» закрывает диалог. Подготовка карточки ничего не меняет. Не утверждай, что документ подписан, обещание отменено или деньги переведены. Если status иной, объясни результат и уточни недостающие данные; не заявляй о карточке.';
 
 // When the reply attributes a bank change to a button, ground the instruction
 // in the actual final control of that form. Opening a card alone has no effect.
@@ -68,7 +68,11 @@ export function claimsWorkspaceExecution(text,preview){
   return clauses.some(clause=>{
     if(/(?:^\s*|[,:—]\s*|(?:^|\s)я\s+)(?:уже\s+)?(?:открыл[аи]?|открываю)(?=\s|$)/u.test(clause))return true;
     if(/(?:форм[ауы]|экран|график|карточк[ауи]|документ)\s+(?:уже\s+)?открыт[аы]?/u.test(clause) && !/(?:не |будет |после )/u.test(clause))return true;
-    if(preview.kind==='incoming' && /(?:провер|ввести|введи|укаж|указа|покажа|показан).{0,55}(?:сумм|реквизит)/u.test(clause) && !/(?:не |после )/u.test(clause))return true;
+    if(preview.kind==='incoming'){
+      const manual=/(?:ввести|введи|ввод|внесите|укаж|указа|выбер|выбрат|задайте|задать|заполн)[^.!?]{0,45}(?:сумм|реквизит|валют|счет|плательщик)/u;
+      if(manual.test(clause) && !/(?:(?:банк|систем[аы]|генератор) (?:сам[ао]? |автоматически )?(?:выбер|зада)|не (?:нужно|требуется|надо|придется|можно)|нельзя|невозможно)/u.test(clause))return true;
+      if(/(?:провер|покажа|показан).{0,55}(?:сумм|реквизит)/u.test(clause) && !/(?:не |после )/u.test(clause))return true;
+    }
     if(/(?:не|будет|будут|буду|после|когда|если|можно|чтобы)\s/u.test(clause))return false;
     if(/(?:^|\s)(?:я\s+)?(?:установил|изменил|поменял|записал|отменил|сверил|зачислил|перевел|подписал)[аи]?\s+(?:новый\s+|ваш[аиуе]?\s+)?(?:порог|обещание|поступление|деньги|документ|акт)/u.test(clause))return true;
     if(['balanceFloor','reviewPromise','incoming'].includes(preview.kind)){
@@ -107,7 +111,8 @@ export function workspaceProposals(env,request,owner,chatId,bankSessionId,until,
       const {decisionKey,...original}=await load(id);
       if(!isDeepStrictEqual(original,state))throw stale();
     }
-    return {result,review:{chatId,id,preview:result.preview}};
+    return {result,review:{chatId,id,preview:result.preview},
+      ...(result.preview.kind==='document'?{documentReference:{id:result.preview.id,revision:proof.revision}}:{})};
   }
   async function open(id,apply,writeBank,issueIncoming){
     const saved=await load(id);

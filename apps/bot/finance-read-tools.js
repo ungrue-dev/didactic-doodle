@@ -48,7 +48,7 @@ function money(value) {
 const units = 'Суммы указаны в единицах валюты с двумя знаками после запятой.';
 const movements = ['actualIncoming','actualOutgoing','actualClose','expectedIncoming','estimatedOutgoing','projectedClose'];
 
-function monthly(snapshot,args) {
+function monthly(snapshot,args,message='') {
   const {month,today,zone,start,endInclusive,method} = snapshot;
   if (!isDate(today) || !isDate(start) || !isDate(endInclusive)) throw Error('invalid_bank_finance_data');
   let date = args.date;
@@ -61,6 +61,17 @@ function monthly(snapshot,args) {
   if (from > endInclusive || to < start) return {...result,status:'outside_month',...empty};
   if (!Array.isArray(snapshot.accounts))return {...result,status:'account_forecast_unavailable',...empty};
   let series=snapshot.accounts;
+  // If the user asks for one unnamed account in a currency, expose the matching names before any figures.
+  const text=message.toLowerCase().replace(/ё/gu,'е');
+  const unit=text.match(/(?:^|[^\p{L}])(byn|usd|рубл[а-я]*|доллар[а-я]*)(?!\p{L})/u)?.[1];
+  if(unit && /(?:на счет[еу]|одного счета|по счету)/u.test(text) &&
+     !/(?:основн|резервн|валютн|кажд|всем|суммарн|общий|итого|\b(?:main|reserve)\b)/u.test(text)){
+    const currency=/^(?:usd|доллар)/u.test(unit)?'USD':'BYN';
+    const choices=series.filter(a=>a.currency===currency).map(({accountId,accountName})=>({accountId,accountName,currency}));
+    if(choices.length>1)return {...result,...empty,status:'choose_one_account',choices,
+      instruction:'Спросите, по какому из перечисленных счетов нужен остаток.'};
+  }
+
   if(args.accountId){
     series=series.filter(line=>line.accountId===args.accountId);
     if(!series.length)return {...result,status:'account_unavailable',...empty};
@@ -85,9 +96,9 @@ function monthly(snapshot,args) {
   };
 }
 
-export async function readFinanceTool(name,args,bank) {
+export async function readFinanceTool(name,args,bank,userMessage) {
   validateFinanceTool(name,args);
-  if (name === 'monthlyCashflow') return monthly(await bank('monthly-cashflow'),args);
+  if (name === 'monthlyCashflow') return monthly(await bank('monthly-cashflow'),args,userMessage);
   const {accounts} = await bank('balance-floors');
   if (!Array.isArray(accounts)) throw Error('invalid_bank_finance_data');
   const selected = accounts.filter(account => !args.accountId || account.id === args.accountId);

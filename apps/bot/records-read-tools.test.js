@@ -69,6 +69,10 @@ test('session-scoped reads match the SQLite ledger for posted receipts, signatur
   }
   assert.equal((await read('documents')).total,3);
   const {document}=await read('documentDetail',{id:'act'});
+  for(const id of ['АКТ-017','Акт оказанных услуг']){
+    assert.deepEqual((await read('documentDetail',{id})).document,document);
+  }
+  assert.equal((await read('documentDetail',{id:'АКТ-999'})).found,false);
   assert.equal(document.status,'pending');assert.match(document.body,/480 BYN/);
   const raw=await bank(session.sessionToken,'documents/act');
   await human('documents/act/sign','sign-document:act:'+raw.revision,{revision:raw.revision});

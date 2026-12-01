@@ -17,9 +17,26 @@ export function clarificationQuestion(collection){
  return 'Уточните '+(fields.join(', ')||'условия обещанного поступления')+'.';
 }
 
+// No chat tool saves a promise. Only the separate human decision can do that.
+const savedVerb='(?:записал[аи]?|сохранил[аи]?|внес(?:ла|ли)?|добавил[аи]?|зарегистрировал[аи]?|создал[аи]?|зафиксировал[аи]?)';
+const savedStatus='(?:записан[ао]?|сохранен[ао]?|добавлен[ао]?|создан[ао]?|внесен[ао]?|зафиксирован[ао]?|зарегистрирован[ао]?)';
+const promiseNoun='(?:обещание|обещанную оплату|запись|поступление)';
+const savedClaim=new RegExp('(?:'+promiseNoun+'\\s+(?:(?:уже|успешно|было|была)\\s+)*'+savedStatus+'|'+savedVerb+'\\s+(?:(?:ваше|это|новое)\\s+)?'+promiseNoun+'|(?:^|[.!?;…\\n])\\s*(?:я\\s+)?(?:'+savedVerb+'|'+savedStatus+')\\s*(?=$|[.!?;…]))(?!\\p{L})','u');
+const negatedSave=new RegExp('(?<!\\p{L})не\\s+(?:'+savedVerb+'|'+savedStatus+')(?!\\p{L})','gu');
+export function claimsPromiseSaved(text){
+ if(typeof text!=='string')return false;
+ const clear=text.toLowerCase().replace(/ё/gu,'е').replace(/[*_`]/gu,'');
+ return savedClaim.test(clear.replace(negatedSave,''));
+}
+
+export function claimsPromiseCard(text){
+ return /(?:карточка\s+(?:(?:уже|успешно)\s+)?(?:готова|подготовлена|сформирована)|(?:нажмите|нажми)\s+(?:кнопку\s+)?[«„“"*_]*записать обещание)/iu.test(text);
+}
+
 // Repeatedly inventing a registration or asking for a known field is not a
 // provider outage. A verified clarification is still available in that case.
 export function inaccurateClarification(text,collection,directory){
+ if(claimsPromiseSaved(text) || claimsPromiseCard(text))return true;
  const affirmative=text.replace(/(?:ещ[её]\s+)?не\s+(?:зафиксирован[а-я]*|записан[а-я]*)/giu,'');
  if(/зафиксирова[лн][а-я]*/iu.test(affirmative))return true;
  if(/(?:обещание|карточк[ауи]|поступление)\s+(?:успешно\s+)?(?:зарегистрирован|записан|сохранен|сохранён|создан|готов)|(?:записал|зарегистрировал|сохранил|создал)\w*\s+(?:ваше\s+)?(?:обещание|карточку)|нажмите\s+[«"„“]?(?:записать обещание|подтвердить)/iu.test(text))return true;
