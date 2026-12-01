@@ -40,9 +40,9 @@ TOOLS = [
     _tool("prepare_repeat", "Рассчитать черновик повтора по ID показанной или только что найденной операции.",
           {"source_id": ("string", "Идентификатор исходящего платежа")}, ("source_id",)),
     _tool("prepare_payment", "Рассчитать новый черновик по указанной пользователем сумме и конкретному получателю. Не исполняет платёж.",
-          {"counterparty": ("string", "Точное имя из справочника"), "amount": ("integer", "Сумма в сотых долях валюты"),
+          {"counterparty": ("string", "Точное имя из справочника"), "amount_major": ("string", "Положительная сумма в основных единицах, ровно два знака после точки, например 4.80"),
            "purpose": ("string", "Назначение платежа"), "currency": ("string", "Код валюты платежа")},
-          ("counterparty", "amount", "purpose", "currency")),
+          ("counterparty", "amount_major", "purpose", "currency")),
     _tool("list_documents", "Просмотреть документы компании и фактический статус их подписания."),
 ]
 _SCHEMAS = {spec["function"]["name"]: spec["function"]["parameters"] for spec in TOOLS}
@@ -50,6 +50,25 @@ _SCHEMAS = {spec["function"]["name"]: spec["function"]["parameters"] for spec in
 
 def _json(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
+def _display_money(minor, currency):
+    major, fraction = divmod(abs(minor), 100)
+    sign = "-" if minor < 0 else ""
+    return f"{sign}{major}.{fraction:02d} {currency}"
+
+
+def _model_data(value, currency, field=""):
+    """Build a model-facing copy. UI, audit and SQLite retain integer minor units."""
+    if isinstance(value, dict):
+        currency = value.get("currency") or currency
+        return {key: _model_data(item, currency, "amount" if field == "totals" else key)
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [_model_data(item, currency) for item in value]
+    if type(value) is int and field in {"amount", "balance", "scheduled", "remaining"}:
+        return _display_money(value, currency)
+    return value
 
 
 def _reply(text, steps=(), source="", **fields):
@@ -228,16 +247,20 @@ class BankTools:
         else:
             if args["currency"] != snap["currency"]:
                 return {"error": "Валюта должна совпадать с валютой счёта.", "currency": snap["currency"]}
-            if not 0 < args["amount"] <= MAX_AMOUNT:
+            value = args["amount_major"]
+            if not re.fullmatch(r"(?:0|[1-9][0-9]{0,9})\.[0-9]{2}", value):
+                return {"error": "Укажите положительную сумму в основных единицах с двумя знаками после точки."}
+            minor = int(Decimal(value) * 100)
+            if not 0 < minor <= MAX_AMOUNT:
                 return {"error": "Укажите положительную сумму в пределах лимита банковского API."}
             partner = next((p for p in snap["counterparties"] if p["name"] == args["counterparty"]), None)
             if not partner:
                 return {"error": "Получатель отсутствует в справочнике. Уточните имя."}
-            error = _payment_evidence(self.evidence_messages, snap["counterparties"], partner["name"], args["amount"])
+            error = _payment_evidence(self.evidence_messages, snap["counterparties"], partner["name"], minor)
             if error:
                 return {"error": error}
             candidate = {"counterparty": partner["name"], "account": partner["account"],
-                         "amount": args["amount"], "purpose": args["purpose"]}
+                         "amount": minor, "purpose": args["purpose"]}
         self.staged = candidate
         return self.evidence("API черновиков", "Проверил реквизиты для черновика.",
                              {**candidate, "currency": snap["currency"], "execution": "awaits_user_confirmation"})
@@ -249,18 +272,43 @@ class BankTools:
             self.steps.append("Сохранил черновик для проверки пользователем.")
         elif "forecast" in self.fields:
             self.bank.record(self.sid, "forecast.calculated", self.fields["forecast"])
-        return _reply(text, self.steps, " → ".join(self.sources), engine="openrouter", **self.fields)
+        return _reply(text, self.steps, " → ".join(self.sources), engine="openrouter", money_format="major", **self.fields)
 
 
-def _context(state):
-    # Older sessions contain only last/pending; preserve them as data for the LLM.
-    return {key: state[key] for key in ("last", "pending", "last_transaction") if state.get(key)}
+def _facts(reply):
+    return {key: reply[key] for key in ("draft", "transaction", "forecast", "steps", "source") if reply.get(key)}
+
+
+def _context(state, currency):
+    # Rebuild historic context from structured receipts. Old generated prose can
+    # already contain the scaling mistake and must not be used as evidence.
+    context = {key: state[key] for key in ("pending", "last_transaction") if state.get(key)}
+    last = _facts(state.get("last", {}))
+    if last:
+        context["last"] = last
+    return _model_data(context, currency)
+
+
+def _history(rows, currency):
+    for row in rows[-12:]:
+        role = row.get("role")
+        text = row.get("text", row.get("content"))
+        if role not in {"user", "assistant"} or not isinstance(text, str):
+            continue
+        if role == "assistant":
+            facts = _facts(row)
+            if any(key in facts for key in ("draft", "transaction", "forecast")):
+                text = _json(_model_data(facts, currency))
+            elif "money_format" not in row and any(char.isdigit() for char in text):
+                # Old prose with numbers has no reliable unit metadata.
+                continue
+        yield {"role": role, "content": text}
 
 
 def _remember(state, message, reply, evidence=()):
     history = list(state.get("history", []))[-10:]
     history.extend([{"role": "user", "content": message},
-                    {"role": "assistant", "content": reply["text"]}])
+                    {"role": "assistant", "content": reply["text"], "money_format": "major", **_facts(reply)}])
     result = {"last": reply, "history": history, "evidence": list(evidence)[-5:]}
     transaction = reply.get("transaction") or state.get("last_transaction") or state.get("last", {}).get("transaction")
     if transaction:
@@ -303,12 +351,8 @@ def respond(bank, session_id, message, state, *, displayed_draft_id=None, list_d
             return _reply("Инструкции помощника недоступны. Проверьте конфигурацию сервера."), state
         messages = [{"role": "system", "content": policy},
                     {"role": "system", "content": f"Дата счёта: {snap['as_of']}. Часовой пояс: {snap['timezone']}. Валюта: {snap['currency']}."}]
-        if history is None:
-            messages.extend(state.get("history", [])[-12:])
-        else:
-            messages.extend({"role": row["role"], "content": row["text"]} for row in history[-12:]
-                            if row.get("role") in {"user", "assistant"} and isinstance(row.get("text"), str))
-        context = _context(state)
+        messages.extend(_history(state.get("history", []) if history is None else history, snap["currency"]))
+        context = _context(state, snap["currency"])
         if context:
             messages.append({"role": "user", "content": "Сохранённые данные предыдущего хода:\n" + _json(context)})
         messages.append({"role": "user", "content": raw})
@@ -336,7 +380,7 @@ def respond(bank, session_id, message, state, *, displayed_draft_id=None, list_d
                 name, args = _arguments(call)
                 result = toolkit.use(name, args)
                 bank.record(session_id, "assistant.tool", {"tool": name, "success": "error" not in result})
-                messages.append({"role": "tool", "tool_call_id": call["id"], "content": _json(result)})
+                messages.append({"role": "tool", "tool_call_id": call["id"], "content": _json(_model_data(result, snap["currency"]))})
         return _reply("Помощник не завершил запрос вовремя. Уточните задачу и повторите запрос."), state
     except OpenRouterError as err:
         return _reply(str(err), source="OpenRouter", engine="unavailable"), state

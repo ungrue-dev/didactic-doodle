@@ -1,11 +1,16 @@
 import json
 import os
+from decimal import Decimal
 import unittest
 from unittest.mock import patch
 
 from bank import Bank, BankError
 from dialogue import respond
 from openrouter_client import OpenRouterError
+
+
+def display(amount, currency):
+    return f"{Decimal(amount) / 100:.2f} {currency}"
 
 
 def say(text):
@@ -39,11 +44,13 @@ class AgentTest(unittest.TestCase):
                                 invoke("search_payments", counterparty=tx["counterparty"]), say("Вот найденная оплата."))
         self.assertIn("Как называется поставщик?", str(llm.call_args_list[0]))
         self.assertEqual(answer["transaction"]["id"], tx["id"])
-        self.assertEqual(json.loads(llm.call_args.args[0][-1]["content"])["transaction"], tx)
+        self.assertEqual(json.loads(llm.call_args.args[0][-1]["content"])["transaction"],
+                         {**tx, "amount": display(tx["amount"], snap["currency"])})
         self.assertIn("API поиска операций", answer["source"])
         self.assertIn({"tool": "search_payments", "success": True},
                       [e["details"] for e in self.bank.audit(self.sid) if e["event"] == "assistant.tool"])
-        self.turn("Ещё один такой же", invoke("prepare_repeat", source_id=tx["id"]), say("Проверьте повтор."))
+        _, model = self.turn("Ещё один такой же", invoke("prepare_repeat", source_id=tx["id"]), say("Проверьте повтор."))
+        self.assertEqual(json.loads(model.call_args.args[0][-1]["content"])["amount"], display(tx["amount"], snap["currency"]))
         draft = self.state["last"]["draft"]
         self.assertEqual(draft["source_id"], tx["id"])
         for shown in [None, "stale"]:
@@ -62,7 +69,10 @@ class AgentTest(unittest.TestCase):
     def test_forecast(self):
         answer, llm = self.turn("Тонкий лёд под ногами или дотянем?", invoke("get_forecast"), say("Хватит на плановые расходы."))
         result = json.loads(llm.call_args.args[0][-1]["content"])
-        self.assertEqual(result["balance"] - sum(r["amount"] for r in result["items"]), answer["forecast"]["remaining"])
+        self.assertEqual((result["balance"], result["scheduled"], result["remaining"]),
+                         ("3000.00 BYN", "2200.00 BYN", "800.00 BYN"))
+        self.assertEqual([r["amount"] for r in result["items"]], ["1200.00 BYN", "1000.00 BYN"])
+        self.assertEqual(answer["forecast"]["remaining"], 80000)
         self.assertEqual(answer["forecast"]["through"], result["through"])
         explanation, prompt = self.turn("Откуда такая уверенность?", say("В расчёте только известные списания."))
         self.assertIn("forecast", str(prompt.call_args))
@@ -71,7 +81,7 @@ class AgentTest(unittest.TestCase):
     def test_arbitrary_counterparty_currency_and_clarification(self):
         snapshot = self.bank.snapshot(self.sid)
         snapshot.update(currency="EUR", counterparties=[{"name":"Kite Studio","account":"SYN-77"}])
-        args = dict(counterparty="Kite Studio", amount=6700, currency="EUR", purpose="Бумага")
+        args = dict(counterparty="Kite Studio", amount_major="67.00", currency="EUR", purpose="Бумага")
         with patch.object(self.bank, "snapshot", return_value=snapshot), patch.object(self.bank, "create_draft") as save:
             save.return_value = {"id":"d", **args, "account":"SYN-77", "status":"pending"}
             for raw in ("Подготовь 67", "Kite Studio — 67 или 68"):
@@ -90,7 +100,7 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(state, {})
         partner = self.bank.snapshot(self.sid)["counterparties"][0]
         self.turn(f"Для {partner['name']} 27 за бумагу", invoke("prepare_payment", counterparty=partner["name"],
-                  amount=2700, currency=self.bank.snapshot(self.sid)["currency"], purpose="за бумагу"),
+                  amount_major="27.00", currency=self.bank.snapshot(self.sid)["currency"], purpose="за бумагу"),
                   OpenRouterError("Сервис временно недоступен."))
         self.assertIsNone(self.bank.snapshot(self.sid)["draft"])
 
@@ -118,7 +128,9 @@ class AgentTest(unittest.TestCase):
         reply, llm = self.turn("Откуда приходила выручка?", invoke("get_statement", direction="in", limit=1),
                                say("Рассчитал оборот."))
         result = json.loads(llm.call_args.args[0][-1]["content"])
-        self.assertEqual(result["totals"]["in"], sum(t["amount"] for t in incoming))
+        self.assertEqual(result["totals"]["in"], display(sum(t["amount"] for t in incoming), result["currency"]))
+        self.assertEqual(result["totals"]["out"], display(0, result["currency"]))
+        self.assertEqual(result["transactions"][0]["amount"], display(incoming[0]["amount"], result["currency"]))
         self.assertEqual(result["count"], len(incoming))
         self.assertEqual(len(result["transactions"]), 1)
         self.assertEqual(reply["source"], "API выписки")
@@ -127,3 +139,41 @@ class AgentTest(unittest.TestCase):
         with patch.object(self.bank, "search", side_effect=BankError("Сервис поиска временно недоступен.")):
             reply, _ = self.turn("Поищи", invoke("search_payments", counterparty="Контрагент"))
         self.assertIn("временно недоступен", reply["text"])
+
+    def test_partial_amount_and_open_draft_money(self):
+        snap = self.bank.snapshot(self.sid)
+        name = snap["counterparties"][0]["name"]
+        args = dict(counterparty=name, amount_major="4.80", currency=snap["currency"], purpose="Товар")
+        for value in ("0.00", "-4.80", "4.801", "4", "4.8", "4e2"):
+            answer, model = self.turn(f"{name} {value}", invoke("prepare_payment", **{**args,"amount_major":value}), say("Уточните."))
+            self.assertIn("error", json.loads(model.call_args.args[0][-1]["content"]))
+            self.assertIsNone(self.bank.snapshot(self.sid)["draft"])
+        reply, model = self.turn(f"{name} 4,80", invoke("prepare_payment", **args), say("Можно проверить."))
+        self.assertEqual(json.loads(model.call_args.args[0][-1]["content"])["amount"], "4.80 BYN")
+        self.assertEqual(reply["draft"]["amount"], 480)
+        _, model = self.turn("Что готово?", invoke("get_account"), say("Есть черновик."))
+        result = json.loads(model.call_args.args[0][-1]["content"])
+        self.assertEqual((result["balance"], result["draft"]["amount"]), ("3000.00 BYN", "4.80 BYN"))
+        _, model = self.turn("Еще один?", invoke("prepare_payment", **args), say("Уже есть черновик."))
+        self.assertEqual(json.loads(model.call_args.args[0][-1]["content"])["active_draft"]["amount"], "4.80 BYN")
+
+    def test_negative_forecast_and_legacy_context(self):
+        bad_prose = "На известные списания хватит 80000 BYN из 300000 BYN."
+        self.state = {"last": {"text":bad_prose,"forecast":{"balance":300000,"remaining":80000,"scheduled":220000}},
+                      "pending":{"intent":"pay","amount":480}, "last_transaction":{"id":"a","amount":1}}
+        history = [{"role":"assistant","text":bad_prose}, {"role":"assistant","text":bad_prose,
+                   "forecast":{"balance":300000,"remaining":80000,"scheduled":220000}}]
+        snap = self.bank.snapshot(self.sid)
+        snap.update(balance=0, currency="EUR", scheduled=[{"date":snap["as_of"],"amount":45}])
+        with patch.object(self.bank, "snapshot", return_value=snap):
+            answer, model = self.turn("Что если?", invoke("get_forecast"), say("Дефицит."), history=history)
+        messages = model.call_args.args[0]
+        self.assertNotIn(bad_prose, str(messages))
+        self.assertNotIn("300000", str(messages))
+        self.assertNotIn("80000", str(messages))
+        self.assertIn("0.01 EUR", str(messages))
+        self.assertIn("4.80 EUR", str(messages))
+        self.assertIn("800.00 EUR", str(messages))
+        result = json.loads(messages[-1]["content"])
+        self.assertEqual((result["balance"], result["remaining"]), ("0.00 EUR", "-0.45 EUR"))
+        self.assertEqual(answer["forecast"]["remaining"], -45)

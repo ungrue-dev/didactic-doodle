@@ -4,6 +4,7 @@ import os
 import tempfile
 import threading
 import unittest
+from decimal import Decimal
 from http.cookiejar import CookieJar
 from pathlib import Path
 from unittest.mock import patch
@@ -99,13 +100,27 @@ class TestDemoHTTP(unittest.TestCase):
         self.assertEqual(result["messages"][-1]["engine"], "openrouter")
         return result, tool_results
 
+    def assert_forecast_matches_bank(self, forecast, state):
+        currency = state["currency"]
+        scheduled = sum(item["amount"] for item in state["scheduled"])
+        expected = {"balance": state["balance"], "scheduled": scheduled, "remaining": state["balance"] - scheduled}
+        for field, minor in expected.items():
+            self.assertEqual(forecast[field], f"{Decimal(minor) / 100:.2f} {currency}")
+        self.assertEqual(
+            forecast["items"],
+            [{**item, "amount": f"{Decimal(item['amount']) / 100:.2f} {currency}"} for item in state["scheduled"]],
+        )
+        wire_text = json.dumps(forecast)
+        for minor in {*expected.values(), *(item["amount"] for item in state["scheduled"])}:
+            self.assertNotRegex(wire_text, rf"(?<![\w.]){minor}(?![\w.])")
+
     def test_forecast_find_repeat_then_confirm_displayed_draft(self):
         forecast, (before,) = self.model_chat(
             "Как выглядит перспектива ликвидности?", [("get_forecast", {})],
             "С учётом известных списаний останется 800 BYN.",
         )
-        self.assertEqual((before["balance"], before["scheduled"], before["remaining"]),
-                         (300000, 220000, 80000))
+        self.assert_forecast_matches_bank(before, self.initial)
+        self.assertEqual(before["remaining"], "800.00 BYN")
         self.assertTrue(any(event["event"] == "forecast.calculated" and event["details"]["remaining"] == 80000
                             for event in forecast["audit"]))
         self.model_chat("Найди последний платёж поставщику", [], "Какому поставщику?")
@@ -114,19 +129,26 @@ class TestDemoHTTP(unittest.TestCase):
             "Последний платёж поставщику Линия — 480 BYN.", previous_answer="Какому поставщику?",
         )
         tx = search["transaction"]
-        self.assertEqual((tx["amount"], tx["counterparty"]), (48000, "Линия"))
-        self.assertEqual(found["messages"][-1]["transaction"], tx)
+        bank_tx = next(row for row in self.initial["transactions"] if row["id"] == tx["id"])
+        self.assertEqual((bank_tx["amount"], bank_tx["counterparty"]), (48000, "Линия"))
+        self.assertEqual(tx, {**bank_tx, "amount": "480.00 BYN"})
+        self.assertEqual(found["messages"][-1]["transaction"], bank_tx)
         self.assertIn("API поиска операций", found["messages"][-1]["source"])
 
         quoted, (repeat,) = self.model_chat(
             "Повтори его", [("prepare_repeat", {"source_id": tx["id"]})],
             "Проверьте реквизиты черновика для повторного платежа на 480 BYN.",
         )
-        self.assertEqual(repeat["source_id"], tx["id"])
+        self.assertEqual((repeat["source_id"], repeat["amount"]), (tx["id"], "480.00 BYN"))
         draft = quoted["draft"]
         self.assertEqual((draft["amount"], draft["counterparty"], draft["status"]), (48000, "Линия", "pending"))
         self.assertIn(draft["source_id"], [tx["id"] for tx in self.initial["transactions"]])
         self.assertEqual(quoted["balance"], self.initial["balance"])
+        _, (account,) = self.model_chat(
+            "Какой черновик открыт?", [("get_account", {})], "Ожидает подтверждения платёж на 480 BYN.",
+        )
+        self.assertEqual(account["draft"], {**draft, "amount": "480.00 BYN"})
+        self.assertEqual(account["balance"], "3000.00 BYN")
         self.assertEqual(self.chat("да")["balance"], 300000)
         self.assertEqual(self.chat("да", displayed_draft_id="stale")["balance"], 300000)
         self.rejected(self.bob, "decision", {"draft_id": draft["id"], "confirm": True})
@@ -144,7 +166,18 @@ class TestDemoHTTP(unittest.TestCase):
         _, (after,) = self.model_chat(
             "А теперь сколько останется?", [("get_forecast", {})], "После известных списаний останется 320 BYN.",
         )
-        self.assertEqual((after["balance"], after["scheduled"], after["remaining"]), (252000, 220000, 32000))
+        self.assert_forecast_matches_bank(after, done)
+        self.assertEqual(after["remaining"], "320.00 BYN")
+        _, (statement,) = self.model_chat(
+            "Покажи выписку", [("get_statement", {})], "Вот операции по счёту.",
+        )
+        expected_rows = [
+            {**row, "amount": f"{Decimal(row['amount']) / 100:.2f} BYN"} for row in done["transactions"]
+        ]
+        self.assertEqual(statement["transactions"], expected_rows)
+        for side in ("in", "out"):
+            minor = sum(row["amount"] for row in done["transactions"] if row["direction"] == side)
+            self.assertEqual(statement["totals"][side], f"{Decimal(minor) / 100:.2f} BYN")
 
     def test_cancellation_and_no_reply(self):
         tx = next(row for row in self.initial["transactions"] if row["counterparty"] == "Линия")
@@ -163,16 +196,17 @@ class TestDemoHTTP(unittest.TestCase):
         self.assertIsNone(cancelled["draft"])
         self.rejected(self.alice, "decision", {"draft_id": draft["id"], "confirm": True})
         state, (preview,) = self.model_chat(
-            "Переведи 5 BYN Маяку",
-            [("prepare_payment", {"counterparty": "Маяк", "amount": 500, "currency": "BYN",
+            "Переведи 5,37 BYN Маяку",
+            [("prepare_payment", {"counterparty": "Маяк", "amount_major": "5.37", "currency": "BYN",
                                    "purpose": "Перевод контрагенту"})],
-            "Черновик готов. Проверьте сумму 5 BYN и получателя.",
+            "Черновик готов. Проверьте сумму 5,37 BYN и получателя.",
         )
-        self.assertEqual(preview["amount"], 500)
+        self.assertEqual(preview["amount"], "5.37 BYN")
         new_draft = state["draft"]
+        self.assertEqual(new_draft["amount"], 537)
         result = self.state(self.alice, "decision", {"draft_id": new_draft["id"], "confirm": True})
-        self.assertEqual(result["balance"], 299500)
-        self.assertEqual(result["transactions"][0]["amount"], 500)
+        self.assertEqual(result["balance"], 299463)
+        self.assertEqual(result["transactions"][0]["amount"], 537)
 
     def test_only_confirmed_current_document_is_signed_in_its_session(self):
         doc = self.initial["documents"][0]

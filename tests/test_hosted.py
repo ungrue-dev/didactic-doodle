@@ -99,7 +99,9 @@ class TestHosted(unittest.TestCase):
             self.assertEqual(chat["messages"][-1]["engine"], "openrouter")
             tool_result = model.call_args.args[0][-1]
             self.assertEqual(tool_result["tool_call_id"], "balance")
-            self.assertEqual(json.loads(tool_result["content"])["balance"], chat["balance"])
+            self.assertEqual(chat["balance"], 300000)
+            self.assertEqual(json.loads(tool_result["content"])["balance"], "3000.00 BYN")
+            self.assertNotIn("300000", tool_result["content"])
         with worker() as restarted:
             status, headers, recovered = request(restarted, "/api/state", cookie=session)
             self.assertEqual(status, 200)
