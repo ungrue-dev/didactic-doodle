@@ -430,11 +430,17 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await key('Escape','Escape')
   await waitFor('!document.querySelector("dialog[open]")')
   assert.equal(await evaluate('document.activeElement.closest("#activity li")!==null'),true)
+  // Observe the click itself: fetching the ledger can outlast the 260ms animation.
+  await evaluate(`document.addEventListener('click',function watch(event){
+    const tab=event.target.closest('[data-view=transactions]');if(!tab)return;
+    window.transactionTabAnimated=tab.getAnimations().some(animation=>animation.id==='text-activation');
+    document.removeEventListener('click',watch);
+  });true`)
   await view('transactions')
   await waitFor('document.querySelectorAll("#activity li").length>=3')
   assert.equal(await evaluate('document.querySelectorAll("#activity li").length===document.querySelectorAll("#activity li button.activity-text").length'),true)
   if(width>800)assert.equal(await evaluate('getComputedStyle(document.querySelector("[data-view=transactions]")).backgroundColor'),'rgba(0, 0, 0, 0)')
-  assert.equal(await evaluate('document.querySelector("[data-view=transactions]").getAnimations().some(a=>a.id==="text-activation")'),motion!=='reduce')
+  assert.equal(await evaluate('window.transactionTabAnimated'),motion!=='reduce')
   assert.ok(await evaluate('document.querySelector("#activity").textContent.includes("75,00")'))
   const isolated=await evaluate('fetch("/api/activity?view=receipts",{credentials:"omit"}).then(r=>r.json())')
   assert.deepEqual(isolated,{receipts:[]})
