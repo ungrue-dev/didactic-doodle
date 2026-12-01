@@ -744,6 +744,7 @@ export function makeHandler(env=process.env, request=fetch){
    if(draftFacts && m.content && ungroundedPaymentError(m.content,draftFacts)){
      if(rejectedPaymentNarration || round>=4)return send(200,{...cardData(),code:'payment_summary_unverified',error:issueSummary(draftFacts)});
      rejectedPaymentNarration=draftFacts;sealed=true;
+     if(!cards.length)messages.push({role:'system',content:'Исправь предыдущий ответ: опирайся на проверенные поля и результаты по строкам.'});
      continue;
    }
    if(cards.length && m.content && !matchesDraftAmounts(m.content,cards)){
