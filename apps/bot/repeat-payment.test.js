@@ -81,7 +81,10 @@ test('/повтор via chat HTTP, structured fixture model and a scoped bank le
     for(const key of ['accountId','payeeId','currency','amountMinor'])assert.equal(draft[key],source[key],key);
   };
   const key=randomUUID();
+  const incomplete=await a.send('Клиент обещал оплатить');
+  assert.match(incomplete.message,/Для обещанного поступления/);
   const first=await a.send('/повтор',key);
+  assert.deepEqual(first.actionLog,['transactions_read','payees_read','reference_found','terms_ready','draft_created','awaiting_confirmation']);
   assert.deepEqual(stages.splice(0),['transactions','transactionReference','propose','none']);
   checkTerms(first.draft,newest);
   const duplicates=await Promise.all([a.send('/повтор',key),a.send('/повтор',key)]);

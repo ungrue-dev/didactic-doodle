@@ -314,7 +314,8 @@ export function makeHandler(env=process.env, request=fetch){
  if(promiseAction(body.action)){
    try{return send(200,await bank(...promiseRequest(body)))}catch{return send(409,{error:'Не удалось сохранить или загрузить обещания. Проверьте поля и обновите список.'})}
  }
- const promise=isChat && promiseIntent(body.message,conversation);
+ const command=isChat && /^\/повтор(?:\s+([\s\S]*))?$/iu.exec(body.message.trim());
+ const promise=isChat && !command && !body.selection && promiseIntent(body.message,conversation);
  if(promise){
    if(promise.message)return send(200,{message:promise.message});
    if(!await promiseModel(async fields=>boundedJson(await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,service_tier:'default',provider:{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}},...fields}),64000)))
@@ -417,14 +418,16 @@ export function makeHandler(env=process.env, request=fetch){
    delete active.recipientHint;delete active.confirmPayee;
 
  }
- const command=/^\/повтор(?:\s+([\s\S]*))?$/iu.exec(body.message.trim());
  const pending=session.repeatChoice;
- const choice=!command && pending && (!pending.answered || (body.requestId && pending.answered===body.requestId)) ? pending : undefined;
+ const choice=!command && !body.selection && pending && (!pending.answered || (body.requestId && pending.answered===body.requestId)) ? pending : undefined;
  const repeating=Boolean(command || choice);
  const selector=command?.[1]?.trim() ?? choice?.selector ?? '';
  let repeatStep=repeating?'transactions':undefined, selected, nextChoice;
- async function findRepeat(){
-   const [{transactions},{payees}]=await Promise.all([bank('transactions'),bank('payees')]);
+ async function findRepeat(logSearch=false){
+   const [{transactions},{payees}]=await Promise.all([
+     logSearch?readTool(actions,'transactions',{},bank):bank('transactions'),
+     logSearch?readTool(actions,'payees',{},bank):bank('payees')
+   ]);
    return {result:repeatSelection(transactions,payees,selector,choice,body.message),payees};
  }
  const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. При просьбе об оплате без получателя вызови payees с offerSelection:true и попроси выбрать из показанного справочника. После выбора используй точный ID. Используй только справочник и не запрашивай реквизиты. Явное поручение с полными условиями — propose, до трёх отдельных черновиков. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики.'},...conversation,{role:'system',content:JSON.stringify({selectedPayee:selectedPayee?{id:selectedPayee.id,name:selectedPayee.name}:undefined,ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
@@ -517,7 +520,7 @@ export function makeHandler(env=process.env, request=fetch){
    if(repeatStep==='transactions'){
      financialRead=true;
      if(calls[0].args.accountId){feedback(calls,{validation:'read_all_accounts'});continue}
-     const {result}=await findRepeat();
+     const {result}=await findRepeat(true);
      selected=result.transaction;
      repeatStep=selected?'transactionReference':'done';
      if(result.status==='clarify_once')nextChoice={selector,signature:result.signature};
@@ -540,14 +543,14 @@ export function makeHandler(env=process.env, request=fetch){
    const {accountId,transactionId,mode}=calls[0].args;
    financialRead=true;
    if(repeating && (mode!=='repeat' || selected.id!==transactionId || selected.accountId!==accountId)){
-     feedback(calls,{validation:'use_selected_reference',transaction:selected});continue
+     finish('reference_unavailable');feedback(calls,{validation:'use_selected_reference',transaction:selected});continue
    }
    let tx,accounts,payees;
    if(repeating){
      const [{result:fresh,payees:directory},accountList]=await Promise.all([findRepeat(),bank('accounts')]);
      repeatStep='done';
      if(fresh.status!=='selected' || JSON.stringify(fresh.transaction)!==JSON.stringify(selected)){
-       feedback(calls,{validation:'history_changed'});continue
+       finish('reference_unavailable');feedback(calls,{validation:'history_changed'});continue
      }
      tx=fresh.transaction;accounts=accountList.accounts;payees=directory;
    }else{
