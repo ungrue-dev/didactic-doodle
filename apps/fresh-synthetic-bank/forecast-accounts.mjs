@@ -10,7 +10,3 @@ export function resolvePromiseAccount(promise, accounts) {
   if (Object.hasOwn(promise, 'accountId')) return eligible.find(account => account.id === promise.accountId)?.id ?? null
   return eligible.length === 1 ? eligible[0].id : null
 }
-
-export function taxPaymentAccount(accounts, currency) {
-  return accounts.find(account => account.status === 'open' && account.id === 'main' && account.currency === currency)?.id ?? null
-}

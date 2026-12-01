@@ -1,5 +1,4 @@
-import {accountCatalog, resolvePromiseAccount, taxPaymentAccount} from './forecast-accounts.mjs';
-import {taxSnapshot,cashFlowTax} from './taxes.mjs';
+import {accountCatalog, resolvePromiseAccount} from './forecast-accounts.mjs';
 import {randomUUID} from 'node:crypto';
 const formatter=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Minsk',year:'numeric',month:'2-digit',day:'2-digit'});
 const day=86400000;
@@ -29,7 +28,6 @@ export function promiseSnapshot(state,now,accounts=accountCatalog){
   const records=Object.values(state.promises||{}).map(row=>({id:row.id,payer:row.payer,dueDate:row.dueDate,amountMinor:row.amountMinor,
     currency:row.currency,accountId:bankCredits.get(row.transactionId)?.accountId ?? resolvePromiseAccount(row,open),
     version:row.version,transactionId:row.transactionId,status:row.status==='open'&&row.dueDate<today?'overdue':row.status})).sort((a,b)=>a.dueDate.localeCompare(b.dueDate));
-  const tax=taxSnapshot(state,now),taxAccountId=taxPaymentAccount(open,tax.currency);
   const currencyCodes=[...new Set(open.map(account=>account.currency))];
   const periods=[['week',dateOf(monday),dateOf(monday+7*day)],['month',today.slice(0,7)+'-01',dateOf(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1))]].map(([kind,start,end])=>{
     const inside=date=>date>=start && date<end;
@@ -40,8 +38,7 @@ export function promiseSnapshot(state,now,accounts=accountCatalog){
       const includes=row=>row.currency===currency && (accountId===undefined || row.accountId===accountId);
       const actualMinor=sum(actual.filter(includes)), promisedMinor=sum(expected.filter(includes));
       const totalMinor=actualMinor+promisedMinor;
-      const taxDueMinor=accountId===undefined || accountId===taxAccountId ? cashFlowTax(tax,currency,start,end) : 0;
-      return {currency,actualMinor,promisedMinor,totalMinor,taxDueMinor,netMinor:taxDueMinor===null?null:totalMinor-taxDueMinor};
+      return {currency,actualMinor,promisedMinor,totalMinor};
     }
     const accountLines=open.map(account=>({accountId:account.id,accountName:account.name??account.id,...totals(account.currency,account.id)}));
     const unassigned=new Map();
@@ -51,7 +48,7 @@ export function promiseSnapshot(state,now,accounts=accountCatalog){
   });
   const linked=new Set(records.map(r=>r.transactionId));
   const incoming=posted.filter(t=>!linked.has(t.id)).map(({id,at,accountId,currency,amountMinor})=>({id,at,accountId:accountId??null,currency,amountMinor}));
-  return {today,zone:'Europe/Minsk',taxAccountId,records,periods,incoming};
+  return {today,zone:'Europe/Minsk',records,periods,incoming};
 }
 export function promiseRoute(state,method,id,action,b,now,accounts=[]){
   const rows=state.promises??={};

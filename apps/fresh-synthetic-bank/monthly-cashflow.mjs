@@ -1,12 +1,11 @@
-import {resolvePromiseAccount, taxPaymentAccount} from './forecast-accounts.mjs'
-import {cashFlowTax, taxSnapshot} from './taxes.mjs'
+import {resolvePromiseAccount} from './forecast-accounts.mjs'
 
 const zone = 'Europe/Minsk'
 const calendar = new Intl.DateTimeFormat('sv-SE', {timeZone: zone, year:'numeric', month:'2-digit', day:'2-digit'})
 const dayMs = 86_400_000
 const dayNumber = iso => Date.parse(iso + 'T00:00:00Z') / dayMs
 const dateString = day => new Date(day * dayMs).toISOString().slice(0, 10)
-const method = 'Поступления в прогнозе взяты из открытых обещаний на дату оплаты. Расходы оценены по повторяющимся проведённым платежам за последние 180 дней. Налог по регистру учитывается на основном счёте BYN в дату срока уплаты. Суммы обещаний без определённого счёта показаны отдельно.'
+const method = 'Поступления в прогнозе взяты из открытых обещаний на дату оплаты. Расходы оценены по повторяющимся проведённым платежам за последние 180 дней. Суммы обещаний без определённого счёта показаны отдельно.'
 
 function median(values) {
   const sorted = values.slice().sort((a, b) => a - b)
@@ -51,24 +50,22 @@ export function monthlyCashflow(state, accounts, now) {
   const start = month + '-01', first = dayNumber(start)
   const [year, monthNumber] = month.split('-').map(Number)
   const end = Date.UTC(year, monthNumber, 1) / dayMs - 1
-  const tax = taxSnapshot(state, now)
   const open = accounts.filter(account => account.status === 'open')
-  const taxAccountId = taxPaymentAccount(open, tax.currency)
-  function series(currency, currentBalanceMinor, paysTax) {
+  function series(currency, currentBalanceMinor) {
     const days = Array.from({length: end - first + 1}, (_, index) => {
       const day = first + index, date = dateString(day)
       return {date, actualIncomingMinor: day <= current ? 0 : null, actualOutgoingMinor: day <= current ? 0 : null,
         actualCloseMinor: null, expectedIncomingMinor: day >= current ? 0 : null, estimatedOutgoingMinor: day >= current ? 0 : null,
-        taxDueMinor: day < current ? null : paysTax ? cashFlowTax(tax, currency, date, dateString(day + 1)) : 0, projectedCloseMinor: null}
+        projectedCloseMinor: null}
     })
-    return {currency, currentBalanceMinor, taxKnown: !paysTax || tax.supported, days}
+    return {currency, currentBalanceMinor, days}
   }
   const byAccount = new Map(), byCurrency = new Map(), histories = new Map()
   for (const account of open) {
     const {id, currency} = account
-    byAccount.set(id, {accountId:id, accountName:account.name ?? id, ...series(currency, account.balanceMinor, id === taxAccountId)})
+    byAccount.set(id, {accountId:id, accountName:account.name ?? id, ...series(currency, account.balanceMinor)})
     histories.set(id, new Map())
-    if (!byCurrency.has(currency)) byCurrency.set(currency, series(currency, 0, currency === tax.currency))
+    if (!byCurrency.has(currency)) byCurrency.set(currency, series(currency, 0))
     byCurrency.get(currency).currentBalanceMinor += account.balanceMinor
   }
   const debited = new Map(Object.values(state.receipts || {}).filter(r => r.transaction?.id && Number.isSafeInteger(r.totalMinor))
@@ -128,13 +125,13 @@ export function monthlyCashflow(state, accounts, now) {
     let projected = currentBalanceMinor
     for (let i = current - first; i < days.length; i++) {
       const row = days[i]
-      projected += row.expectedIncomingMinor - row.estimatedOutgoingMinor - (row.taxDueMinor ?? 0)
+      projected += row.expectedIncomingMinor - row.estimatedOutgoingMinor
       row.projectedCloseMinor = projected
     }
   }
   const unassigned = [...unassignedByCurrency].map(([currency, dates]) => ({currency,
     expectedIncomingMinor:[...dates.values()].reduce((sum,value) => sum + value, 0),
     days:[...dates.keys()].sort().map(date => ({date, expectedIncomingMinor:dates.get(date)}))}))
-  return {month, start, endInclusive: dateString(end), today, zone, method, taxAccountId,
+  return {month, start, endInclusive: dateString(end), today, zone, method,
     accounts:[...byAccount.values()], unassigned, currencies:[...byCurrency.values()]}
 }

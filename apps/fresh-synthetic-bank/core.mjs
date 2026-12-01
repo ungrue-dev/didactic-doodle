@@ -4,7 +4,6 @@ import {businessData} from './demo-data.mjs'
 import {listFloors,setFloor,reviewFloor,paymentCost} from './balance-floor.mjs'
 import {businessDocuments} from './documents.mjs'
 import {dueDate,promiseRoute} from './promises.mjs'
-import {taxRoute,createDemoTaxRegister} from './taxes.mjs'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 function check(ok, status, code) {
   if (!ok) throw Object.assign(new Error(code), { status })
@@ -67,7 +66,6 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
         const prefix=store.sessionRouted?id+'.':''
         const sessionToken=prefix+randomBytes(32).toString('hex'), proposalToken=prefix+randomBytes(32).toString('hex')
         const state=fixtures(seed(),now)
-        state.taxRegister=createDemoTaxRegister(now)
         await store.create(id,digest(sessionToken),digest(proposalToken),now,state)
         return send(201,{sessionId:id,sessionToken,proposalToken,customer:state.customer})
       }
@@ -95,7 +93,6 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           check(method==='GET',405,'cashflow_method')
           return {status:200,result:monthlyCashflow(s,accounts,clock())}
         }
-        if(pathname==='/v1/taxes')return taxRoute(s,method,b,clock())
         if(resource==='promise-reviews'){
           if(method==='GET' && !id && !action)return {status:200,result:{date:dueDate(q.get('date'),clock())}};
           check(method==='POST' && id===key && /^[a-f0-9-]{36}$/i.test(id) && ['accept','decline'].includes(action),400,'invalid_promise_decision');
