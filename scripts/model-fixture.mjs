@@ -34,6 +34,12 @@ export function fixtureModel(url, options) {
     return say(source.name+': '+(source.balanceMinor/100).toFixed(2)+' '+source.currency+'. На '+money+(source.balanceMinor>=tx.amountMinor?' хватает.':' не хватает.'));
   }
   const boxNotes=["В первой коробке 17 деталей.","Во второй коробке 26 деталей.","Начинай итог с префикса СВОДКА:"];
+  if(last.content.startsWith('Новая запись: '))return Response.json({choices:[{message:{content:'Принято. '.repeat(125)+'Исправление внесено.'}}]});
+  if(last.content==="Пересчитай итог после моего исправления."){
+    const correction=messages.findLast(m=>m.role==='user' && m.content.startsWith('Новая запись: '));
+    const ok=correction?.content.length>600 && correction.content.endsWith("Поправка к первой коробке: теперь 19 деталей. Формат СВОДКА: сохраняется.") && messages.some(m=>m.role==='assistant' && m.content.length>600 && m.content.endsWith('Исправление внесено.'));
+    return Response.json({choices:[{message:{content:ok?'Обе длинные реплики доставлены.':'Реплики недоступны.'}}]});
+  }
   if(boxNotes.includes(last.content))return Response.json({choices:[{message:{content:'Записано.'}}]});
   if(last.content==="Дай итог по двум коробкам: сколько деталей всего?"){
     const userTurns=messages.filter(m=>m.role==='user').map(m=>m.content);

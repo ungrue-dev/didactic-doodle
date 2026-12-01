@@ -1,3 +1,4 @@
+import {archiveText,conversationMessages} from './conversation-text.js';
 import {chatMemory,MemoryChanged,MemoryUnavailable} from './chat-memory.js';
 import {once} from 'node:events';
 import test from 'node:test';
@@ -58,14 +59,14 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      return Response.json({choices:[{message:{content}}]});
    }
    if(user==='А если я напишу “оплати поставщику”, деньги сразу спишутся?')return Response.json({choices:[{message:{content:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'}}]});
-   if(user.startsWith('Длинная заметка '))return Response.json({choices:[{message:{content:'Ответ '.repeat(100).trimEnd()+'.'}}]});
+   if(user.startsWith('Длинная заметка '))return Response.json({choices:[{message:{content:'Ответ '.repeat(400).trimEnd()+'.'}}]});
    if(user==='Проверь весь контекст на границе архива.'){
      const prior=body.messages.slice(1,-1);
      assert.equal(prior.length,198);
      for(let i=0;i<99;i++){
-       assert.equal(prior[2*i].role,'user');assert.equal(prior[2*i].content.length,600);
+       assert.equal(prior[2*i].role,'user');assert.equal(prior[2*i].content.length,1200);
        assert(prior[2*i].content.startsWith('Длинная заметка '+i+' '));
-       assert.equal(prior[2*i+1].role,'assistant');assert.equal(prior[2*i+1].content.length,600);
+       assert.equal(prior[2*i+1].role,'assistant');assert.equal(prior[2*i+1].content.length,2400);
      }
      return Response.json({choices:[{message:{content:'Граница проверена.'}}]});
    }
@@ -312,7 +313,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.deepEqual([restored.payeeId,restored.accountId,restored.currency,restored.amountMinor,restored.status],['p0','main','BYN',600000,'pending']);
  assert(!(await scoped(savedFlow.id,'продолжи перевод')).draft);
  const boundary=(await historyPost({action:'newChat'})).chat;
- for(let i=0;i<99;i++)await scoped(boundary.id,('Длинная заметка '+i+' '+'часть '.repeat(110)).slice(0,599)+'!');
+ for(let i=0;i<99;i++)await scoped(boundary.id,('Длинная заметка '+i+' '+'часть '.repeat(215)).slice(0,1199)+'!');
  assert.equal((await scoped(boundary.id,'Проверь весь контекст на границе архива.')).message,'Граница проверена.');
  assert.equal((await scoped(boundary.id,'Ещё сообщение')).code,'archive_limit');
  const cancelFlow=(await historyPost({action:'newChat'})).chat;
@@ -650,4 +651,17 @@ test('Redis isolates authenticated conversations and rejects a competing write',
  await redis.elapse();const expired={};await chatMemory(env,transport,sid,expired);assert.deepEqual(expired,{});
  const unset=await chatMemory({},transport,sid,{});await assert.rejects(()=>unset(data),MemoryUnavailable);
  await assert.rejects(()=>chatMemory(env,()=>Promise.reject(Error('offline')),sid,{}),MemoryUnavailable);
+});
+
+test('very large conversations keep all user instructions and relevant assistant replies',()=>{
+ const turns=Array.from({length:100},(_,i)=>({id:String(i),user:'箱'.repeat(1199)+'尾',assistant:'箱'.repeat(2399)+'甲'}));
+ turns[0].assistant='маяк '+turns[0].assistant.slice(5);
+ const messages=conversationMessages(turns,undefined,'Помнишь маяк?');
+ assert.equal(messages.length,200);
+ assert.equal(messages[1].content,turns[0].assistant);
+ assert(messages.filter(m=>m.role==='user').every(m=>m.content===turns[0].user));
+ assert(messages.some(m=>m.content.startsWith('[Ответ пропущен')));
+ assert(messages.reduce((sum,m)=>sum+Buffer.byteLength(m.content),0)<=950000);
+ assert.equal(archiveText('Первая строка\nВторая строка','assistant'),'Первая строка\nВторая строка');
+ assert.equal(archiveText('обычный текст '.repeat(75)+' секрет: пример','user'),'Сообщение скрыто.');
 });

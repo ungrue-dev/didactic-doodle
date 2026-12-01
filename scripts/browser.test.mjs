@@ -471,6 +471,14 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelectorAll("#log article").length===24 && !document.querySelector("form button").disabled');
   await evaluate('document.querySelector("#msg").value='+JSON.stringify("Дай итог по двум коробкам: сколько деталей всего?")+';document.querySelector("form").requestSubmit()');
   await waitFor('document.querySelector("#log article:last-child")?.textContent==="Контекст проверен."');
+  const longCorrection='Новая запись: '+'деталь '.repeat(146)+"Поправка к первой коробке: теперь 19 деталей. Формат СВОДКА: сохраняется.";
+  await evaluate('document.querySelector("#msg").value='+JSON.stringify(longCorrection)+';document.querySelector("form").requestSubmit()');
+  await waitFor('document.querySelector("#log article:last-child")?.textContent.endsWith("Исправление внесено.") && !document.querySelector("form button").disabled');
+  await command('Page.reload',{});
+  await waitFor('document.querySelector("#log article:last-child")?.textContent.endsWith("Исправление внесено.") && !document.querySelector("form button").disabled');
+  await evaluate('document.querySelector("#msg").value='+JSON.stringify("Пересчитай итог после моего исправления.")+';document.querySelector("form").requestSubmit()');
+  await waitFor('document.querySelector("#log article:last-child")?.textContent==="Обе длинные реплики доставлены."');
+
   {
   // Assert model-transport behavior against independent bank reads in the same browser session.
   const transactions=()=>evaluate('fetch("/api/activity?view=transactions").then(r=>r.json()).then(d=>d.transactions)');
