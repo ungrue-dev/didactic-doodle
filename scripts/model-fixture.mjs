@@ -26,7 +26,12 @@ export function fixtureModel(url, options) {
     if(result.status==='clarify_once')return say('Какой платёж повторить? '+result.options.map(t=>t.id).join(', '));
     return say(result.status || result.validation || 'Недостаточно средств.');
   }
-  if(result?.validation)return say(result.validation);
+  if(result?.validation){
+    const text={recipient_unverified:'Уточните получателя из списка.',payment_terms_unverified:'Уточните получателя и сумму.',
+      amount_or_currency_unverified:'Какую сумму и в какой валюте перевести?',source_account_unverified:'Уточните счёт списания.',
+      account_closed:'Указанный счёт закрыт.',currency_mismatch:'Конвертация валют недоступна.'};
+    return say(text[result.validation]||'Уточните условия перевода.');
+  }
   if(current==='кому ты можешь перевести деньги?')return result?say(result.payees.map((p,i)=>(i+1)+'. '+p.name).join('\n')):call('payees');
   if(current==='мастерской переведи 100 долларов' || /^мастерская \d{3}$/iu.test(current)){
     if(!result)return call('collect',{mode:current.includes('переведи')?'start':'update'});

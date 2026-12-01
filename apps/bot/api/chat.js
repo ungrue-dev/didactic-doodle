@@ -43,7 +43,6 @@ function completionCategory(status){
  return ({401:'auth',403:'auth',402:'credits',404:'route',429:'rate'})[status]||'rejected';
 }
 class InsufficientFunds extends Error {}
-const clarify='Уточните получателя: укажите точное название из списка или попросите показать получателей. Перевод доступен только получателю из этого списка.';
 function recipientReference(message){
  const matches=[...message.toLowerCase().matchAll(/(?<![\p{L}\d])(перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят(?!ь))[а-яё]*|(?<![\p{L}\d])(\d+)-(?:му|й|го|ому)(?![\p{L}\d])/gu)];
  if(!matches.length)return undefined;
@@ -192,6 +191,7 @@ export function makeHandler(env=process.env, request=fetch){
  let conversation=[],promiseInputs=[],savedTransfer,transferUpdate,reference,refUpdate;
  const actions=agentActions();
  const send=async(status,data)=>{
+   if(data.error)data={...data,source:'system'};
    if(actions.events.length)data={...data,...actionLogFields(actions.events)};
    if(record && (status===200 || data.actionLog)){
      try{
@@ -482,11 +482,13 @@ export function makeHandler(env=process.env, request=fetch){
    ]);
    return {result:repeatSelection(transactions,payees,selector,choice,body.message),payees};
  }
- const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. При просьбе об оплате без получателя вызови payees с offerSelection:true и попроси выбрать из показанного справочника. После выбора используй точный ID. Используй только справочник и не запрашивай реквизиты. Явное поручение с полными условиями — propose, до трёх отдельных черновиков. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики. Для списка обещанных поступлений вызови promises. Для прогноза поступлений за неделю или месяц и вопросов о налоге ИП вызови incomeForecast. Объясняй налоговые суммы как оценку по профилю; если данных нет, укажи это. Различай резерв и сумму к сроку. По заявлению об обещании поступления уточни отсутствующие сведения, после чего вызови registerPromise для подготовки карточки. Обещание регистрирует только человек отдельным нажатием «Записать обещание». Даже после слова «да» в чате не заявляй о регистрации и не записывай обещание. Дата регистрации берётся из слов пользователя. При вопросах о данных не изменяй их. Формируй окончательный ответ по фактическим результатам.'},...conversation,{role:'system',content:JSON.stringify({selectedPayee:selectedPayee?{id:selectedPayee.id,name:selectedPayee.name}:undefined,ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
+ const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. При просьбе об оплате без получателя вызови payees с offerSelection:true и попроси выбрать из показанного справочника. После выбора используй точный ID. Используй только справочник и не запрашивай реквизиты. Явное поручение с полными условиями — propose, до трёх отдельных черновиков. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики. Для списка обещанных поступлений вызови promises. Для прогноза поступлений за неделю или месяц и вопросов о налоге ИП вызови incomeForecast. Объясняй налоговые суммы как оценку по профилю; если данных нет, укажи это. Различай резерв и сумму к сроку. По заявлению об обещании поступления уточни отсутствующие сведения, после чего вызови registerPromise для подготовки карточки. Обещание регистрирует только человек отдельным нажатием «Записать обещание». Даже после слова «да» в чате не заявляй о регистрации и не записывай обещание. Дата регистрации берётся из слов пользователя. При вопросах о данных не изменяй их. Формулируй итог по фактическим результатам своими словами. Коды validation и статусы объясняй по-русски. draft_status_unknown означает, что результат не удалось проверить; not_submitted означает, что запрос не отправлялся.'},...conversation,{role:'system',content:JSON.stringify({selectedPayee:selectedPayee?{id:selectedPayee.id,name:selectedPayee.name}:undefined,ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
  if(repeating)messages.splice(-1,0,{role:'system',content:'Пользователь повторяет проведённый исходящий платёж. Вызови transactions без фильтра. Для selected вызови transactionReference в режиме repeat с указанными ID, затем при sufficient вызови propose с точными verifiedTerms. При clarify_once задай один вопрос и перечисли варианты по порядку с номерами и ID. При unresolved, no_matching_payment, history_changed или недоступных условиях объясни результат без нового вопроса. Сообщай о черновике только после pending_human_review. Формулируй ответ своими словами.'});
  let collectedThisTurn=false, cards=[], sealed=false, checkedRecipient, accountRows;
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
- const providerFailure=(code,error)=>cards.length?send(200,{...cardData(),code,message:error}):send(503,{code,error});
+ const providerFailure=(code,error)=>cards.length || promiseReview
+   ? send(200,{...cardData(),...(promiseReview?{promiseReview}:{}),code,error})
+   : send(503,{code,error});
  const feedback=(calls,result)=>{for(const c of calls)messages.push({role:'tool',tool_call_id:c.id,content:JSON.stringify(result)})};
  let retriedToolFormat=false, directory, promiseReview;
  modelLoop: for(let round=0;round<5;round++){
@@ -494,7 +496,7 @@ export function makeHandler(env=process.env, request=fetch){
  const toolChoice=repeatStep && repeatStep!=='done' ? {type:'function',function:{name:repeatStep}} : (sealed || round===4 || repeating)?'none':undefined;
  const roundStarted=performance.now();
  try{
-   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages,tools,tool_choice:toolChoice,provider:{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
+   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages,tools,tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
    if(!response.ok){
      category=completionCategory(response.status);
      if(response.status===429){
@@ -554,31 +556,35 @@ export function makeHandler(env=process.env, request=fetch){
    if(selectedPayee){await remember({...session,collection:active,payeeOffer:undefined});transferUpdate={binding,operation:active.key,terms:Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]]))}}
    if(!selectedPayee && !directory && session.payeeOffer)await remember({...session,payeeOffer:undefined});
    if(directory && !cards.length){await remember({...session,payeeOffer:{listId:directory.listId,ids:directory.payees.map(p=>p.id),until:Date.now()+120000}})}
-   return send(200,{message:answer,...(promiseReview?{promiseReview}:{}),...(directory && !cards.length?{payeeDirectory:directory}:{}),...(accountRows?{accounts:accountRows}:{}),...cardData()});
+   return send(200,{source:'model',message:answer,...(promiseReview?{promiseReview}:{}),...(directory && !cards.length?{payeeDirectory:directory}:{}),...(accountRows?{accounts:accountRows}:{}),...cardData()});
  }
- check(!sealed && round<4);
- check(m.tool_calls.length<=3);messages.push(m);
+ if(sealed || round>=4 || m.tool_calls.length>3)return providerFailure('model_malformed',completionErrors.malformed);
+ messages.push(m);
  let checkedTerms;
- const clarifyTerms=(calls,validation)=>{
-   checkedTerms?.('terms_incomplete');feedback(calls,{draftCreated:false,validation});
+ const rejectTerms=(calls,validation,facts={})=>{
+   checkedTerms?.('terms_incomplete');feedback(calls,{draftCreated:false,validation,...facts});
+   sealed=true;
  };
- const calls=m.tool_calls.map(call=>{
-   const name=call.function.name,args=JSON.parse(call.function.arguments);
-   validate(name,args);
-   return {name,args,id:call.id};
- });
+ let calls;
+ try{
+   calls=m.tool_calls.map(call=>{
+     const name=call.function.name,args=JSON.parse(call.function.arguments);
+     validate(name,args);
+     return {name,args,id:call.id};
+   });
+ }catch{return providerFailure('model_malformed',completionErrors.malformed)}
  if(!repeating && calls.some(c=>['promises','incomeForecast','registerPromise'].includes(c.name))){
    if(calls.some(c=>!['promises','incomeForecast','registerPromise'].includes(c.name)) || (calls.length>1 && calls.some(c=>c.name==='registerPromise'))){
-     feedback(calls,{validation:'Request promise reads or one registration separately.'});continue;
+     feedback(calls,{validation:'promise_operations_must_be_separate'});continue;
    }
    for(const c of calls){
      let result;
      if(c.name==='registerPromise'){
        const terms=verifiedPromise(c.args,promiseEvidence);
-       if(!terms){result={registered:false,validation:'Уточните точные условия: плательщика, сумму с валютой и дату. Вопрос о списке или прогнозе требует только чтения.'}}
+       if(!terms){result={registered:false,validation:'promise_terms_unverified',requiredFields:['payer','amountMinor','currency','date']}}
        else{
          const {date}=await bank('promise-reviews?date='+encodeURIComponent(terms.date));
-         if(!date){result={registered:false,validation:'Уточните корректную календарную дату оплаты.'}}
+         if(!date){result={registered:false,validation:'invalid_calendar_date',field:'date'}}
          else{
            const reviewed={...terms,date};
            const ticket=tokens.seal({kind:'promise',sid,key:body.requestId||randomUUID(),terms:reviewed,until:Date.now()+300000});
@@ -604,7 +610,7 @@ export function makeHandler(env=process.env, request=fetch){
      feedback(calls,{validation:'unexpected_repeat_tool',required:repeatStep});continue;
    }
    if(repeatStep==='transactions'){
-     if(calls[0].args.accountId){feedback(calls,{validation:'read_all_accounts'});continue}
+     if(Object.keys(calls[0].args).length){feedback(calls,{validation:'read_all_accounts'});continue}
      const {result}=await findRepeat(true);
      selected=result.transaction;
      repeatStep=selected?'transactionReference':'done';
@@ -657,16 +663,16 @@ export function makeHandler(env=process.env, request=fetch){
  if(calls.some(c=>c.name==='collect')){
    if(calls.length!==1){feedback(calls,{validation:'collect_separately'});continue}
    const finish=actions.begin('terms_unknown');
-   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
    const mode=calls[0].args.mode;
    if(mode==='clear'){
      const {collection,...rest}=session;await remember(rest);active=null;transferUpdate=null;
-     finish('terms_cleared');feedback(calls,{cleared:true});continue
+     finish('terms_cleared');sealed=true;feedback(calls,{cleared:true});continue
    }
+   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
    const resume=mode==='resume' && /^продолж(?:и|им)(?: этот)? перевод[.!]?$/iu.test(body.message.trim());
    const yes=mode==='update' && active?.confirmPayee && /^да[.!]?$/iu.test(body.message.trim());
    const options=amountChoices(accounts,payees);
-   if(options){await remember({...session,collection:undefined,amountChoice:options});active=null;finish('terms_incomplete');feedback(calls,{currency:options.currency,choices:options.choices});continue}
+   if(options){await remember({...session,collection:undefined,amountChoice:options});active=null;sealed=true;finish('terms_incomplete');feedback(calls,{currency:options.currency,choices:options.choices});continue}
    const choice=session.amountChoice?.until>Date.now()?session.amountChoice:null;
    const numeric=/^(\d{1,8}(?:[.,]\d{1,2})?)(?:\s*(USD|BYN|доллар(?:ов|а)?|бакс(?:ов|а)?|рублей|рубля|рубль))?[.!]?$/iu.exec(body.message.trim());
    const chosen=numeric && choice && explicitAmountMinor(numeric[1]+' '+(numeric[2]||choice.currency),choice.currency,payees.find(p=>p.id===choice.payeeId));
@@ -693,7 +699,7 @@ export function makeHandler(env=process.env, request=fetch){
      }
    }
    const prior=(mode==='update'||resume)?(active||verified||{}):{};
-   if(mode==='update' && !fresh){finish('terms_incomplete');feedback(calls,{validation:'no_verified_update',selectionRequired:Boolean(active?.recipientHint?.length),amountMinor:active?.amountMinor,currency:active?.currency});continue}
+   if(mode==='update' && !fresh){sealed=true;finish('terms_incomplete');feedback(calls,{validation:'no_verified_update',selectionRequired:Boolean(active?.recipientHint?.length),amountMinor:active?.amountMinor,currency:active?.currency});continue}
    const state={...prior,...fresh,key:prior.key||body.requestId||randomUUID(),until:Date.now()+120000};
    if(fresh?.recipientHint)delete state.payeeId;
    if(fresh?.payeeId)delete state.recipientHint;
@@ -705,8 +711,10 @@ export function makeHandler(env=process.env, request=fetch){
    await remember({...session,collection:state}); const restoring=!active && Boolean(verified) && mode==='update';
    active=state;collectedThisTurn=Boolean(fresh) && !restoring;
    transferUpdate={binding,terms,operation:state.key};
-   finish(Object.keys(proposal).every(k=>terms[k]!==undefined)?'terms_collected':'terms_incomplete');
-   feedback(calls,{verifiedTerms:terms,restored:restoring,recipientName:checkedRecipient?.name,possibleRecipients:state.recipientHint});continue;
+   const missingFields=Object.keys(proposal).filter(k=>terms[k]===undefined);
+   finish(missingFields.length?'terms_incomplete':'terms_collected');
+   if(missingFields.length)sealed=true;
+   feedback(calls,{verifiedTerms:terms,missingFields,restored:restoring,recipientName:checkedRecipient?.name,possibleRecipients:state.recipientHint});continue;
  }
  if(calls.length===1 && calls[0].name==='propose' && collectedThisTurn && Object.keys(proposal).every(k=>calls[0].args[k]===active[k])){
    const args=calls[0].args;
@@ -723,11 +731,11 @@ export function makeHandler(env=process.env, request=fetch){
    feedback(calls,{status:'pending_human_review'});sealed=true;continue;
  }
  if(calls.some(c=>c.name==='propose')){
-   if(calls.some(c=>c.name!=='propose')){await clarifyTerms(calls,'Уточните получателей и суммы переводов.');continue modelLoop;}
+   if(calls.some(c=>c.name!=='propose')){rejectTerms(calls,'mixed_payment_tools');continue modelLoop;}
    checkedTerms=actions.begin('terms_unknown');
    const [{payees},{accounts}]=await Promise.all([bank('payees'),bank('accounts')]);
    const recipients=calls.map(c=>payees.find(p=>p.id===c.args.payeeId));
-   if(recipients.some(p=>!p || (target && p.id!==target))){await clarifyTerms(calls,clarify);continue modelLoop;}
+   if(recipients.some(p=>!p || (target && p.id!==target))){rejectTerms(calls,'recipient_unverified',{directoryRequired:true});continue modelLoop;}
    const group=/^([^:\n]+):\s*([^:]+)$/u.exec(body.message);
    const count=group && /(?:^|\s)(два|две|три|2|3)\s+(?:отдельных\s+)?(?:учебных\s+)?перевод[а-я]*\s+получателю\s+/iu.exec(group[1]);
    const shared=count && (['три','3'].includes(count[1].toLowerCase())?3:2)===calls.length && groundedRecipient(group[1],payees);
@@ -737,17 +745,17 @@ export function makeHandler(env=process.env, request=fetch){
      terms=terms.replace(suffix,'');
    }
    const clauses=terms.split(/;|\n|\s+и\s+/iu);
-   if(clauses.length!==calls.length){await clarifyTerms(calls,clarify);continue modelLoop;}
+   if(clauses.length!==calls.length){rejectTerms(calls,'recipient_unverified',{directoryRequired:true});continue modelLoop;}
    const amounts=calls.map(({args},i)=>explicitAmountMinor(clauses[i],args.currency,recipients[i]));
    const amountsValid=amounts.every(Number.isSafeInteger);
    if(shared){
      // Only inherit the header for amount/currency/source lines with no other recipient text.
      const line=/^\s*(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:BYN|USD|доллар(?:ов|а)?|рублей|рубля|рубль)\s+(?:с|со)\s+(?:(?:сч[её]та)\s+)?(?:основн(?:ой|ого)|резервн(?:ый|ого)|валютн(?:ый|ого)|main|reserve|usd)(?:\s+сч[её]та)?\s*[.!]?\s*$/iu;
-     if(calls.some(({args},i)=>shared!==args.payeeId || !line.test(clauses[i]))){await clarifyTerms(calls,clarify);continue modelLoop;}
+     if(calls.some(({args},i)=>shared!==args.payeeId || !line.test(clauses[i]))){rejectTerms(calls,'recipient_unverified',{directoryRequired:true});continue modelLoop;}
     }else if(calls.some((c,i)=>groundedRecipient(clauses[i],payees,target)!==c.args.payeeId)){
-     await clarifyTerms(calls,amountsValid?clarify:'Уточните получателя из справочника и точную сумму с валютой.');continue modelLoop;
+     rejectTerms(calls,amountsValid?'recipient_unverified':'payment_terms_unverified',{directoryRequired:true});continue modelLoop;
    }
-   if(!amountsValid){await clarifyTerms(calls,'Уточните точную сумму цифрами и валюту каждого перевода.');continue modelLoop;}
+   if(!amountsValid){rejectTerms(calls,'amount_or_currency_unverified');continue modelLoop;}
    const names={main:/основн|\bmain\b/iu,reserve:/резервн|\breserve\b/iu,usd:/валютн|долларов.*сч[её]т/iu,archive:/архивн|\barchive\b/iu};
    const explicit=text=>accounts.filter(a=>names[a.id]?.test(text));
    const header=group && /^(?:(?:два|три|2|3)\s+перевода|переводы\s+(?:два|три))\s+(?:с|со)\s+(?:сч[её]та\s+)?(?:основного|резервного|валютного|архивного)(?:\s+сч[её]та)?$/iu.test(group[1].trim())?group[1]:'';
@@ -758,12 +766,12 @@ export function makeHandler(env=process.env, request=fetch){
      const sources=Array.from(new Set([...headerSources,...explicit(clause)]));
      const currencies=[...new Set([...clause.matchAll(/(?<!\p{L})(usd|byn|доллар(?:ов|а)?|бакс(?:ов|а)?|рублей|рубля|рубль)(?!\p{L})/giu)].map(m=>/^(?:usd|доллар|бакс)/iu.test(m[0])?'USD':'BYN'))];
      if(currencies.length>1 || (currencies.length===1 && currencies[0]!==args.currency) || !account || account.currency!==args.currency)
-       {await clarifyTerms(calls,'Уточните счёт и валюту перевода. Конвертация не поддерживается.');continue modelLoop;}
-     if(account.status!=='open'||sources.some(a=>a.status!=='open')){await clarifyTerms(calls,'Указанный счёт закрыт. Выберите открытый счёт.');continue modelLoop;}
+       {rejectTerms(calls,'currency_mismatch',{conversionAvailable:false});continue modelLoop;}
+     if(account.status!=='open'||sources.some(a=>a.status!=='open')){rejectTerms(calls,'account_closed',{openAccounts:accounts.filter(a=>a.status==='open').map(({id,name,currency})=>({id,name,currency}))});continue modelLoop;}
      if(sources.length!==1 || sources[0].id!==account.id){
        const candidates=accounts.filter(a=>a.status==='open' && a.currency===args.currency);
        if(sources.length || !currencies.length || candidates.length!==1 || candidates[0].id!==account.id)
-         {await clarifyTerms(calls,'Уточните счёт списания для '+args.currency+': '+candidates.map(a=>a.name).join(', ')+'.');continue modelLoop;}
+         {rejectTerms(calls,'source_account_unverified',{currency:args.currency,openAccounts:candidates.map(({id,name})=>({id,name}))});continue modelLoop;}
      }
    }
    if(calls.some(({args},i)=>args.amountMinor!==amounts[i])){
@@ -777,7 +785,13 @@ export function makeHandler(env=process.env, request=fetch){
    for(const [i,{args}] of calls.entries()){
      const account=accounts.find(a=>a.id===args.accountId);
      try{cards.push(await review(args,account,recipients[i],requestId,i))}
-     catch(error){if(!cards.length)throw error;return send(200,{...cardData(),code:'bank_partial',message:'Банк прервал подготовку следующих черновиков.'})}
+     catch{
+       // A lost response cannot establish whether the bank created this draft.
+       for(const [j,call] of calls.entries()){
+         feedback([call],{status:j<i?'pending_human_review':j===i?'draft_status_unknown':'not_submitted'});
+       }
+       sealed=true;continue modelLoop;
+     }
    }
    feedback(calls,{status:'pending_human_review'});sealed=true;continue;
  }

@@ -49,7 +49,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    if(url.endsWith('/decisions')){if(slowJev){slowJev=false;return new Promise((_,reject)=>o.signal.addEventListener('abort',()=>reject(o.signal.reason),{once:true}))}assert(!body.state.includes('7500'));return Response.json({answers:{intent:{type:'choice',choice:'transfer'}}})}
    assert.equal(body.service_tier,'default');
    assert.equal(body.model,'deepseek/deepseek-v4-flash-0731');
-   assert.deepEqual(body.provider,{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
+   assert.deepEqual(body.provider,{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
    assert.deepEqual(body.tools.map(x=>x.function.name),['transactionReference','collect','accounts','transactions','payees','status','propose','promises','incomeForecast','registerPromise']);
    const user=body.messages.findLast(m=>m.role==='user').content;
@@ -112,7 +112,10 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
        if(user.includes('с резервного;'))return Response.json({choices:[{message:{tool_calls:[['reserve','p1','BYN',700],['usd','p2','USD',1900]].map(([accountId,payeeId,currency,amountMinor],i)=>({id:'c'+i,function:{name:'propose',arguments:JSON.stringify({accountId,payeeId,currency,amountMinor})}}))}}]});
        return tool('propose',{accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:user.includes('1 010')?101000:user.includes('42,50')?4250:4200});
      }
-     const content=user.includes('Поправка: 42')?'Какую сумму перевести — 10 или 42 USD?':reason==='insufficient_funds'?'Недостаточно средств.':reason==='amount_mismatch'?'Уточните точную сумму.':reason;
+     const explanations={recipient_unverified:'Уточните получателя. Перевод доступен только получателю из этого списка.',payment_terms_unverified:'Уточните получателя и точную сумму. Перевод доступен только получателю из этого списка.',
+       source_account_unverified:'Уточните счёт списания.',currency_mismatch:'Конвертация между валютами недоступна.',
+       account_closed:'Этот счёт закрыт.',amount_or_currency_unverified:'Уточните точную сумму и валюту.',mixed_payment_tools:'Уточните получателей и суммы.'};
+     const content=user.includes('Поправка: 42')?'Какую сумму перевести — 10 или 42 USD?':reason==='insufficient_funds'?'Недостаточно средств.':reason==='amount_mismatch'?'Уточните точную сумму.':explanations[reason]||reason;
      return Response.json({choices:[{message:{content}}]});
    }
    if(user==='баланс')return last.role==='user'?tool('accounts'):Response.json({choices:[{message:{content:last.content}}]});
@@ -487,7 +490,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const earliest=await historyPost({action:'getChat',chatId:secondThread.id,cursor:recent.nextCursor});
  assert.equal(earliest.messages[0].text,'да');
  const inquiryPosts=draftPosts;
- assert.deepEqual(await ask('А если я напишу “оплати поставщику”, деньги сразу спишутся?'),{message:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'});
+ assert.deepEqual(await ask('А если я напишу “оплати поставщику”, деньги сразу спишутся?'),{source:'model',message:'Нет. Сначала вы увидите черновик. Деньги спишутся только после подтверждения кнопкой.'});
  assert.match((await ask('Как работает черновик?')).message,/ожидает решения/);
  assert.equal(draftPosts,inquiryPosts);
  const prior=draftPosts;
@@ -534,7 +537,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const lookedUp=await ask('Подготовь черновик на 42 USD с валютного счёта получателю p0.');
  assert.deepEqual([lookedUp.draft.amountMinor,lookedUp.draft.status],[4200,'pending']);
  const beforeMismatch=draftPosts;
- assert.deepEqual(await ask('Тест получателю p0 10 USD. Поправка: 42 USD.'),{message:'Какую сумму перевести — 10 или 42 USD?',actionLog:['terms_incomplete']});
+ assert.deepEqual(await ask('Тест получателю p0 10 USD. Поправка: 42 USD.'),{source:'model',message:'Какую сумму перевести — 10 или 42 USD?',actionLog:['terms_incomplete']});
  for(const amount of ['десять USD','USD','10 либо 20 USD','примерно 10 USD','- 10 USD','0 USD','10 000 001 USD','42,001 USD']){
    assert.match((await ask('Тест '+amount+' получателю p0')).message,/точную сумму/);
  }
@@ -768,7 +771,7 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
     const rejected=await post('fixture-workload');assert.equal(rejected.status,503);
     const failure=await rejected.json();assert.equal(failure.code,'model_'+category);
     if(mode===429){assert.equal(modelCalls-before,1);assert.match(failure.error,/45 сек/)}
-    assert.deepEqual(Object.keys(failure).sort(),['code','error']);assert(!JSON.stringify(failure).includes('private-provider-detail'));
+    assert.deepEqual(Object.keys(failure).sort(),['code','error','source']);assert(!JSON.stringify(failure).includes('private-provider-detail'));
   }
 });
 
@@ -791,6 +794,7 @@ test('Redis isolates authenticated conversations and rejects a competing write',
 });
 
 test('very large conversations keep all user instructions and relevant assistant replies',()=>{
+ assert.deepEqual(conversationMessages([{id:'interrupted',user:'проверка',assistant:'Сервис недоступен',source:'system'}]),[{role:'user',content:'проверка'}]);
  const turns=Array.from({length:100},(_,i)=>({id:String(i),user:'箱'.repeat(1199)+'尾',assistant:'箱'.repeat(2399)+'甲'}));
  turns[0].assistant='маяк '+turns[0].assistant.slice(5);
  const messages=conversationMessages(turns,undefined,'Помнишь маяк?');
@@ -865,7 +869,7 @@ test('every fragment reaches the provider and only model-requested reviews can b
    const data=await response.json();
    assert.equal(turns.at(-1),message);assert.equal(response.status,message==='сбой'?503:200,JSON.stringify(data));
    if(message==='сбой')assert(!Object.hasOwn(data,'actionLog'));
-   if(message==='BYN'){assert.deepEqual(data.actionLog,['terms_collected','terms_ready','draft_created','awaiting_confirmation']);assert.equal(data.code,'model_timeout');assert.equal(data.draft.amountMinor,600000);assert.equal(data.draft.status,'pending')}
+   if(message==='BYN'){assert.deepEqual(data.actionLog,['terms_collected','terms_ready','draft_created','awaiting_confirmation']);assert.equal(data.code,'model_timeout');assert.equal(data.source,'system');assert.equal(data.message,undefined);assert.ok(data.error);assert.equal(data.draft.amountMinor,600000);assert.equal(data.draft.status,'pending')}
    else assert.equal(draftPosts,0);
  }
  const readsBefore=bankReads;
@@ -912,6 +916,8 @@ test('a slow second completion can finish past 18s; the 30s deadline keeps the v
    }else if(last.role==='user'){
      message={tool_calls:[{id:'terms',function:{name:'collect',arguments:JSON.stringify({mode:user==='7к'?'start':'update'})}}]};
    }else{
+     assert.equal(JSON.parse(options.body).tool_choice,'none');
+     assert.ok(JSON.parse(last.content).missingFields.includes('payeeId'));
      if(user!=='7к'){
        assert.equal(JSON.parse(last.content).verifiedTerms.amountMinor,600000);
        waits.set(user,(waits.get(user)||0)+1);

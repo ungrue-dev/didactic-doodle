@@ -659,9 +659,11 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   }
   await evaluate('document.querySelector("#msg").value='+JSON.stringify(timeoutMessage)+';document.querySelector("form").requestSubmit()');
   await waitFor('document.querySelector("#log article:last-child")?.textContent.includes("Истекло время ожидания ответа модели.") && !document.querySelector("form button").disabled');
+  assert.equal(await evaluate('document.querySelector("#log article:last-child strong")?.textContent'),'Сообщение сервиса');
   assert.deepEqual(await items('#log article:last-child'),['Проверил счета и остатки']);
   await command('Page.reload',{});
   await waitFor('document.querySelector("#log article.archived:last-child")?.textContent.includes("Истекло время ожидания ответа модели.")');
+  assert.equal(await evaluate('document.querySelector("#log article:last-child strong")?.textContent'),'Сообщение сервиса');
   assert.deepEqual(await items('#log article:last-child'),['Проверил счета и остатки']);
   await openThreads();
   await evaluate('document.querySelector("#new-chat").click()');

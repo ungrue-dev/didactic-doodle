@@ -174,6 +174,10 @@ function updateComposer(){
 function notifyError(message){
  const note=add(log,'p',message);note.setAttribute('role','alert');
 }
+function serviceNotice(row,text){
+ row.replaceChildren();row.classList.remove('waiting','answer');
+ add(row,'strong','Сообщение сервиса');add(row,'p',text);
+}
 let historyUI;
 historyUI=installHistory({
  post,
@@ -183,6 +187,7 @@ historyUI=installHistory({
    for(const message of messages){
      const row=add(log,'article','');row.className='archived';
      if(message.role==='assistant'){markdown(row,message.text);renderActionLog(row,message.actionLog)}
+     else if(message.role==='notice'){serviceNotice(row,message.text);renderActionLog(row,message.actionLog)}
      else {row.textContent=message.text;row.classList.add('mine')}
    }
    if(error)notifyError(error);
@@ -262,7 +267,9 @@ async function submitChat(message,selection,sourceChat){
    try{
      const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{})});
      if(line.isConnected){
-       markdown(line,d.message||'');line.className='answer';renderActionLog(line,d.actionLog);
+       if(d.source==='system')serviceNotice(line,d.error);
+       else{markdown(line,d.message);line.className='answer'}
+       renderActionLog(line,d.actionLog);
        log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
        if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
        if(d.promiseReview)renderPromiseReview(line,d.promiseReview,chatId);
@@ -278,7 +285,7 @@ async function submitChat(message,selection,sourceChat){
      }
      await historyUI.changed();
    }catch(error){
-     line.classList.remove('waiting');line.textContent=error.message;renderActionLog(line,error.actionLog);
+     serviceNotice(line,error.message);renderActionLog(line,error.actionLog);
      if(error.historySaved)await historyUI.changed();else historyUI.failed(chatId,error.message);
      if(!selection && line.isConnected && historyUI.id===chatId && !input.value)input.value=message;
    }finally{

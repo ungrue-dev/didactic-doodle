@@ -9,7 +9,7 @@ export function archiveText(value,role){
 export function conversationMessages(turns,requestId,query=''){
   const messages=turns.filter(turn=>turn.id!==requestId).flatMap(turn=>[
     {role:'user',content:archiveText(turn.user,'user')},
-    {role:'assistant',content:archiveText(turn.assistant,'assistant')}
+    ...(turn.source==='system'?[]:[{role:'assistant',content:archiveText(turn.assistant,'assistant')}])
   ]);
   let bytes=messages.reduce((sum,m)=>sum+Buffer.byteLength(m.content),0);
   const budget=950000;
