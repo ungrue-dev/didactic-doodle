@@ -237,6 +237,11 @@ test('Live Jev recognizes an incomplete promise and the assistant retains its am
   const overview = await action('getOverview')
   const before = await action('listPromises')
   const pending = await activity('pending')
+  async function unchanged() {
+    assert.deepEqual((await action('listPromises')).records, before.records)
+    assert.deepEqual(await activity('pending'), pending)
+    assert.deepEqual((await action('getOverview')).accounts, overview.accounts)
+  }
   const chatId = await newChat()
   async function turn(message) {
     let timing = ''
@@ -253,17 +258,17 @@ test('Live Jev recognizes an incomplete promise and the assistant retains its am
   assert.match(first.timing, /(?:^|,\s*)jev;[^,]*desc="ok intent=promise_create"/u, 'Expected a live Jev decision for a new promise')
   assert.match(first.result.message, /кто|от кого|плательщик|названи[ея] (?:компании|организации|клиента)/iu)
   assert.equal(first.result.promiseReview, undefined)
+  await unchanged()
   const {result} = await turn('ООО „Лён“')
   assert.ok(result.actionLog?.includes('promise_preview'))
   const card = result.promiseReview
   assert.ok(card?.ticket)
-  assert.match(card.terms.payer, /л[её]н/iu)
+  assert.match(card.terms.payer.replace(/[«»„“”"']/gu, ''), /^(?:ООО\s+)?Л[её]н$/iu)
   assert.equal(card.terms.amountMinor, 10000)
   assert.equal(card.terms.currency, 'BYN')
   const year = Number(before.today.slice(0,4)) + (before.today.slice(5) > '12-12' ? 1 : 0)
   assert.equal(card.terms.date, year + '-12-12')
+  await unchanged()
   await turn('Да, подтверждаю.')
-  assert.deepEqual((await action('listPromises')).records, before.records)
-  assert.deepEqual(await activity('pending'), pending)
-  assert.deepEqual((await action('getOverview')).accounts, overview.accounts)
+  await unchanged()
 })
