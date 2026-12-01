@@ -2,6 +2,7 @@ import {businessData} from './demo-data.mjs'
 import {listFloors,setFloor,reviewFloor,paymentCost} from './balance-floor.mjs'
 import {businessDocuments} from './documents.mjs'
 import {promiseRoute} from './promises.mjs'
+import {taxRoute,createDemoTaxRegister} from './taxes.mjs'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 function check(ok, status, code) {
   if (!ok) throw Object.assign(new Error(code), { status })
@@ -69,6 +70,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
         const prefix=store.sessionRouted?id+'.':''
         const sessionToken=prefix+randomBytes(32).toString('hex'), proposalToken=prefix+randomBytes(32).toString('hex')
         const state=fixtures(seed(),now)
+        state.taxRegister=createDemoTaxRegister(now)
         await store.create(id,digest(sessionToken),digest(proposalToken),now,state)
         return send(201,{sessionId:id,sessionToken,proposalToken,customer:state.customer})
       }
@@ -92,6 +94,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           s.keys['k:'+key]=target
         }
         if(resource==='documents')return businessDocuments(row,method,id,action,b,approved,key,clock())
+        if(pathname==='/v1/taxes')return taxRoute(s,method,b,clock())
         if(resource==='promises')return promiseRoute(s,method,id,action,b,clock())
         if(method==='GET' && !id && resource==='accounts') result={customer:s.customer,accounts}
         else if(pathname==='/v1/balance-floors' && (method==='GET'||method==='POST')){

@@ -1,0 +1,109 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {randomBytes} from 'node:crypto'
+import {handler} from './core.mjs'
+import {sqliteStore} from './sqlite-store.mjs'
+import {taxRoute,taxSnapshot} from './taxes.mjs'
+import {promiseSnapshot} from './promises.mjs'
+
+const july = Date.parse('2026-07-14T12:00:00Z')
+const base = {
+  regime:'income-tax',year:2026,quarter:2,incomeMinor:1000000,thresholdIncomeMinor:1000000,
+  expensesMinor:300000,deductionsMinor:100000,paidMinor:50000,priorAccruedMinor:70000,
+}
+function run(inputs={},now=july) {
+  const state={tx:[],balance:12345678}
+  const tax=taxRoute(state,'POST',{version:0,inputs:{...base,...inputs}},now).result
+  return {state,tax}
+}
+
+test('Belarus 2026 tax uses YTD classified income, admitted expenses and applicable deductions; separates accrued, paid and old liabilities',()=>{
+  const {tax,state}=run()
+  assert.equal(tax.taxBaseMinor,600000)
+  assert.equal(tax.ratePercent,20)
+  assert.equal(tax.accruedMinor,120000)
+  assert.equal(tax.periodAdjustmentMinor,50000)
+  assert.equal(tax.priorOutstandingMinor,20000)
+  assert.equal(tax.dueMinor,50000)
+  assert.equal(tax.remainingMinor,70000)
+  assert.equal(tax.reserveMinor,70000)
+  assert.equal(tax.dueDate,'2026-07-22')
+  state.tx.push({direction:'incoming',currency:'BYN',amountMinor:980000000,at:new Date(july).toISOString()})
+  assert.deepEqual(taxSnapshot(state,july),tax)
+  assert.equal(state.balance,12345678)
+  assert.equal(run({paidMinor:80000}).tax.dueMinor,40000)
+  const overpaid=run({paidMinor:200000,priorAccruedMinor:150000}).tax
+  assert.equal(overpaid.periodAdjustmentMinor,-30000)
+  assert.equal(overpaid.dueMinor,0)
+  assert.equal(overpaid.creditMinor,80000)
+  assert.equal(run({expensesMinor:1100000}).tax.accruedMinor,0)
+})
+
+test('higher threshold is based on gross YTD business income and reprices the whole base after exceeding it by one kopeck',()=>{
+  const exact=run({thresholdIncomeMinor:50000000}).tax
+  const over=run({thresholdIncomeMinor:50000001}).tax
+  assert.equal(exact.accruedMinor,120000)
+  assert.equal(over.ratePercent,30)
+  assert.equal(over.accruedMinor,180000)
+  assert.equal(over.dueMinor,110000)
+  const rounded=run({incomeMinor:5,thresholdIncomeMinor:50000001,expensesMinor:0,deductionsMinor:0,paidMinor:0,priorAccruedMinor:0}).tax
+  assert.equal(rounded.accruedMinor,2)
+})
+
+test('weekly and monthly forecasts deduct only outstanding tax due within the remaining interval, once and only in BYN',()=>{
+  const {state,tax}=run()
+  const extract=now=>promiseSnapshot(state,now).periods.map(p=>p.currencies.find(c=>c.currency==='BYN'))
+  assert.deepEqual(extract(july).map(c=>c.taxDueMinor),[0,tax.dueMinor])
+  const onDue=Date.parse('2026-07-22T20:59:59Z')
+  const afterDue=onDue+1000
+  for (const c of extract(onDue)) assert.equal(c.netMinor,c.totalMinor-tax.dueMinor)
+  assert.deepEqual(extract(afterDue).map(c=>c.taxDueMinor),[0,0])
+  assert.equal(taxSnapshot(state,afterDue).overdueMinor,tax.dueMinor)
+  assert.ok(promiseSnapshot(state,onDue).periods.every(p=>p.currencies.find(c=>c.currency==='USD').taxDueMinor===0))
+  assert.equal(state.balance,12345678)
+})
+
+test('2026 calendar, unsupported periods and tax regimes remain explicit',()=>{
+  for (const [q,filing,due] of [
+    [1,'2026-04-22','2026-04-22'],[2,'2026-07-20','2026-07-22'],
+    [3,'2026-10-20','2026-10-22'],[4,'2027-01-20','2027-01-22'],
+  ]) {
+    const {tax}=run({quarter:q,priorAccruedMinor:0})
+    assert.equal(tax.filingDate,filing)
+    assert.equal(tax.dueDate,due)
+  }
+  for(const unsupported of [{regime:'single-tax'},{regime:'other'},{year:2027}]){
+    const {tax,state}=run(unsupported)
+    assert.equal(tax.supported,false)
+    assert.equal(tax.reserveMinor,null)
+    assert.equal(promiseSnapshot(state,july).periods[0].currencies.find(c=>c.currency==='BYN').netMinor,null)
+  }
+  assert.ok(!taxSnapshot({},Date.parse('2025-11-01')).supported)
+  assert.equal(taxSnapshot({},Date.parse('2027-01-21')).inputs.quarter,4)
+  assert.ok(!taxSnapshot({},Date.parse('2027-01-23')).supported)
+})
+
+test('tax register is isolated, versioned and write-validated through the bank API',async()=>{
+  const store=sqliteStore(':memory:')
+  try {
+    const serviceKey=randomBytes(32).toString('hex')
+    const handle=handler({serviceKey,approvalKey:randomBytes(32).toString('hex'),store,clock:()=>july})
+    async function call(token,route,body){
+      const response=await handle(new Request('https://bank.test/v1/'+route,{
+        headers:{authorization:'Bearer '+token},...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),
+      }))
+      return [response.status,await response.json()]
+    }
+    const [,a]=await call(serviceKey,'sessions',{}),[,b]=await call(serviceKey,'sessions',{})
+    const [,original]=await call(a.sessionToken,'taxes')
+    assert.equal(original.source,'demo')
+    assert.equal((await call(a.sessionToken,'taxes',{version:0,inputs:base}))[0],403)
+    assert.equal((await call(a.proposalToken,'taxes',{version:0,inputs:{...base,expensesMinor:3.14}}))[0],400)
+    const result=await call(a.proposalToken,'taxes',{version:0,inputs:base})
+    assert.equal(result[1].source,'user')
+    assert.deepEqual(await call(a.proposalToken,'taxes',{version:0,inputs:base}),result)
+    assert.equal((await call(a.proposalToken,'taxes',{version:0,inputs:{...base,paidMinor:50100}}))[0],409)
+    assert.deepEqual(await call(b.sessionToken,'taxes'),[200,original])
+    assert.equal((await call(a.sessionToken,'promises'))[1].periods[1].currencies[0].taxDueMinor,result[1].dueMinor)
+  } finally {store.close()}
+})

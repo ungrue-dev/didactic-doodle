@@ -36,4 +36,17 @@ const documentPath = {name:'id',in:'path',required:true,schema:str}
 paths['/v1/documents']={get:{summary:'List business documents for the authenticated session',responses:{200:{description:'Document summaries and signing status'}}}}
 paths['/v1/documents/{id}']={get:{summary:'Read a business document and its revision or existing signature receipt',parameters:[documentPath],responses:{200:{description:'Full reviewed document'}}}}
 paths['/v1/documents/{id}/sign']={post:{summary:'Sign the displayed revision using a human approval and proposal bearer',parameters:[documentPath,{name:'Idempotency-Key',in:'header',required:true,schema:str}],requestBody:{required:true,content:{'application/json':{schema:object({revision:str,approval:approval.properties.approval})}}},responses:{200:{description:'Signed snapshot and durable receipt'},403:{description:'Missing approval for this revision'},409:{description:'Version or signature conflict'}}}}
+const taxAmount={type:'integer',minimum:0,maximum:1_000_000_000_000,description:'Cumulative for the selected tax year, in BYN minor units'}
+const taxInputs={...object({
+  regime:{enum:['income-tax','single-tax','other']},year:{type:'integer',minimum:2000,maximum:2100},quarter:{type:'integer',minimum:1,maximum:4},
+  incomeMinor:taxAmount,thresholdIncomeMinor:taxAmount,expensesMinor:taxAmount,deductionsMinor:taxAmount,
+  paidMinor:taxAmount,priorAccruedMinor:taxAmount,
+}),additionalProperties:false}
+paths['/v1/taxes']={
+  get:{summary:'Read Belarus sole-proprietor tax estimate, personal register, deadlines, sources and assumptions',
+    responses:{200:{description:'Calculation in BYN minor units. Unsupported tax regimes or years return supported=false and null tax amounts.'}}},
+  post:{summary:'Save the tax register for this bank session using the proposal credential',
+    requestBody:{required:true,content:{'application/json':{schema:{...object({version:{type:'integer',minimum:0},inputs:taxInputs}),additionalProperties:false}}}},
+    responses:{200:{description:'Saved register and updated estimate'},400:{description:'Invalid tax inputs'},409:{description:'A newer version of the register exists'}}}
+}
 writeFileSync('openapi.json',JSON.stringify({openapi:'3.1.0',info:{title:'Synthetic ИП bank',version:'1.0.0'},components:{securitySchemes:{bearer:{type:'http',scheme:'bearer'}}},security:[{bearer:[]}],paths},null,2)+'\n')

@@ -1,3 +1,4 @@
+import {taxSnapshot,cashFlowTax} from './taxes.mjs';
 import {randomUUID} from 'node:crypto';
 const formatter=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Minsk',year:'numeric',month:'2-digit',day:'2-digit'});
 const day=86400000;
@@ -22,12 +23,14 @@ export function promiseSnapshot(state,now){
   const today=formatter.format(now),mid=epoch(today),d=new Date(mid);
   const monday=mid-((d.getUTCDay()+6)%7)*day;
   const records=Object.values(state.promises||{}).map(row=>({id:row.id,payer:row.payer,dueDate:row.dueDate,amountMinor:row.amountMinor,currency:row.currency,version:row.version,transactionId:row.transactionId,status:row.status==='open'&&row.dueDate<today?'overdue':row.status})).sort((a,b)=>a.dueDate.localeCompare(b.dueDate));
+  const tax=taxSnapshot(state,now);
   const periods=[['week',dateOf(monday),dateOf(monday+7*day)],['month',today.slice(0,7)+'-01',dateOf(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1))]].map(([kind,start,end])=>{
     const currencies=['BYN','USD'].map(currency=>{
       const inside=date=>date>=start&&date<end;
       const actualMinor=state.tx.filter(t=>t.direction==='incoming'&&t.currency===currency&&inside(formatter.format(new Date(t.at)))).reduce((sum,t)=>sum+t.amountMinor,0);
       const promisedMinor=records.filter(r=>r.status==='open'&&r.currency===currency&&inside(r.dueDate)).reduce((sum,r)=>sum+r.amountMinor,0);
-      return {currency,actualMinor,promisedMinor,totalMinor:actualMinor+promisedMinor};
+      const totalMinor=actualMinor+promisedMinor, taxDueMinor=cashFlowTax(tax,currency,start,end);
+      return {currency,actualMinor,promisedMinor,totalMinor,taxDueMinor,netMinor:taxDueMinor===null?null:totalMinor-taxDueMinor};
     });
     return {kind,start,endInclusive:dateOf(epoch(end)-day),currencies};
   });

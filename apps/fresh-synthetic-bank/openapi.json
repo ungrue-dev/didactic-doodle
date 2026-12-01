@@ -676,6 +676,121 @@
           }
         }
       }
+    },
+    "/v1/taxes": {
+      "get": {
+        "summary": "Read Belarus sole-proprietor tax estimate, personal register, deadlines, sources and assumptions",
+        "responses": {
+          "200": {
+            "description": "Calculation in BYN minor units. Unsupported tax regimes or years return supported=false and null tax amounts."
+          }
+        }
+      },
+      "post": {
+        "summary": "Save the tax register for this bank session using the proposal credential",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version",
+                  "inputs"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "inputs": {
+                    "type": "object",
+                    "required": [
+                      "regime",
+                      "year",
+                      "quarter",
+                      "incomeMinor",
+                      "thresholdIncomeMinor",
+                      "expensesMinor",
+                      "deductionsMinor",
+                      "paidMinor",
+                      "priorAccruedMinor"
+                    ],
+                    "properties": {
+                      "regime": {
+                        "enum": [
+                          "income-tax",
+                          "single-tax",
+                          "other"
+                        ]
+                      },
+                      "year": {
+                        "type": "integer",
+                        "minimum": 2000,
+                        "maximum": 2100
+                      },
+                      "quarter": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 4
+                      },
+                      "incomeMinor": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000000000,
+                        "description": "Cumulative for the selected tax year, in BYN minor units"
+                      },
+                      "thresholdIncomeMinor": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000000000,
+                        "description": "Cumulative for the selected tax year, in BYN minor units"
+                      },
+                      "expensesMinor": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000000000,
+                        "description": "Cumulative for the selected tax year, in BYN minor units"
+                      },
+                      "deductionsMinor": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000000000,
+                        "description": "Cumulative for the selected tax year, in BYN minor units"
+                      },
+                      "paidMinor": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000000000,
+                        "description": "Cumulative for the selected tax year, in BYN minor units"
+                      },
+                      "priorAccruedMinor": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000000000,
+                        "description": "Cumulative for the selected tax year, in BYN minor units"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved register and updated estimate"
+          },
+          "400": {
+            "description": "Invalid tax inputs"
+          },
+          "409": {
+            "description": "A newer version of the register exists"
+          }
+        }
+      }
     }
   }
 }

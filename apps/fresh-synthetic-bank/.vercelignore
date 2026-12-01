@@ -5,3 +5,4 @@ README.md
 migration.sql
 test-fixtures/
 blob-sqlite.test.mjs
+taxes.test.mjs

@@ -1,0 +1,11 @@
+{
+  "currency": "BYN",
+  "year": 2026,
+  "regime": "income-tax",
+  "quarters": [
+    {"incomeMinor": 1800000, "thresholdIncomeMinor": 1800000, "expensesMinor": 1075000, "deductionsMinor": 0, "priorAccruedMinor": 0, "paidMinor": 0},
+    {"incomeMinor": 3675000, "thresholdIncomeMinor": 3675000, "expensesMinor": 2000000, "deductionsMinor": 0, "priorAccruedMinor": 145000, "paidMinor": 145000},
+    {"incomeMinor": 5025000, "thresholdIncomeMinor": 5025000, "expensesMinor": 2700000, "deductionsMinor": 0, "priorAccruedMinor": 335000, "paidMinor": 335000},
+    {"incomeMinor": 6500000, "thresholdIncomeMinor": 6500000, "expensesMinor": 3500000, "deductionsMinor": 0, "priorAccruedMinor": 465000, "paidMinor": 465000}
+  ]
+}
