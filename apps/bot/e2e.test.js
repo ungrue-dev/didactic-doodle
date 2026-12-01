@@ -1195,8 +1195,9 @@ test('model narrates card actions without requesting additional bank fields or p
        if(last.role==='user')message=tool('registerPromise',{payer:'Колос',amountMinor:25000,currency:'BYN',date:'завтра'});
        else {
          assert.ok(prompt.includes('"kind":"promiseReview"'));assert.ok(!prompt.includes('ticket'));
+         assert.ok(prompt.includes('"actions":["Записать обещание","Отказаться"]'));assert.ok(!prompt.includes('Отклонить'));
          promiseFinals++;
-         message={content:promiseFinals===1?'Чтобы подготовить карточку обещания, мне нужны реквизиты поручения: от какого счёта ООО «Колос» поступит платёж, номер и дата договора (если есть), а также назначение платежа. Уточните эти данные — и я сразу зарегистрирую обещание на 250,00 BYN к завтрашнему дню.':'Карточка готова. Чтобы записать обещание, нажмите «Записать обещание».'};
+         message={content:promiseFinals===1?'Чтобы подготовить карточку обещания, мне нужны реквизиты поручения: от какого счёта ООО «Колос» поступит платёж, номер и дата договора (если есть), а также назначение платежа. Уточните эти данные — и я сразу зарегистрирую обещание на 250,00 BYN к завтрашнему дню.':'Карточка готова. Чтобы записать обещание, нажмите «Записать обещание». Для отказа выберите «Отклонить».'};
        }
        return Response.json({choices:[{message}]});
      }
@@ -1224,7 +1225,7 @@ test('model narrates card actions without requesting additional bank fields or p
  const previous=(await post({action:'listPromises'})).records;
  const promise=await ask('Клиент Колос обещал заплатить 250 BYN завтра');
  assert.equal(promiseFinals,2);assert.ok(promise.promiseReview);
- assert.match(promise.message,/нажмите «Записать обещание»/u);
+ assert.match(promise.message,/нажмите «Записать обещание». Для отказа выберите «Отказаться»/u);
  assert.deepEqual((await post({action:'listPromises'})).records,previous);
 });
 

@@ -1,11 +1,16 @@
+import {decisionLabels} from './public/workspace-review-labels.js';
+
 // Expose only capabilities and public UI labels to the model. Tickets stay in the response to the browser.
 export const paymentFieldLabels={accountId:'счёт списания',payeeId:'получатель',amountMinor:'сумма',currency:'валюта'};
+export const draftActions=[decisionLabels.draft,decisionLabels.rejectDraft];
+export const promiseActions=[decisionLabels.promise,decisionLabels.rejectPromise];
+
 export function actionFacts({directory,selectedPayee,promiseReview,cards,decision,active,accountChoices}){
  if(decision)return decision;
  if(promiseReview)return {kind:'promiseReview',status:'awaiting_human_decision',moreFields:[],
-   actions:['Записать обещание','Отказаться'],credited:false,registered:false};
+   actions:promiseActions,credited:false,registered:false};
  if(cards.length)return {kind:'paymentReview',status:'pending_human_review',moreFields:[],
-   actions:['Подтвердить','Отклонить'],location:'На подтверждении'};
+   actions:draftActions,location:'На подтверждении'};
  const remainingPaymentFields=['amountMinor','currency','accountId']
    .filter(key=>active?.[key]===undefined).map(key=>paymentFieldLabels[key]);
  if(selectedPayee)return {kind:'recipientSelected',recipient:selectedPayee.name,
@@ -16,11 +21,30 @@ export function actionFacts({directory,selectedPayee,promiseReview,cards,decisio
  return null;
 }
 
-export const narrationRules='В UI-фактах перечислены реальные действия и поля. Объясни следующий шаг своими словами. '+
- 'Для платежа нужны только получатель из справочника, сумма, валюта и открытый счёт списания. Проси лишь недостающие поля. '+
- 'Пользователь выбирает счёт по банковскому названию. Для выбора предложи названия из accountChoices с валютами, не запрашивай номер счёта. Имена полей API в разговоре не используй. '+
- 'Договор, назначение, номер счёта и реквизиты здесь не заполняются. В чате можно подготовить черновик. Перевод подтверждает человек кнопкой «Подтвердить» в карточке. '+
- 'Обещание в карточке уже заполнено: запись происходит только по кнопке «Записать обещание», кнопка «Отказаться» отменяет запись. Словесное согласие ничего не записывает.';
+const paymentFields='Для платежа нужны только получатель из справочника, сумма, валюта и открытый счёт списания. Проси лишь недостающие поля. '+
+ 'Пользователь выбирает счёт по банковскому названию. Для выбора предложи названия из accountChoices с валютами. Договор, назначение, номер счёта и реквизиты здесь не заполняются.';
+function cardActions(facts){
+ if(!facts?.actions?.length)return;
+ if(facts.kind==='paymentReview' || facts.kind==='paymentDecision')return draftActions;
+ if(facts.kind==='promiseReview' || facts.kind==='promiseDecision')return promiseActions;
+}
+export function narrationRules(facts){
+ const base='Объясни следующий шаг своими словами по проверенным UI-фактам. Имена полей API в разговоре не используй.';
+ const actions=cardActions(facts);
+ if(!actions && facts?.kind==='paymentDecision')return base+' В этом чате нет черновиков, ожидающих решения.';
+ if(!actions)return base+' '+paymentFields;
+ const decision=actions===promiseActions?'Обещание в карточке уже заполнено. Запись обещания требует нажатия человеком.':
+   'Каждый черновик перевода требует отдельного решения человека в его карточке.';
+ return base+' '+decision+' Если называешь кнопки, перенеси их подписи дословно из actions. Согласие текстом оставляет решение открытым.';
+}
+
+// Only quoted action labels in the current review card are UI copy. Keep the rest of the model's wording.
+export function canonicalCardLabels(text,facts){
+ const actions=cardActions(facts);
+ if(!actions)return text;
+ return text.replace(/([«„“‘"'`][ \u00a0]*(?:\*\*)?)(?:Отклонить|Отказаться)((?:\*\*)?[ \u00a0]*[»“”’"'`])/giu,
+   (_label,open,close)=>open+actions[1]+close);
+}
 
 export function unsupportedActionClaim(answer,facts){
  if(!facts)return false;

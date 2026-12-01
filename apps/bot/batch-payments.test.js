@@ -6,6 +6,8 @@ import {matchesDraftAmounts} from './draft-summary.js';
 
 test('batch proposals preserve source order and independent human decisions across retries',async t=>{
   let proposed=[],toolResult,forceDirectory=false,wrongSummary=false,corrected=false;
+  let wrongButton=false,buttonNarrations=0;
+  const wrongLabels='Для первого и второго черновика доступны «Подтвердить» и «Отказаться». Чтобы отказаться, нажмите "Отказаться" в нужной карточке.';
   const model=(_url,options)=>{
     const {messages,tools,tool_choice}=JSON.parse(options.body), last=messages.at(-1);
     if(tool_choice==='none')assert.equal(tools,undefined);
@@ -26,6 +28,12 @@ test('batch proposals preserve source order and independent human decisions acro
     }
     if(last.role==='tool'){
       toolResult=JSON.parse(last.content);
+      if(wrongButton && toolResult.reviewedDrafts){
+        buttonNarrations++;
+        assert.ok(messages[0].content.includes('"actions":["Подтвердить","Отклонить"]'));
+        assert.ok(!messages[0].content.includes('Отказаться'));
+        return Response.json({choices:[{message:{content:wrongLabels}}]});
+      }
       if(wrongSummary && toolResult.reviewedDrafts){
         assert.equal(toolResult.reviewedDrafts[0].amount,'25.00 BYN');
         assert(!JSON.stringify(messages).includes('amountMinor'));
@@ -76,7 +84,13 @@ test('batch proposals preserve source order and independent human decisions acro
   assert.deepEqual(await activity('pending'),[]);
 
   const requestId=randomUUID();
+  wrongButton=true;
   proposed=[second,first];const prepared=await post(message,requestId);
+  wrongButton=false;
+  assert.equal(buttonNarrations,1);
+  assert.equal(prepared.source,'model');
+  assert.equal(prepared.message,'Для первого и второго черновика доступны «Подтвердить» и «Отклонить». Чтобы отказаться, нажмите "Отклонить" в нужной карточке.');
+  assert.deepEqual((await activity('pending')).map(d=>d.id).sort(),prepared.drafts.map(c=>c.draft.id).sort());
   assert.deepEqual(prepared.drafts.map(c=>[c.draft.payeeId,c.draft.amountMinor,c.draft.currency,c.draft.accountId]),
     [['p0',2500,'BYN','main'],['p1',4050,'USD','usd']]);
   assert.equal(new Set(prepared.drafts.map(c=>c.ticket)).size,2);

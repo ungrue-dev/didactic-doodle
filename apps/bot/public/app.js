@@ -348,7 +348,7 @@ function renderPromiseReview(line,review,chatId){
  }
  const status=add(section,'p','Запись появится в списке обещаний после подтверждения.');status.setAttribute('role','status');
  const buttons=add(section,'div','');buttons.className='promise-actions';
- for(const [action,label] of [['acceptPromise','Записать обещание'],['declinePromise','Отказаться']]){
+ for(const [action,label] of [['acceptPromise',decisionLabels.promise],['declinePromise',decisionLabels.rejectPromise]]){
    const button=add(buttons,'button',label);button.type='button';button.dataset.promiseDecision=action;
    button.onclick=async()=>{
      if(historyUI.id!==chatId || navigating || !section.isConnected || button.disabled)return;

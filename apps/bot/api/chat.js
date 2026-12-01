@@ -4,7 +4,7 @@ import {requestCompletion} from '../model-transport.js';
 import {isDestinationChoiceReply,refersToReadDocument,documentReferenceTool} from '../review-destinations.js';
 import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
 import {workspaceReadTools,isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
-import {actionFacts,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
+import {actionFacts,canonicalCardLabels,draftActions,promiseActions,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
 import {batchCount,commonBatchReply,explicitBatchRequest,batchRows,completeRowQuotes,batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
@@ -695,13 +695,13 @@ export function makeHandler(env=process.env, request=fetch){
      const count=pending.filter(d=>d.chatId===body.chatId).length;
      finish('status_read');
      decision={kind:'paymentDecision',pendingInThisChat:count,recordedByText:false,
-       actions:count?['Подтвердить','Отклонить']:[],location:'На подтверждении'};
+       actions:count?draftActions:[],location:'На подтверждении'};
    }else if(lastReview.startsWith('workspace:')){
      const guide=lastReviewGuide||{kind:lastReview.slice('workspace:'.length)};
      decision={kind:'workspaceDecision',reviewKind:guide.kind,recordedByText:false,presentation:reviewPresentation(guide),
        next:'Сообщение ничего не меняет. Предложение можно открыть кнопкой в чате, банк заново проверит данные, а окончательное решение принимает человек в интерфейсе.'};
    }else{
-     decision={kind:'promiseDecision',recordedByText:false,actions:['Записать обещание','Отказаться'],location:'открытая карточка обещания'};
+     decision={kind:'promiseDecision',recordedByText:false,actions:promiseActions,location:'открытая карточка обещания'};
    }
    sealed=true;
  }
@@ -715,7 +715,7 @@ export function makeHandler(env=process.env, request=fetch){
  try{
    const finalContext=toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards):messages;
    const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать получателя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')}:m):messages;
-   const rules=decision?.kind==='workspaceDecision'?proposalInstructions:narrationRules;
+   const rules=decision?.kind==='workspaceDecision'?proposalInstructions:narrationRules(facts);
    const instructions=[facts && rules+' '+JSON.stringify(facts),(paymentIssue || rejectedPaymentNarration) && issueRules+' '+JSON.stringify(paymentIssue || rejectedPaymentNarration),rejectedPaymentNarration && 'Исправь предыдущую формулировку по этим проверенным фактам.'].filter(Boolean);
    const grounded=instructions.length?requestMessages.map((m,i)=>i===0?{...m,content:m.content+' '+instructions.join(' ')}:m):requestMessages;
    const availableTools=referringToDocument && requestedTool==='reviewDestination'?[documentReferenceTool(readReference?.lastReadId)]:
@@ -803,7 +803,7 @@ export function makeHandler(env=process.env, request=fetch){
      const [[id,revision]]=documentsRead;
      await remember({...session,lastReadDocument:{id,revision,bankSessionId:session.sessionId,until:Date.now()+120000}});
    }
-   const answer=m.content.trim().slice(0,2400);
+   const answer=canonicalCardLabels(m.content.trim(),facts).slice(0,2400);
    if(!body.chatId && (session.promiseInputs || /обещ/iu.test(body.message))){
      await remember({...session,promiseInputs:promiseReview?undefined:promiseEvidence.map(s=>archiveText(s,'user').slice(0,240)).slice(-4)});
    }
