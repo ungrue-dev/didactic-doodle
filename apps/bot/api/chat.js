@@ -2,6 +2,7 @@ import {promiseAction,promiseRequest,promiseIntent,promiseModel} from '../promis
 import {chatHistory,threadId} from '../chat-history.js';
 import {chatMemory,MemoryChanged,MemoryUnavailable} from '../chat-memory.js';
 import {boundedJson,codec,exactFields} from '../guards.js';
+import {postedOutgoing,repeatSelection} from '../repeat-payment.js';
 import {sessionStore} from '../sessions.js';
 import {createHmac, randomUUID} from 'node:crypto';
 
@@ -287,7 +288,7 @@ export function makeHandler(env=process.env, request=fetch){
      if(detail.error==='insufficient_funds')throw new InsufficientFunds();
      throw Error();
    }
-   return boundedJson(response,path==='promises'?256000:64000);
+   return boundedJson(response,path==='transactions'?512000:path==='promises'?256000:64000);
  };
  if(!session){
    until=Date.now()+86400000;
@@ -406,7 +407,18 @@ export function makeHandler(env=process.env, request=fetch){
    delete active.recipientHint;delete active.confirmPayee;
 
  }
+ const command=/^\/повтор(?:\s+([\s\S]*))?$/iu.exec(body.message.trim());
+ const pending=session.repeatChoice;
+ const choice=!command && pending && (!pending.answered || (body.requestId && pending.answered===body.requestId)) ? pending : undefined;
+ const repeating=Boolean(command || choice);
+ const selector=command?.[1]?.trim() ?? choice?.selector ?? '';
+ let repeatStep=repeating?'transactions':undefined, selected, nextChoice;
+ async function findRepeat(){
+   const [{transactions},{payees}]=await Promise.all([bank('transactions'),bank('payees')]);
+   return {result:repeatSelection(transactions,payees,selector,choice,body.message),payees};
+ }
  const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. При просьбе об оплате без получателя вызови payees с offerSelection:true и попроси выбрать из показанного справочника. После выбора используй точный ID. Используй только справочник и не запрашивай реквизиты. Явное поручение с полными условиями — propose, до трёх отдельных черновиков. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики.'},...conversation,{role:'system',content:JSON.stringify({selectedPayee:selectedPayee?{id:selectedPayee.id,name:selectedPayee.name}:undefined,ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
+ if(repeating)messages.splice(-1,0,{role:'system',content:'Пользователь повторяет проведённый исходящий платёж. Вызови transactions без фильтра. Для selected вызови transactionReference в режиме repeat с указанными ID, затем при sufficient вызови propose с точными verifiedTerms. При clarify_once задай один вопрос и перечисли варианты по порядку с номерами и ID. При unresolved, no_matching_payment, history_changed или недоступных условиях объясни результат без нового вопроса. Сообщай о черновике только после pending_human_review. Формулируй ответ своими словами.'});
  let collectedThisTurn=false, cards=[], sealed=false, checkedRecipient, accountRows;
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
  const providerFailure=(code,error)=>cards.length?send(200,{...cardData(),code,message:error}):send(503,{code,error});
@@ -416,9 +428,10 @@ export function makeHandler(env=process.env, request=fetch){
 
  modelLoop: for(let round=0;round<5;round++){
  let m,category='network';
+ const toolChoice=repeatStep && repeatStep!=='done' ? {type:'function',function:{name:repeatStep}} : (sealed || round===4 || repeating)?'none':undefined;
  const roundStarted=performance.now();
  try{
-   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages,tools,...((sealed || round===4)?{tool_choice:'none'}:{}),provider:{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
+   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages,tools,tool_choice:toolChoice,provider:{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
    if(!response.ok){
      category=completionCategory(response.status);
      if(response.status===429){
@@ -461,8 +474,10 @@ export function makeHandler(env=process.env, request=fetch){
      if(round>=3)return providerFailure('model_malformed',completionErrors.malformed);
      messages.push({role:'assistant',content:m.content},{role:'system',content:'Сторонние реквизиты не принимаются. Ответь пользователю в рамках возможностей справочника.'});continue
    }
+   if(repeating && repeatStep!=='done')return providerFailure('model_malformed',completionErrors.malformed);
+   if(repeating && !cards.length && !choice && (pending || nextChoice))await remember({...session,repeatChoice:nextChoice});
    const answer=m.content.trim().slice(0,2400);
-   if(!cards.length && active){
+   if(!repeating && !cards.length && active){
      const display=checkedRecipient && words(answer).includes(words(checkedRecipient.name));
      const amount=active.amountMinor && String(active.amountMinor/100)+' '+active.currency;
      const asks=display && amount && answer.endsWith('?') && answer.split('?').length===2 && answer.includes(amount);
@@ -483,21 +498,59 @@ export function makeHandler(env=process.env, request=fetch){
    return {name,args,id:call.id};
  });
  if(selectedPayee && calls.some(c=>c.name==='propose'||c.name==='collect')){feedback(calls,{selectedPayeeId:selectedPayee.id,status:'selection_recorded',verifiedTerms:Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]]))});continue}
+ if(repeating){
+   if(calls.length!==1 || calls[0].name!==repeatStep){
+     feedback(calls,{validation:'unexpected_repeat_tool',required:repeatStep});continue;
+   }
+   if(repeatStep==='transactions'){
+     financialRead=true;
+     if(calls[0].args.accountId){feedback(calls,{validation:'read_all_accounts'});continue}
+     const {result}=await findRepeat();
+     selected=result.transaction;
+     repeatStep=selected?'transactionReference':'done';
+     if(result.status==='clarify_once')nextChoice={selector,signature:result.signature};
+     if(choice){
+       nextChoice={...choice,answered:body.requestId||true};
+       // Claim a clarification before any draft write. A retry with the same
+       // request ID can reuse it, but competing answers cannot both consume it.
+       if(!choice.answered)await remember({...session,repeatChoice:nextChoice});
+     }
+     const {signature,...visible}=result;
+     feedback(calls,visible);continue
+   }
+   if(repeatStep==='propose' && !Object.keys(proposal).every(k=>calls[0].args[k]===active[k])){
+     feedback(calls,{validation:'repeat_terms_mismatch',verifiedTerms:Object.fromEntries(Object.keys(proposal).map(k=>[k,active[k]]))});continue
+   }
+ }
  if(calls.some(c=>c.name==='transactionReference')){
    if(calls.length!==1){feedback(calls,{validation:'reference_separately'});continue}
    const {accountId,transactionId,mode}=calls[0].args;
    financialRead=true;
-   const [{transactions},{accounts},{payees}]=await Promise.all([bank('transactions?accountId='+encodeURIComponent(accountId)),bank('accounts'),bank('payees')]);
-   const tx=transactions.find(t=>t.id===transactionId && t.accountId===accountId && t.direction==='outgoing');
+   if(repeating && (mode!=='repeat' || selected.id!==transactionId || selected.accountId!==accountId)){
+     feedback(calls,{validation:'use_selected_reference',transaction:selected});continue
+   }
+   let tx,accounts,payees;
+   if(repeating){
+     const [{result:fresh,payees:directory},accountList]=await Promise.all([findRepeat(),bank('accounts')]);
+     repeatStep='done';
+     if(fresh.status!=='selected' || JSON.stringify(fresh.transaction)!==JSON.stringify(selected)){
+       feedback(calls,{validation:'history_changed'});continue
+     }
+     tx=fresh.transaction;accounts=accountList.accounts;payees=directory;
+   }else{
+     const [ledger,accountList,payeeList]=await Promise.all([bank('transactions?accountId='+encodeURIComponent(accountId)),bank('accounts'),bank('payees')]);
+     tx=ledger.transactions.find(t=>postedOutgoing(t) && t.id===transactionId && t.accountId===accountId);
+     accounts=accountList.accounts;payees=payeeList.payees;
+   }
    const account=accounts.find(a=>a.id===accountId && a.status==='open' && a.currency===tx?.currency);
    const payee=payees.find(p=>p.id===tx?.payeeId);
-   if(!account||!payee||!Number.isSafeInteger(tx.amountMinor)||tx.amountMinor<=0){feedback(calls,{validation:'reference_unavailable'});continue}
+   if(!account||!payee||!Number.isSafeInteger(account.balanceMinor)||!Number.isSafeInteger(tx?.amountMinor)||tx.amountMinor<=0||tx.amountMinor>proposal.amountMinor.maximum){feedback(calls,{validation:'reference_unavailable'});continue}
    const repeat=/^(?:если хватает,? )?(?:подготовь|подготовьте) такой же перевод(?: тому же получателю)?(?: с того же счета)?(?:,? но на (\d{1,7}(?:[.,]\d{1,2})?) (byn|usd))?[.!]?(?: только черновик[.!]?)?$/u.exec(body.message.toLowerCase().replace(/ё/gu,'е').trim());
-   if(mode==='repeat' && !(reference?.binding===binding && reference.id===tx.id && reference.accountId===accountId && repeat && (!repeat[2] || repeat[2].toUpperCase()===tx.currency))){feedback(calls,{validation:'unverified_repeat'});continue}
+   if(mode==='repeat' && !repeating && !(reference?.binding===binding && reference.id===tx.id && reference.accountId===accountId && repeat && (!repeat[2] || repeat[2].toUpperCase()===tx.currency))){feedback(calls,{validation:'unverified_repeat'});continue}
    refUpdate={binding,id:tx.id,accountId};
-   const amountMinor=mode==='repeat' && repeat[1]?Math.round(Number(repeat[1].replace(',','.'))*100):tx.amountMinor;
+   const amountMinor=!repeating && mode==='repeat' && repeat?.[1]?Math.round(Number(repeat[1].replace(',','.'))*100):tx.amountMinor;
    const terms={accountId,payeeId:payee.id,currency:tx.currency,amountMinor};
-   if(mode==='repeat' && account.balanceMinor>=amountMinor){active={...terms,key:body.requestId||randomUUID()};collectedThisTurn=true}
+   if(mode==='repeat' && account.balanceMinor>=amountMinor){active={...terms,key:body.requestId||randomUUID()};collectedThisTurn=true;if(repeating)repeatStep='propose'}
    feedback(calls,{verifiedTerms:terms,accountName:account.name,recipientName:payee.name,balanceMinor:account.balanceMinor,sufficient:account.balanceMinor>=amountMinor});continue
  }
  if(calls.some(c=>c.name==='collect')){
@@ -557,9 +610,11 @@ export function makeHandler(env=process.env, request=fetch){
    const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
    const account=accounts.find(a=>a.id===args.accountId && a.status==='open' && a.currency===args.currency);
    const payee=payees.find(p=>p.id===args.payeeId);
-   if(!account || !payee || account.balanceMinor<args.amountMinor){feedback(calls,{validation:'unavailable_terms_or_funds'});continue}
+   if(repeating)repeatStep='done';
+   if(!account || !payee || !Number.isSafeInteger(account.balanceMinor) || account.balanceMinor<args.amountMinor || (repeating && payee.name!==selected.recipientName)){feedback(calls,{validation:'unavailable_terms_or_funds'});continue}
    cards=[await review(args,account,payee,active.key,0)];
-   const {collection,...rest}=session;await remember(rest);
+   const {collection,...rest}=session;
+   if(!repeating || collection || (pending && !choice))await remember(repeating?{...rest,repeatChoice:nextChoice}:rest);
    feedback(calls,{status:'pending_human_review'});sealed=true;continue;
  }
  if(calls.some(c=>c.name==='propose')){

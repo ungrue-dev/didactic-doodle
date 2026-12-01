@@ -565,6 +565,24 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert(!insufficient.draft);assert.match(insufficient.message,/Недостаточно средств/);
   assert.deepEqual(await transactions(),beforeTransactions);
   assert.equal((await mainBalance()).balanceMinor,account.balanceMinor);
+
+  // Exercise the slash command from the composer with an older chat reference present.
+  const newest=beforeTransactions.filter(t=>t.direction==='outgoing').sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))[0];
+  const beforeCards=await evaluate('document.querySelectorAll("#log button[data-action=confirm]").length');
+  await evaluate(`window.commandDraft=null;
+    const previous=window.fetch;
+    window.fetch=async(...args)=>{
+      const response=await previous(...args);
+      if(args[0]==='/api/chat' && JSON.parse(args[1].body).message==='/повтор')window.commandDraft=(await response.clone().json()).draft;
+      return response;
+    };
+    document.querySelector("#msg").value="/повтор";document.querySelector("form").requestSubmit()`);
+  await waitFor('window.commandDraft && document.querySelectorAll("#log button[data-action=confirm]").length==='+String(beforeCards+1));
+  const commandDraft=await evaluate('window.commandDraft');
+  for(const key of ['accountId','payeeId','amountMinor','currency'])assert.equal(commandDraft[key],newest[key]);
+  assert.equal(commandDraft.status,'pending');
+  assert.deepEqual(await transactions(),beforeTransactions);
+  assert.equal((await mainBalance()).balanceMinor,account.balanceMinor);
   }
   await openThreads();
   await evaluate('document.querySelector("#new-chat").click()');
