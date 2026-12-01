@@ -234,9 +234,10 @@ export function makeHandler(env=process.env, request=fetch){
  };
  try{
  const origin=new URL(env.APP_ORIGIN);check(origin.protocol==='https:'||origin.hostname==='127.0.0.1');
- check(env.SESSION_SECRET?.length>=32);const tokens=codec(env.SESSION_SECRET);
  const acceptedOrigins=[origin.origin,...exactHttpsOrigins(env.APP_ORIGIN_ALIASES)];
  if(req.method!=='POST'||!acceptedOrigins.includes(req.headers.origin)||!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return send(403,{error:'Запрос отклонён.'});
+ if(!(env.SESSION_SECRET?.length>=32))return send(503,{code:'session_key_missing',error:'Сервис сессий отключён. Настройте серверный ключ подписи сессий.'});
+ const tokens=codec(env.SESSION_SECRET);
  let raw=req.body;if(raw===undefined){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;check(size<=8192);chunks.push(chunk)}raw=Buffer.concat(chunks).toString()}
  const body=typeof raw==='string'?JSON.parse(raw):raw;check(body&&Buffer.byteLength(JSON.stringify(body))<=8192);
  const isChat=body.action==='chat',prepare=body.action==='prepareIncoming';
@@ -322,8 +323,16 @@ export function makeHandler(env=process.env, request=fetch){
  const base=new URL(env.BANK_URL);check(base.protocol==='https:'||(base.protocol==='http:'&&base.hostname==='127.0.0.1'));
  const key=env.OPENROUTER_API_KEY?.trim() || env.OPEN_ROUTER_API_KEY?.trim();
  if(isChat&&!key?.trim())return send(503,{code:'model_key_missing',error:'Модель отключена. Настройте серверный ключ OpenRouter.'});
- const db=await (store??=sessionStore(env));
- let session=sid && await db.get(sid);
+ const bankKeyMissing={code:'bank_key_missing',error:'Сервис банка отключён. Настройте серверный ключ доступа к банку.'};
+ if(!sid && !(env.BANK_SERVICE_KEY?.length>=32))return send(503,bankKeyMissing);
+ let db,session;
+ try{
+   db=await (store??=sessionStore(env));
+   session=sid && await db.get(sid);
+ }catch{
+   store=undefined;
+   return send(503,{code:'session_store_unavailable',error:'Хранилище банковских сессий недоступно. Проверьте подключение к хранилищу.'});
+ }
  const bankRequest=async(path,token,payload,extra={})=>{
    const url=new URL('/v1/'+path,base);
    const headers={Authorization:'Bearer '+token,...extra};
@@ -357,7 +366,8 @@ export function makeHandler(env=process.env, request=fetch){
  };
  if(!session){
    until=Date.now()+86400000;
-   check(['listDocuments','chat','prepareIncoming','newChat','getFloors','getOverview','getTaxes','listPromises','addPromise'].includes(body.action));check(env.BANK_SERVICE_KEY?.length>=32);
+   check(['listDocuments','chat','prepareIncoming','newChat','getFloors','getOverview','getTaxes','listPromises','addPromise'].includes(body.action));
+   if(!(env.BANK_SERVICE_KEY?.length>=32))return send(503,bankKeyMissing);
    sid=randomUUID();await db.reserve?.(sid);
    session=await bankRequest('sessions',env.BANK_SERVICE_KEY,{});
    check(session.sessionId && session.sessionToken && session.proposalToken);

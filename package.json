@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node scripts/loopback.mjs",
-    "test": "node --test apps/fresh-synthetic-bank/bank.test.mjs apps/fresh-synthetic-bank/blob-sqlite.test.mjs apps/fresh-synthetic-bank/taxes.test.mjs apps/fresh-synthetic-bank/multi-draft.test.mjs apps/bot/e2e.test.js scripts/balance-floor.test.mjs apps/bot/repeat-payment.test.js apps/bot/batch-payments.test.js scripts/documents.test.mjs",
+    "test": "node --test apps/fresh-synthetic-bank/bank.test.mjs apps/fresh-synthetic-bank/blob-sqlite.test.mjs apps/fresh-synthetic-bank/taxes.test.mjs apps/fresh-synthetic-bank/multi-draft.test.mjs apps/bot/e2e.test.js scripts/balance-floor.test.mjs apps/bot/repeat-payment.test.js apps/bot/batch-payments.test.js scripts/documents.test.mjs scripts/archive-matrix.test.mjs",
     "test:browser": "node --test scripts/browser.test.mjs",
     "verify": "npm test && npm run test:browser"
   }
