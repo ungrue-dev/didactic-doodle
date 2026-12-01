@@ -746,10 +746,18 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor(reviewButton(ids[0]));
   const foreign=await fetch(demo.url+'/api/activity?view=draft&id='+ids[0]);
   assert.equal(foreign.status,401);
+  const ownSession=await fetch(demo.url+'/api/chat',{method:'POST',
+    headers:{Origin:demo.url,'Content-Type':'application/json'},body:JSON.stringify({action:'getOverview'})});
+  assert.equal(ownSession.status,200);
+  const otherCookie=ownSession.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
+  const unrelated=await fetch(demo.url+'/api/activity?view=draft&id='+ids[0],{headers:{Cookie:otherCookie}});
+  assert.equal(unrelated.status,404);
+  assert.equal((await unrelated.json()).ticket,undefined);
   assert.equal((await receipts()).length,receiptCount);
   await evaluate(reviewButton(ids[0])+'.click()');
   await waitFor('document.querySelector(".pending-review [data-action=confirm]")');
   assert.ok(await evaluate('document.querySelector(".pending-review").textContent.includes("25,00")'));
+  assert.ok(await evaluate('document.querySelector(".pending-review").scrollWidth<=document.querySelector(".pending-review").clientWidth+1'));
   await evaluate('document.querySelector(".pending-review [data-action=confirm]").click()');
   await waitFor('document.querySelector("dialog[aria-label=Квитанция][open]")');
   await key('Escape','Escape');await key('Escape','Escape');
