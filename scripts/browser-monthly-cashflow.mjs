@@ -124,6 +124,6 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
   assert.deepEqual(unassigned.map(([currency,value])=>[currency,compact(value)]),model.unassigned.filter(row=>row.expectedIncomingMinor>0).map(row=>[row.currency,money(row.expectedIncomingMinor)+row.currency]))
   assert.equal(await evaluate("document.querySelector('header .header-brand')?.textContent.trim()"),'VADAROD')
   assert.equal(await evaluate("Boolean(document.querySelector('.tax-panel,.tax-dialog,.forecast-basis'))"),false)
-  assert.doesNotMatch(await evaluate("document.querySelector('#dashboard').innerText"),/налог|прототип модуля|дисклеймер/iu)
+  assert.doesNotMatch(await evaluate("document.querySelector('#dashboard').innerText"),/налог|ожидаемые оплаты — оценка|дисклеймер/iu)
   await evaluate('window.scrollTo(0,0)')
 }

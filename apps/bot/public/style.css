@@ -250,7 +250,6 @@ body[data-page=overview] main { grid-template-columns:minmax(0,1fr) minmax(292px
  header { min-height:66px; padding-inline:clamp(18px,2.4vw,36px) }
  .header-brand { display:flex; align-items:center; gap:12px }
  .header-brand strong { font-size:15px }
- .header-brand span { border-left:1px solid var(--line);padding-left:12px }
  body[data-page=overview] .assistant-pane { min-height:min(630px,calc(100dvh - 128px));max-height:calc(100dvh - 104px);position:sticky;top:0 }
  #intro nav { grid-template-columns:1fr }
 }
@@ -379,7 +378,7 @@ header nav svg{display:none}
 .cashflow-day-title small {font-size:10px;font-weight:450;letter-spacing:0;color:#c5dbcd}
 .account-unavailable {margin:18px 0 12px}
 .account-forecast>button,.unassigned-promises button {font-size:13px;padding:7px 10px;border-radius:8px;color:#16573b}
-.forecast-basis,.forecast-status {margin:0;color:var(--muted);font-size:13px}
+.forecast-status {margin:0;color:var(--muted);font-size:13px}
 .unassigned-promises {padding:13px 15px;border:1px solid var(--line);border-radius:12px;background:#edf4ed}
 .unassigned-promises h2 {font-size:16px;margin:0 0 5px}
 .unassigned-promises p {font-size:13px;margin:6px 0;color:var(--muted)}

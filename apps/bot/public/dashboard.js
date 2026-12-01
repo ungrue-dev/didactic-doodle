@@ -70,7 +70,6 @@ export function installDashboard(post) {
       renderCashflow(hero,{...series,accountName:account.name},flow.today,requested?review.date:undefined);
       if(requested)selectedChart=hero;
     }
-    node(root,'p','Ожидаемые оплаты — оценка по истории каждого счёта. В прогноз входят обещанные поступления с назначенным счётом.','forecast-basis');
     if(chartRequest && !selectedChart){
       const note=node(root,'p',review.accountId?'Запрошенный график или дата больше недоступны.':'Для перехода на график укажите счёт в чате.','forecast-status');
       note.setAttribute('role','status');note.tabIndex=-1;note.focus();
