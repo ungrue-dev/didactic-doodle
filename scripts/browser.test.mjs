@@ -9,7 +9,8 @@ import {join} from 'node:path'
 import {start} from './loopback.mjs'
 
 import {fixtureModel} from './model-fixture.mjs'
-for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:60000}, async t => {
+import {checkDocumentReview} from './browser-documents.mjs'
+for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['tablet',768,1024,'reduce'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:60000}, async t => {
   const timeoutMessage='Проверка журнала при тайм-ауте';
   function model(url,options){
     const {messages}=JSON.parse(options.body);
@@ -88,7 +89,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     ws.send(JSON.stringify({id,method,params}))
     return result
   }
-  await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:kind==='mobile'})
+  await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<=800})
   await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:motion}]})
   async function evaluate(expression) {
     const result = await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true})
@@ -125,7 +126,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.deepEqual(fontRequests,[[true,'/fonts/onest-cyrillic.woff2',200],[true,'/fonts/onest-latin.woff2',200]])
   await waitFor('!document.querySelector("#new-chat").disabled')
   const openThreads=async()=>{
-    if(kind==='mobile'){
+    if(width<=800){
       await evaluate('document.querySelector("#drawer-open").click()')
       await waitFor('document.querySelector(".thread-drawer[open]")')
     }
@@ -213,7 +214,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('performance.getEntriesByType("resource").filter(e=>e.name.endsWith("/api/chat")).length'),1);
   await command('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
   await capture('persistent-chat-history');
-  if(kind==='mobile'){
+  if(width<=800){
     for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
     await waitFor('!document.querySelector(".thread-drawer") && document.activeElement.id==="drawer-open"');
     await openThreads();
@@ -416,7 +417,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await balance(),first-7500)
   const sizes=kind==='desktop'?[[1280,720],[1600,900],[1024,576]]:[[390,844],[320,640]]
   for(const [w,h] of sizes){
-    await command('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:1,mobile:kind==='mobile'})
+    await command('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:1,mobile:width<=800})
     await perform('document.querySelector("#incoming").click()')
     await waitFor('document.querySelector("#income-prompt .income-actions")')
     assert.equal(await evaluate('document.querySelector("#income-prompt").matches(":modal") && !document.querySelector("#log .income-actions")'),true)
@@ -431,7 +432,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     await evaluate('document.activeElement.click()')
     await waitFor('document.activeElement.id==="incoming" && !document.querySelector(".income-actions")')
   }
-  await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:kind==='mobile'})
+  await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<=800})
   assert.equal(await balance(),first-7500)
   await perform('document.querySelector("#incoming").click()')
   const credit=await perform(click('Сгенерировать'))
@@ -788,5 +789,6 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal((await receipts()).length,receiptCount+1);
   const closedStatus=await evaluate('fetch("/api/activity?view=draft&id='+ids[1]+'").then(r=>r.status)');
   assert.equal(closedStatus,409);
+  await checkDocumentReview({evaluate,waitFor,key,view,api,motion});
 
 })
