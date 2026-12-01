@@ -64,7 +64,7 @@ test('SQLite promise reconciliation is session-bound and reserves the actual tra
   const [tx]=snapshot.incoming
   const kind=snapshot.periods.find(p=>p.kind==='month')
   const currencyTotals=period=>period.currencies.find(line=>line.currency===tx.currency)
-  const actualBefore=currencyTotals(kind).actualMinor
+  const {actualMinor:actualBefore,promisedMinor:promisedBefore}=currencyTotals(kind)
   const terms={payer:'Плательщик',amountMinor:tx.amountMinor,currency:tx.currency,date:snapshot.today}
   const firstRequest={...terms,requestId:randomUUID()}
   const [created,p1]=await a(write,'promises',firstRequest)
@@ -73,16 +73,16 @@ test('SQLite promise reconciliation is session-bound and reserves the actual tra
   const [,p2]=await a(write,'promises',{...terms,requestId:randomUUID()})
   assert.equal((await b(other.proposalToken,'promises/'+p1.id+'/match',{version:1,transactionId:tx.id}))[0],404)
   const [,before]=await b(read,'promises')
-  assert.equal(currencyTotals(before.periods.find(p=>p.kind==='month')).promisedMinor,2*tx.amountMinor)
+  assert.equal(currencyTotals(before.periods.find(p=>p.kind==='month')).promisedMinor,promisedBefore+2*tx.amountMinor)
   const results=await Promise.all([a(write,'promises/'+p1.id+'/match',{version:1,transactionId:tx.id}),
                                   b(write,'promises/'+p2.id+'/match',{version:1,transactionId:tx.id})])
   assert.deepEqual(results.map(r=>r[0]).sort(),[200,409])
   const [,after]=await b(read,'promises')
   const totals=currencyTotals(after.periods.find(p=>p.kind==='month'))
   assert.equal(totals.actualMinor,actualBefore)
-  assert.equal(totals.promisedMinor,tx.amountMinor)
+  assert.equal(totals.promisedMinor,promisedBefore+tx.amountMinor)
   assert.equal(after.incoming.some(t=>t.id===tx.id),false)
-  assert.equal(after.records.filter(r=>r.status==='matched').length,1)
+  assert.equal(after.records.filter(r=>r.transactionId===tx.id && r.status==='matched').length,1)
 })
 
 test('storage failure and exhaustion of conditional writes leave the original SQLite snapshot intact',async()=>{
