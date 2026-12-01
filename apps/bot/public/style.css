@@ -157,7 +157,7 @@ body{--line:#dce5df;--deep:#123a36;--green:#187653;--muted:#587068;color:#172f29
 .rail-brand{display:flex;align-items:center;gap:10px;margin:0 0 24px;font-size:20px;font-weight:720;letter-spacing:-.8px}
 .rail-brand span{display:grid;place-items:center;background:var(--deep);color:#d3fa87;width:36px;height:36px;border-radius:10px}
 header{background:white;border-bottom:1px solid var(--line)}
-header nav button[aria-current=page],#thread-list button[aria-current=page]{background:#e4efe6;color:#145a42}
+header nav button[data-view=chat][aria-current=page],#thread-list button[aria-current=page]{background:#e4efe6;color:#145a42}
 header #incoming,#new-chat{color:#145a42;border-color:var(--line);background:white}
 main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(320px,1fr);gap:20px;padding:clamp(16px,2.4vw,40px);align-items:start;min-height:0}
 .overview h1{font-size:clamp(27px,2.8vw,42px);font-weight:650;letter-spacing:-.055em;margin:0 0 20px}
