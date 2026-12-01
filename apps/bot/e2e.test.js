@@ -756,7 +756,7 @@ test('ineligible requests leave private storage unopened and CSP matches hosted 
 
 for(const mode of ['preview','production']) test(`${mode} chat sends workload identity only to the configured bank`, async t=>{
   const env={VERCEL_ENV:mode,BANK_URL:'https://bank.example',SESSION_DB:':memory:',SESSION_SECRET:'s'.repeat(40),BANK_SERVICE_KEY:'b'.repeat(40),OPENROUTER_API_KEY:'fixture'};
-  let bankCalls=0,modelCalls=0,failureMode=null;
+  let bankCalls=0,jevCalls=0,modelCalls=0,failureMode=null;
   const request=async(url,options)=>{
     assert.equal(options.redirect,'error');
     if(new URL(url).origin===env.BANK_URL){
@@ -767,9 +767,9 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
     }
     assert.equal(new URL(url).origin,'https://openrouter.ai');
     assert.equal(options.headers['x-vercel-trusted-oidc-idp-token'],undefined);
-    modelCalls++;
     assert.notEqual(new URL(url).pathname,'/api/v1/key');
-    if(String(url).endsWith('/decisions'))return Response.json({answers:{intent:{type:'choice',choice:'other'}}});
+    if(String(url).endsWith('/decisions')){jevCalls++;return Response.json({answers:{intent:{type:'choice',choice:'other'}}})}
+    modelCalls++;
     if(failureMode==='network')throw new TypeError('private-provider-detail');
     if(failureMode==='timeout')throw new DOMException('private-provider-detail','TimeoutError');
     if(failureMode!==null)return Response.json({error:'private-provider-detail'},{status:failureMode,headers:{'Retry-After':'45'}});
@@ -780,7 +780,7 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
   const post=token=>fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{Origin:env.APP_ORIGIN,'Content-Type':'application/json',...(token?{'x-vercel-oidc-token':token}:{})},body:JSON.stringify({action:'chat',message:'Привет'})});
   assert.equal((await post()).status,400);assert.equal(bankCalls,0);
   const ok=await post('fixture-workload');assert.equal(ok.status,200);assert.equal((await ok.json()).message,'Готово');
-  assert.equal(bankCalls,1);assert.equal(modelCalls,1);
+  assert.equal(bankCalls,1);assert.equal(modelCalls,1);assert.equal(jevCalls,mode==='production'?1:0);
   env.BANK_URL='http://127.0.0.1';assert.equal((await post('fixture-workload')).status,400);assert.equal(bankCalls,1);
   env.BANK_URL='https://bank.example';
   for(const [mode,category] of [[401,'auth'],[403,'auth'],[402,'credits'],[404,'route'],[429,'rate'],[503,'upstream'],[400,'rejected'],['network','network'],['timeout','timeout'],[200,'malformed']]){
@@ -1310,7 +1310,7 @@ test('chat reports complete model rounds and bounded numeric usage in Server-Tim
  const ask=()=>post({action:'chat',message:'баланс',chatId:created.data.chat.id,requestId:randomUUID()});
  const success=await ask();assert.equal(success.status,200);assert.equal(calls,2);
  const {metrics}=success;
- assert.deepEqual([...metrics.keys()],['chat','model','bank','redis','model1','model2']);
+ assert.deepEqual([...metrics.keys()],['chat','jev','model','bank','redis','model1','model2']);
  assert.equal(metrics.get('model').description,'2 calls');
  assert.equal(metrics.get('model1').description,'input=81 output=10 cached=0 reasoning=4');
  assert.equal(metrics.get('model2').description,undefined);
