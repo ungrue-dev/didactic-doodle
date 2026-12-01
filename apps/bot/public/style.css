@@ -317,7 +317,7 @@ header nav svg{display:none}
 .cashflow-legend {display:flex;align-items:center;gap:6px 15px;flex-wrap:wrap;font-size:12px;color:#354e45;line-height:1.55}
 .cashflow-legend span {display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .cashflow-legend span::before {content:'';display:block;width:17px;border-top:2px solid var(--fact-line)}
-.cashflow-legend .key-forecast::before {border-top:2px dashed var(--forecast-line)}
+.cashflow-legend .key-forecast::before {border-color:var(--forecast-line)}
 .cashflow-legend :is(.key-credit,.key-debit)::before {width:6px;height:7px;border:0;border-radius:1px;background:var(--credit-bar)}
 .cashflow-legend .key-debit::before {background:var(--debit-bar)}
 .cashflow-layout {display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:8px;margin:12px 0 8px;align-items:start}
@@ -328,11 +328,9 @@ header nav svg{display:none}
 .cashflow-plot {display:block;width:100%;overflow:visible}
 .cashflow-grid {stroke:#d8e2dd;stroke-width:1;vector-effect:non-scaling-stroke}
 .cashflow-baseline {stroke:#7c9286;stroke-width:1;vector-effect:non-scaling-stroke}
-.cashflow-actual,.cashflow-point {stroke:var(--fact-line)}
-.cashflow-forecast,.cashflow-point.forecast-point {stroke:var(--forecast-line)}
-.cashflow-actual {stroke-width:2.6}
-.cashflow-forecast {stroke-width:2.1;stroke-dasharray:4 4}
-.cashflow-point {stroke-width:4.3}
+.cashflow-actual,.cashflow-forecast {stroke-width:2.8}
+.cashflow-actual {stroke:var(--fact-line)}
+.cashflow-forecast {stroke:var(--forecast-line)}
 .cashflow-credit {fill:var(--credit-bar)}
 .cashflow-debit {fill:var(--debit-bar)}
 .cashflow-today,.cashflow-cursor {stroke:#6b7f75;stroke-width:1;vector-effect:non-scaling-stroke}

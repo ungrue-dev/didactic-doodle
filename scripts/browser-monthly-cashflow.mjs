@@ -256,7 +256,21 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     assert.equal(await content('.account-currency'),currency)
     assert.equal(await evaluate(slider+'.getAttribute("aria-label")'),'День месяца · '+account.name)
     checkCard(await evaluate('('+readCard+')(document)'),account,model.accounts.find(row=>row.accountId===accountId),kind==='mobile'?390:undefined)
-    assert.equal(await evaluate(`Boolean(${node('.cashflow-actual')} && ${node('.cashflow-forecast')})`),true)
+    for(const [selector,field] of [['.cashflow-actual','actualCloseMinor'],['.cashflow-forecast','projectedCloseMinor']]){
+      const {path,dashes}=await evaluate(`(()=>{const line=${node(selector)};return {path:line.getAttribute('d'),dashes:getComputedStyle(line).strokeDasharray}})()`)
+      const daily=days.filter(day=>Number.isSafeInteger(day[field]))
+      assert.equal(dashes,'none')
+      assert.doesNotMatch(path,/[HV]/u)
+      const [start,...curves]=path.split(' C')
+      assert.equal(curves.length,daily.length-1)
+      let prevY=Number(start.split(' ').at(-1))
+      for(const segment of curves){
+        const [,controlY1,,controlY2,,endY]=segment.split(' ').map(Number)
+        const low=Math.min(prevY,endY),high=Math.max(prevY,endY)
+        assert.ok([controlY1,controlY2].every(y=>y>=low && y<=high),'balance wave overshoots a daily close')
+        prevY=endY
+      }
+    }
     if(days.some(day=>[day.actualCloseMinor,day.projectedCloseMinor].some(value=>Number.isSafeInteger(value) && value<0))){
       assert.match(await content('.cashflow-scale'),/[−-]/u,account.name+' negative balance scale')
     }
