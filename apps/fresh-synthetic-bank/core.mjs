@@ -1,3 +1,4 @@
+import {businessData} from './demo-data.mjs'
 import {listFloors,setFloor,reviewFloor,paymentCost} from './balance-floor.mjs'
 import {businessDocuments} from './documents.mjs'
 import {promiseRoute} from './promises.mjs'
@@ -48,15 +49,7 @@ function createDraft(state,{accountId,payeeId,currency,amountMinor},now) {
   return draft
 }
 export function fixtures(seed, now) {
-  const payees = ['Мастерская','Типография','Студия'].map((type,i)=>({
-    id:'p'+i, name:type+' «Демо-'+(100+number(seed,i)%900)+'»'
-  }))
-  const tx = ['outgoing','incoming'].map((direction,i)=>({
-    id:'t'+i,accountId:'main',payeeId:'p'+i,direction,currency:'BYN',
-    amountMinor:100+number(seed,i+3)%10000,at:new Date(now-(2-i)*3600000).toISOString()
-  })).reverse()
-  return {seed,customer:'ИП Демо-'+(1000+number(seed,6)%9000),payees,tx,
-    balance:100000+number(seed,7)%900000,drafts:{},receipts:{},keys:{}}
+  return businessData(seed,now,number)
 }
 export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>randomInt(0x100000000)}) {
   if (![serviceKey,approvalKey].every(x=>typeof x==='string' && /^[!-~]{32,256}$/.test(x)) || serviceKey===approvalKey) throw Error('Configure distinct server keys of at least 32 characters')
@@ -199,9 +192,9 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           approved('incoming')
           result=s.tx.find(t=>t.eventKey===key)
           if(!result){
-            check(s.tx.length<250,409,'session_event_limit')
+            check(s.tx.length-(s.seedTransactionCount??2)<248,409,'session_event_limit')
             const n=number(s.seed,s.tx.length+20)
-            result={id:randomUUID(),eventKey:key,direction:'incoming',currency:'BYN',accountId:'main',payeeId:s.payees[n%3].id,amountMinor:100+n%50000,at:new Date(clock()).toISOString()}
+            result={id:randomUUID(),eventKey:key,direction:'incoming',currency:'BYN',accountId:'main',payeeId:s.payees[n%s.payees.length].id,amountMinor:100+n%50000,at:new Date(clock()).toISOString()}
             s.tx.unshift(result); s.balance+=result.amountMinor
           }
         } else check(false,404,'route_missing')

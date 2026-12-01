@@ -301,7 +301,7 @@ export function makeHandler(env=process.env, request=fetch){
      if(detail.error==='insufficient_funds')throw new InsufficientFunds();
      throw Error();
    }
-   return boundedJson(response,path==='transactions'?512000:path==='promises'?256000:64000);
+   return boundedJson(response,(path==='transactions'||path.startsWith('transactions?'))?512000:path==='promises'?256000:64000);
  };
  if(!session){
    until=Date.now()+86400000;
@@ -713,7 +713,7 @@ export function makeHandler(env=process.env, request=fetch){
  const result=await readTool(actions,name,args,bank);
  if(name==='accounts')accountRows=result.accounts;
  if(name==='payees'){
-   const rows=result.payees.slice(0,10);
+   const rows=result.payees.slice(0,40);
    if(args.offerSelection && body.chatId){
      const items=rows.map(({id:payeeId,name})=>{check(typeof payeeId==='string' && new RegExp(id.pattern).test(payeeId) && typeof name==='string' && name.length>0 && name.length<=100);return {id:payeeId,name}});
      check(new Set(items.map(p=>p.id)).size===items.length);

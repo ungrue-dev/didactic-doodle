@@ -213,20 +213,22 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const a=await start(),b=await start();
  {
  const promiseApi=async(body,cookie=a.cookie)=>{const r=await post(body,cookie);assert.equal(r.status,200);return r.json()};
+ const openingPromises=await promiseApi({action:'listPromises'});
+ const baseUsd=openingPromises.periods[0].currencies[1].promisedMinor;
  const incomplete=await promiseApi({action:'chat',message:'Клиент обещал оплатить через две недели'});
  assert.match(incomplete.message,/название плательщика/);assert.match(incomplete.message,/сумму/);
  const promiseMessage={action:'chat',message:'Клиент «Сапфир» обещал оплатить 1234 BYN через две недели',requestId:randomUUID()};
  for(let i=0;i<2;i++)assert.match((await promiseApi(promiseMessage)).message,/записано/);
  const listPromises={action:'listPromises'};
- const snapshot=await promiseApi(listPromises);assert.equal(snapshot.records.length,1);
- const promise=snapshot.records[0];assert.equal(promise.amountMinor,123400);
- assert.equal((await promiseApi(listPromises,b.cookie)).records.length,0);
+ const snapshot=await promiseApi(listPromises);assert.equal(snapshot.records.length,openingPromises.records.length+1);
+ const promise=snapshot.records.find(row=>row.payer==='Сапфир');assert.equal(promise.amountMinor,123400);
+ assert.ok(!(await promiseApi(listPromises,b.cookie)).records.some(row=>row.id===promise.id));
  const editPromise={action:'editPromise',id:promise.id,version:1,terms:{payer:'Сапфир',date:snapshot.today,currency:'USD',amountMinor:3500}};
  assert.equal((await post(editPromise,b.cookie)).status,409);
  await promiseApi(editPromise);assert.equal((await post(editPromise,a.cookie)).status,409);
- const changed=await promiseApi(listPromises);assert.equal(changed.periods[0].currencies[1].promisedMinor,3500);
+ const changed=await promiseApi(listPromises);assert.equal(changed.periods[0].currencies[1].promisedMinor,baseUsd+3500);
  await promiseApi({action:'cancelPromise',id:promise.id,version:2});
- assert.equal((await promiseApi(listPromises)).periods[0].currencies[1].promisedMinor,0);
+ assert.equal((await promiseApi(listPromises)).periods[0].currencies[1].promisedMinor,baseUsd);
  assert.equal(await balance(a.cookie),a.initial);
  }
 
@@ -585,12 +587,13 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  optimisticBalance=false;
  const denied=await post({action:'confirm',ticket:big.ticket},a.cookie);
  assert.equal(denied.status,409);assert.equal((await denied.json()).code,'insufficient_funds');
+ await ask('История');const historyCount=transactionPage.transactions.length+transactionPage.omitted;
  for(let i=0;i<24;i++){
    const prep=await (await post({action:'prepareIncoming'},a.cookie)).json();
    assert.equal((await post({action:'incoming',ticket:prep.ticket},a.cookie)).status,200);
  }
  await ask('История');assert(transactionPage.omitted>0);
- assert.equal(transactionPage.transactions.length+transactionPage.omitted,28);
+ assert.equal(transactionPage.transactions.length+transactionPage.omitted,historyCount+24);
  assert(transactionPage.transactions.every(tx=>tx.id && tx.at && Number.isSafeInteger(tx.amountMinor)));
  assert(Buffer.byteLength(JSON.stringify(transactionPage))<=4000);
  const initial=await balance(a.cookie);
@@ -617,6 +620,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.match((await ask('Тест 10 BYN с архивного получателю p0')).message,/закрыт/);
  assert.match((await ask('Тест 10 USD с резервного получателю p0')).message,/Конвертация/);
  const reserve=await ask('Тест 10 BYN с резервного получателю p0');assert.equal(reserve.draft.accountId,'reserve');
+ await ask('История USD');const usdCount=transactionPage.transactions.length+transactionPage.omitted;
  const command={action:'chat',message:'Тест 10 USD получателю p0',requestId:randomUUID()};
  const usd=await (await post(command,a.cookie)).json();assert.equal(usd.draft.accountId,'usd');
  const same=await (await post(command,a.cookie)).json();assert.equal(same.draft.id,usd.draft.id);
@@ -625,7 +629,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.deepEqual(await execute(same.ticket),result);
  await post({action:'cancel',ticket:reserve.ticket},a.cookie);
  const after=await snapshot();for(const acc of before)assert.equal(after.find(a=>a.id===acc.id).balanceMinor,acc.balanceMinor-(acc.id==='usd'?1000:0));
- await ask('История USD');assert.equal(transactionPage.transactions.length,1);assert.equal(transactionPage.transactions[0].accountId,'usd');
+ await ask('История USD');assert.equal(transactionPage.transactions.length+transactionPage.omitted,usdCount+1);assert.ok(transactionPage.transactions.every(tx=>tx.accountId==='usd'));
  const mixed=await ask('Переведи получателю p1 7 BYN с резервного; получателю p2 9 USD с валютного');
  assert.deepEqual(mixed.drafts.map(x=>[x.draft.accountId,x.draft.currency]),[['reserve','BYN'],['usd','USD']]);
  assert.deepEqual(await snapshot(),after);

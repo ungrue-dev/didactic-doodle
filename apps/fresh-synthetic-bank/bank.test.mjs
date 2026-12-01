@@ -81,6 +81,7 @@ for(const engine of ['sqlite','sqlite-blob','postgres']) test(engine+' isolated 
   const accounts=(await req('accounts'))[1].accounts
   assert.deepEqual(accounts.map(a=>[a.id,a.currency,a.status]),[
     ['main','BYN','open'],['reserve','BYN','open'],['usd','USD','open'],['archive','BYN','closed']])
+  const seededUsd=(await req('transactions?accountId=usd&direction=outgoing'))[1].transactions
   const before=await balances()
   for(const [patch,code] of [[{accountId:'archive'},'account_closed'],[{accountId:'missing'},'invalid_account'],
     [{accountId:'usd'},'currency_mismatch'],[{amountMinor:-1},'invalid_payment']]){
@@ -104,7 +105,7 @@ for(const engine of ['sqlite','sqlite-blob','postgres']) test(engine+' isolated 
   assert.deepEqual(await confirm(fx,'dollar-1',server),fxResult)
   assert.deepEqual(await balances(),{...before,reserve:0,usd:before.usd-99})
   const onlyUsd=(await req('transactions?accountId=usd&direction=outgoing'))[1].transactions
-  assert.deepEqual(onlyUsd,[fxResult[1].transaction])
+  assert.deepEqual(onlyUsd,[fxResult[1].transaction,...seededUsd])
   assert.equal((await call('receipts/'+fxResult[1].id,other.sessionToken))[0],404)
   const fresh=async()=>(await req('drafts',pay))[1]
   const replace=(d,terms,host=server)=>call('drafts/'+d.id+'/replace',a.proposalToken,terms,undefined,host)
@@ -175,3 +176,56 @@ for(const engine of ['sqlite','sqlite-blob','postgres']) test(engine+' isolated 
   assert.deepEqual(await replace(last,revised),limit)
   assert.deepEqual((await req('drafts/'+last.id))[1],last)
 })
+
+test('fresh synthetic businesses reconcile across accounts, dates, commitments and API budgets', async () => {
+  const {promiseSnapshot}=await import('./promises.mjs');
+  const now=Date.parse('2026-03-31T12:15:00Z');
+  for(const seed of [0,2,55,4294967295]){
+    const s=fixtures(seed,now), ledger=structuredClone(s.openingBalances);
+    assert.deepEqual(fixtures(seed,now),s);
+    assert.equal(s.payees.length,27);
+    assert.equal(new Set(s.tx.map(t=>t.payeeId)).size,27);
+    assert.equal(s.tx.length,200);
+    assert.equal(new Set(s.tx.map(t=>t.id)).size,s.tx.length);
+    assert.ok(Date.parse(s.tx[0].at)-Date.parse(s.tx.at(-1).at)>140*86400000);
+    assert.equal(s.tx.find(t=>t.direction==='outgoing').amountMinor,600000);
+    for(const entry of s.tx.toReversed()){
+      const {amountMinor,currency,accountId}=entry;
+      assert.equal(currency,accountId==='usd'?'USD':'BYN');
+      assert.ok(Number.isSafeInteger(amountMinor) && amountMinor>0);
+      assert.ok(s.payees.some(p=>p.id===entry.payeeId));
+      ledger[accountId]+=entry.direction==='incoming'?amountMinor:-amountMinor;
+      assert.ok(ledger[accountId]>=0);
+    }
+    assert.deepEqual(ledger,{main:s.balance,...s.otherBalances});
+    assert.ok(s.balance>=600000);
+    const plan=promiseSnapshot(s,now);
+    assert.deepEqual(new Set(plan.records.map(p=>p.status)),new Set(['open','matched','overdue','cancelled']));
+    const settled=plan.records.find(p=>p.status==='matched');
+    const tx=s.tx.find(t=>t.id===settled.transactionId);
+    assert.equal(tx.amountMinor,settled.amountMinor);
+    assert.equal(tx.currency,settled.currency);
+    assert.ok(!plan.incoming.some(t=>t.id===tx.id));
+    assert.ok(Buffer.byteLength(JSON.stringify({payees:s.payees}))<4000);
+    assert.ok(Buffer.byteLength(JSON.stringify({transactions:s.tx}))<64000);
+    assert.ok(Buffer.byteLength(JSON.stringify(plan))<64000);
+  }
+  assert.notDeepEqual(fixtures(1,now).tx,fixtures(2,now).tx);
+});
+
+test('reading a stored v1 business keeps its original ledger and directory',async()=>{
+  const {handler}=await import('./core.mjs');
+  const state={seed:2,customer:'ИП Демо',balance:13500,otherBalances:{reserve:2200,usd:1800,archive:0},
+    payees:[{id:'p0',name:'Мастерская «Демо-123»'}],tx:[{id:'t0',accountId:'main',payeeId:'p0',
+      direction:'outgoing',currency:'BYN',amountMinor:3000,at:'2025-03-19T13:00:00.000Z'}],drafts:{},receipts:{},keys:{}};
+  const before=structuredClone(state);
+  const store={access:(_token,_time,_write,read)=>read({state})};
+  const api=handler({store,serviceKey:'s'.repeat(32),approvalKey:'h'.repeat(32),
+    seed:()=>assert.fail('an existing business must not be reseeded')});
+  for(const [path,key] of [['payees','payees'],['transactions','tx']]){
+    const response=await api({url:'/v1/'+path,method:'GET',headers:new Headers({authorization:'Bearer legacy'})});
+    assert.equal(response.status,200);
+    assert.deepEqual((await response.json())[path],before[key]);
+  }
+  assert.deepEqual(state,before);
+});
