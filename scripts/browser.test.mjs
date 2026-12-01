@@ -256,7 +256,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await clickControl('.archive-panel li:last-child .archive-entry');
   const draftSteps=['Проверил условия перевода','Создал черновик перевода','Черновик ожидает вашего подтверждения'];
   const items=selector=>evaluate('[...document.querySelector('+JSON.stringify(selector)+').querySelectorAll(".agent-actions li")].map(li=>li.textContent)');
-  const restored='location.hash==="#chat" && document.querySelectorAll("#log article").length===52'
+  const restored='location.hash==="#chat" && !document.querySelector("#log").inert && document.querySelectorAll("#log article").length===52'
   await waitFor(restored)
   assert.equal(await evaluate('document.querySelector(".archive-panel").checkVisibility()'),width>800)
   await reload()
@@ -271,8 +271,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.deepEqual(await items('#log article:nth-child(2)'),draftSteps);
   const firstPanel='#log article:nth-child(2) .agent-actions';
   assert.equal(await evaluate('document.querySelector('+JSON.stringify(firstPanel)+').open'),false);
-  await evaluate('document.querySelector('+JSON.stringify(firstPanel+' summary')+').click()');
-  assert.equal(await evaluate('document.querySelector('+JSON.stringify(firstPanel)+').open'),true);
+  await clickControl(firstPanel+' summary');
+  await waitFor('document.querySelector('+JSON.stringify(firstPanel)+').open');
   assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
   await openThreads();
   await clickControl('.archive-panel li:nth-child(2) .archive-entry');

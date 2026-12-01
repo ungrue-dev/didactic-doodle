@@ -128,20 +128,28 @@ test('Live assistant handles incomplete payments and an empty statement search',
     assert.ok(!reply.draft && !reply.drafts?.length, 'An incomplete request produced a payment')
     return reply
   }
+  function paymentQuestion(reply) {
+    assert.ok(reply.actionLog?.includes('terms_incomplete'), 'The bank must verify that the order is incomplete')
+    if (reply.source === 'system') {
+      assert.ok(['payment_clarification','payment_summary_unverified'].includes(reply.code), reply.error)
+      return reply.error
+    }
+    return reply.message
+  }
   await t.test('Asks for recipient and amount when neither was provided', async () => {
     const reply = await askFresh('Переведи денег')
-    assert.match(reply.message, /сумм|сколько/iu)
+    assert.match(paymentQuestion(reply), /сумм|сколько/iu)
     assert.ok(reply.payeeDirectory?.payees.length)
-    assert.match(reply.message, /кому|получател|контрагент/iu)
+    assert.match(paymentQuestion(reply), /кому|получател|контрагент/iu)
   })
   await t.test('Asks to correct a negative amount', async () => {
     const reply = await askFresh('Переведи -42 BYN с основного счёта получателю Бумага «Крапинка»')
-    assert.match(reply.message, /сумм|положительн|больше нуля/iu)
+    assert.match(paymentQuestion(reply), /сумм|положительн|больше нуля/iu)
   })
   await t.test('Opens the directory when only the recipient is missing', async () => {
     const reply = await askFresh('Переведи 15 BYN с основного счёта')
     assert.ok(reply.payeeDirectory?.payees.length)
-    assert.match(reply.message, /кому|получател|контрагент/iu)
+    assert.match(paymentQuestion(reply), /кому|получател|контрагент/iu)
   })
   await t.test('Reports no operations for an empty period', async () => {
     const reply = await askFresh('Найди операции с 2000-01-01 по 2000-01-02')
@@ -307,39 +315,51 @@ test('Live Jev recognizes an incomplete promise and the assistant retains its am
   const overview = await action('getOverview')
   const before = await action('listPromises')
   const pending = await activity('pending')
+  const ledger = await activity('transactions')
   async function unchanged() {
     assert.deepEqual((await action('listPromises')).records, before.records)
     assert.deepEqual(await activity('pending'), pending)
     assert.deepEqual((await action('getOverview')).accounts, overview.accounts)
+    assert.deepEqual(await activity('transactions'), ledger)
   }
   const chatId = await newChat()
-  async function turn(message) {
+  async function turn(message, expectedServiceCode) {
     let timing = ''
     const result = await request('/api/chat', {action: 'chat', chatId, requestId: randomUUID(), message},
       headers => { timing = headers.get('server-timing') || '' })
-    assert.equal(result.source, 'model', result.error)
-    assert.ok(result.message?.trim())
-    assert.doesNotMatch(result.message, /DSML|<\/?tool_call/iu)
+    assert.match(timing, /(?:^|,\s*)model;[^,]*desc="[1-9]\d* calls"/u, 'Expected a live model call on every turn')
+    if (result.source !== 'model') {
+      assert.equal(result.source, 'system')
+      assert.equal(result.code, expectedServiceCode)
+    }
+    const text = result.message || result.error
+    assert.ok(text?.trim())
+    assert.doesNotMatch(text, /DSML|<\/?tool_call/iu)
     assert.equal(result.draft, undefined)
     assert.equal(result.drafts, undefined)
-    return {result, timing}
+    return {result, timing, text}
   }
-  const first = await turn('добавь обещание, мне должны выплатить 100 бун 12 декабря')
+  const first = await turn('добавь обещание, мне должны выплатить 100 бун 12 декабря', 'promise_clarification')
   assert.match(first.timing, /(?:^|,\s*)jev;[^,]*desc="ok intent=promise_create"/u, 'Expected a live Jev decision for a new promise')
-  assert.match(first.result.message, /кто|от кого|плательщик|названи[ея] (?:компании|организации|клиента)/iu)
+  assert.match(first.text, /кто|от кого|плательщик|названи[ея] (?:компании|организации|клиента)/iu)
+  assert.equal(first.result.payerDirectory?.source, 'bank')
+  assert.ok(first.result.payerDirectory.payers.length > 0)
   assert.equal(first.result.promiseReview, undefined)
   await unchanged()
-  const {result} = await turn('ООО „Лён“')
+  const {result} = await turn('ООО „Лён“', 'promise_review_status')
   assert.ok(result.actionLog?.includes('promise_preview'))
   const card = result.promiseReview
   assert.ok(card?.ticket)
   assert.match(card.terms.payer.replace(/[«»„“”"']/gu, ''), /^(?:ООО\s+)?Л[её]н$/iu)
   assert.equal(card.terms.amountMinor, 10000)
   assert.equal(card.terms.currency, 'BYN')
+  const destination = overview.accounts.find(account => account.id === 'main')
+  assert.equal(card.terms.accountId, destination.id)
+  assert.equal(card.accountName, destination.name)
   const year = Number(before.today.slice(0,4)) + (before.today.slice(5) > '12-12' ? 1 : 0)
   assert.equal(card.terms.date, year + '-12-12')
   await unchanged()
-  await turn('Да, подтверждаю.')
+  await turn('Да, подтверждаю.', 'promise_review_status')
   await unchanged()
 })
 
