@@ -192,6 +192,19 @@ test('two drafts for one verified payee bind shared terms and each monetary occu
   const full=amount=>'Подготовь перевод '+amount+' BYN с основного счёта получателю '+payee;
   await pair(full(200)+'; '+full(400),()=>[args(40000,payee),args(20000,payee)],[20000,40000]);
   await pair(full(200)+'; '+full(200),()=>[args(20000,payee),args(20000,payee)],[20000,20000]);
+  const separateRecipients='Два перевода с основного: получателю p0 10 BYN и получателю p1 20 BYN';
+  nomination=rows=>{
+    assert.deepEqual(rows.map(({quote,payeeId,accountId,amountMinor})=>[quote,payeeId,accountId,amountMinor]),
+      [['получателю p0 10 BYN','p0','main',1000],['получателю p1 20 BYN','p1','main',2000]]);
+    return rows;
+  };
+  const addressed=await send(separateRecipients);
+  assert.deepEqual(addressed.drafts.map(c=>[c.draft.payeeId,c.draft.amountMinor,c.draft.accountId]),
+    [['p0',1000,'main'],['p1',2000,'main']]);
+  assert.equal(new Set(addressed.drafts.map(c=>c.ticket)).size,2);
+  nomination=rows=>rows.map((row,i)=>({...row,payeeId:i?'p0':'p1'}));
+  const beforeSwap=await pending(),swapped=await send(separateRecipients);
+  assert(!swapped.draft && !swapped.drafts);assert.deepEqual(await pending(),beforeSwap);
   const existing=await pending();
   const correct=stem+'получателю '+payee+' на 200 и 400 BYN с основного счёта';
   for(const [text,make] of [

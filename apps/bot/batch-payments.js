@@ -122,10 +122,20 @@ export function batchRows(text,accounts,payees,groundedRecipient,explicitAmountM
   // currency scale consistent when a model constructs the structured proposal.
   const common=commonOrder(text,accounts,payees,groundedRecipient,explicitAmountMinor);
   if(common)return common.rows.map(({start,...row})=>row);
-  return text.trim().split(/\s*[;\n]\s*/u).map(quote=>{
+  let header='',segments=text.trim().split(/\s*[;\n]\s*/u);
+  const addressed=/^([^:\n]+):\s*((?:получателю|для)\s+[\s\S]+)$/iu.exec(text.trim());
+  if(addressed && countPattern.test(addressed[1])){
+    // Split only at the start of another addressed clause; names can contain «и».
+    const clauses=addressed[2].split(/(?:[;\n]\s*|,?\s+и\s+)(?=(?:получателю|для)\s)/iu);
+    if(clauses.length===batchCount(addressed[1])){
+      header=addressed[1];
+      segments=clauses;
+    }
+  }
+  return segments.map(quote=>{
     const payeeId=groundedRecipient(quote,payees);
     const payee=payees.find(p=>p.id===payeeId);
-    const source=accounts.filter(a=>accountForms[a.id]?.test(quote));
+    const source=accounts.filter(a=>accountForms[a.id]?.test(quote)||accountForms[a.id]?.test(header));
     const account=source.length===1 && source[0].status==='open'?source[0]:undefined;
     const currency=account?.currency;
     const amountMinor=payee && currency?explicitAmountMinor(quote,currency,payee):undefined;
