@@ -536,7 +536,10 @@ export function makeHandler(env=process.env, request=fetch){
    }
    typed={args,account:sources[0],payee,key:continuing?pending.key:body.requestId||randomUUID()};
  }
- const index=recipientReference(body.message);
+ // Ordinals in ordinary notes (for example, a first box) do not select a bank payee.
+ const recipientRequest=/перев(?:еди|ести|од)|отправь|оплат|кинь|получател/iu.test(body.message);
+ const ordinalOnly=/^\s*(?:[а-яё]+|\d+-(?:му|й|го|ому))[.!]?\s*$/iu.test(body.message);
+ const index=recipientRequest || ordinalOnly ? recipientReference(body.message) : undefined;
  const listed=listedUntil>Date.now()?previousRecipients:undefined;
  const target=index===undefined?undefined:listed?.[index];
  if(index!==undefined && (!Array.isArray(listed)||listed.length>10||typeof target!=='string'||!new RegExp(id.pattern).test(target)))return send(200,{message:clarify});

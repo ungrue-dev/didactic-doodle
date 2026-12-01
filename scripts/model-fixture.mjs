@@ -44,7 +44,7 @@ export function fixtureModel(url, options) {
   if(last.content==="Дай итог по двум коробкам: сколько деталей всего?"){
     const userTurns=messages.filter(m=>m.role==='user').map(m=>m.content);
     const expected=[...boxNotes,...Array(9).fill('баланс'),last.content];
-    const correct=JSON.stringify(userTurns)===JSON.stringify(expected);
+    const correct=JSON.stringify(userTurns)===JSON.stringify(expected) && messages.filter(m=>m.role==='assistant' && m.content==='Записано.').length===3;
     return Response.json({choices:[{message:{content:correct?'Контекст проверен.':'Контекст отсутствует.'}}]});
   }
   if(/^мастерская \d{3}$/iu.test(last.content))return Response.json({choices:[{message:{tool_calls:[{id:'selected',type:'function',function:{name:'propose',arguments:JSON.stringify({accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:10000})}}]}}]})
