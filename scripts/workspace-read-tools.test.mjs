@@ -8,7 +8,7 @@ import {makeActivity} from '../apps/bot/api/activity.js';
 import {fixtureRedis} from './fixture-redis.mjs';
 
 const names=['monthlyCashflow','taxEstimate','balanceFloors','documents','documentDetail','receipts','receiptDetail','pendingDrafts'];
-const major=(minor)=>(minor/100).toFixed(2);
+const major=minor=>minor===null?null:(minor/100).toFixed(2);
 const secret=()=>randomBytes(32).toString('hex');
 const listen=async server=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
