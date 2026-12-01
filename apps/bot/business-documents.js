@@ -5,7 +5,12 @@ const maxPdfBytes=2*1024*1024;
 export const documentEnvelopeBytes=4*Math.ceil(maxPdfBytes/3)+65536;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu;
 const sha=data=>createHash('sha256').update(data).digest('hex');
-export const documentAction=action=>['listDocuments','readDocument','signDocument','createDocument','readDocumentFile'].includes(action);
+const decisions={
+  sendDocument:{path:'send',statuses:['pending','signed']},
+  signAndSendDocument:{path:'sign-and-send',statuses:['pending','signed']},
+  cancelDocument:{path:'cancel',statuses:['pending','signed','sent']}
+};
+export const documentAction=action=>Object.hasOwn(decisions,action) || ['listDocuments','readDocument','signDocument','createDocument','readDocumentFile'].includes(action);
 export function requestsDocumentForm(message){
   return /^(?:(?:пожалуйста[, ]+|я\s+хочу\s+|хочу\s+|давай\s+))?(?:(?:добавь(?:те)?|добавить|создай(?:те)?|создать|загрузи(?:те)?|загрузить|прикрепи(?:те)?|прикрепить)\s+(?:новый\s+)?(?:pdf[- ]?)?документ(?:\s+(?:для\s+(?:подписания|подписи)|на\s+подпись))?|(?:открой(?:те)?|покажи(?:те)?)\s+форму\s+(?:для\s+)?(?:создания|загрузки|добавления)\s+документа)[.!]?$/iu.test(message.trim());
 }
@@ -31,6 +36,16 @@ export function validDocumentRequest(body) {
   if(body.action==='readDocument'||body.action==='readDocumentFile')return exactFields(body,['action','id']) && typeof body.id==='string' && /^[a-z][a-z0-9-]{0,40}$/.test(body.id);
   return exactFields(body,['action','ticket','confirmed']) && body.confirmed===true && typeof body.ticket==='string';
 }
+function visibleDocument(document){
+  const copy={...document};
+  for(const field of ['receipt','sendReceipt','cancelReceipt']){
+    if(copy[field]){
+      const {key,...receipt}=copy[field];
+      copy[field]=receipt;
+    }
+  }
+  return copy;
+}
 export async function humanDocumentAction({body,bank,tokens,sid,bankSessionId,approvalKey}) {
   if(body.action==='listDocuments')return bank('documents');
   if(body.action==='readDocumentFile')return {file:await bank('documents/'+body.id+'/attachment')};
@@ -43,18 +58,29 @@ export async function humanDocumentAction({body,bank,tokens,sid,bankSessionId,ap
     const target='create-document:'+sha(JSON.stringify([title,number,body.date,text,attachment?.name??null,digest]));
     const signature=createHmac('sha256',approvalKey).update(JSON.stringify([bankSessionId,target,key,expires])).digest('hex');
     const document=await bank('documents',{title,number,date:body.date,body:text,...(attachment?{attachment}:{}),approval:{expires,signature}},{'Idempotency-Key':key});
-    return {document};
+    return {document:visibleDocument(document)};
   }
   if(body.action==='readDocument'){
-    const document=await bank('documents/'+body.id);
-    if(document.status==='signed')return {document};
-    return {document,ticket:tokens.seal({kind:'document',sid,key:randomUUID(),docId:document.id,revision:document.revision,until:Date.now()+300000})};
+    const document=visibleDocument(await bank('documents/'+body.id));
+    const credentials={sid,docId:document.id,revision:document.revision,until:Date.now()+300000};
+    const tickets={};
+    if(document.status==='pending')tickets.signDocument=tokens.seal({...credentials,kind:'document',key:randomUUID()});
+    for(const [name,{path,statuses}] of Object.entries(decisions)){
+      if(statuses.includes(document.status))tickets[name]=tokens.seal({...credentials,kind:'documentDecision',
+        key:randomUUID(),operation:path,expectedStatus:document.status});
+    }
+    return {document,tickets,...(tickets.signDocument?{ticket:tickets.signDocument}:{})};
   }
-  const card=tokens.open(body.ticket,'document');
-  if(card.sid!==sid || !approvalKey || approvalKey.length<32)throw Error('invalid document approval');
+  const decision=decisions[body.action];
+  const card=tokens.open(body.ticket,decision?'documentDecision':'document');
+  if(card.sid!==sid || (decision && (card.operation!==decision.path || !decision.statuses.includes(card.expectedStatus))))
+    throw Error('Invalid document approval');
+  if(!(approvalKey?.length>=32))throw Object.assign(Error('Missing approval key'),{bankStatus:503});
+  const operation=decision?.path || 'sign';
   const expires=Date.now()+60000;
-  const target='sign-document:'+card.docId+':'+card.revision;
+  const target=operation+'-document:'+card.docId+':'+card.revision+(decision?':'+card.expectedStatus:'');
   const signature=createHmac('sha256',approvalKey).update(JSON.stringify([bankSessionId,target,card.key,expires])).digest('hex');
-  const document=await bank('documents/'+card.docId+'/sign',{revision:card.revision,approval:{expires,signature}},{'Idempotency-Key':card.key});
-  return {document};
+  const document=await bank('documents/'+card.docId+'/'+operation,{revision:card.revision,
+    ...(decision?{expectedStatus:card.expectedStatus}:{}),approval:{expires,signature}},{'Idempotency-Key':card.key});
+  return {document:visibleDocument(document)};
 }

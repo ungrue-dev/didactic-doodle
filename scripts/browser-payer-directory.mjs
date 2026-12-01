@@ -23,14 +23,14 @@ export function payerDirectoryModel(url,input){
     assert.equal(tool_choice,'none');assert.equal(tools,undefined);
     return response({content:'Проверьте название в форме и сохраните его отдельной кнопкой.'});
   }
-  if(!messages.some(m=>m.role==='user' && [request,newPromise,'Новое обещание'].includes(m.content)))return;
+  if(!messages.some(m=>m.role==='user' && [request,newPromise,'Новое план-поступление','Новое обещание'].includes(m.content)))return;
   const collection=contexts.findLast(context=>context.promiseCollection)?.promiseCollection;
   if(!collection)return;
   if(!collection.complete){
     return response({content:collection.missing.includes('payer')?'Кто должен вам заплатить? Выберите плательщика.'
-      :'Укажите сумму, валюту и дату обещанного поступления.'});
+      :'Укажите сумму, валюту и дату план-поступления.'});
   }
-  return response(messages.at(-1).role==='tool'?{content:'Проверьте карточку обещания.'}
+  return response(messages.at(-1).role==='tool'?{content:'Проверьте план-поступление.'}
     :{tool_calls:[{id:'review',type:'function',function:{name:'registerPromise',arguments:JSON.stringify(collection.terms)}}]});
 }
 
@@ -80,7 +80,7 @@ export async function checkPayerDirectory({evaluate,waitFor,view,press,api}){
   assert.equal(archive.messages.filter(m=>m.payerDirectoryAvailable).length,0);
   assert.ok(archive.messages.some(m=>m.role==='user' && m.text==='Плательщик: '+candidate));
   await fresh();await send(request);await waitPicker();
-  await press(`[...${element(picker)}.querySelectorAll('button')].find(b=>b.textContent==='Ввести другое имя')`);
+  await press(`[...${element(picker)}.querySelectorAll('button')].find(b=>b.textContent==='Ввести вручную')`);
   assert.equal(await evaluate("document.activeElement.id"),'msg');
   await send('Плательщик: ООО «Тестовые луга»');
   await waitFor(element('#log .promise-review')+'?.textContent.includes("ООО «Тестовые луга»")');
@@ -89,7 +89,7 @@ export async function checkPayerDirectory({evaluate,waitFor,view,press,api}){
   // The first save reaches the bank but its reply is lost. A retry must reuse
   // the decision key, and saving the counterparty cannot register the promise.
   await fresh();await send(request);await waitPicker();
-  const savedName='ООО «Демонстрационная долина»';
+  const rawUnp='ab7654321',savedName='УНП AB7654321';
   await evaluate(`window.payerSaveCalls=[];window.payerOriginalFetch=window.fetch;
     window.fetch=async(...args)=>{
       if(args[0]==='/api/chat' && JSON.parse(args[1].body).action==='createCounterparty'){
@@ -101,8 +101,29 @@ export async function checkPayerDirectory({evaluate,waitFor,view,press,api}){
       return window.payerOriginalFetch(...args)
     };true`);
   const namedButton=label=>`[...${element(picker)}.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(label)})`;
-  await press(namedButton('Новый контрагент'));
-  await evaluate(element(picker+' .payer-editor input')+'.value='+JSON.stringify(savedName));
+  await search(rawUnp);
+  await press(namedButton('Создать контрагента'));
+  const identity=element(picker+' .payer-editor input');
+  assert.equal(await evaluate(identity+'.value'),rawUnp);
+  await press(namedButton('Отменить'));
+  const searchField=element(picker+' input[type=search]');
+  assert.equal(await evaluate(searchField+'.value'),rawUnp);
+  assert.equal(await evaluate('document.activeElement==='+searchField),true);
+  assert.equal(await evaluate('window.payerSaveCalls.length'),0);
+  assert.deepEqual(await portfolio(),original);
+  await press(namedButton('Создать контрагента'));
+  assert.equal(await evaluate(identity+'.value'),rawUnp);
+  assert.match(await evaluate(identity+'.closest("label").textContent'),/УНП или наименование контрагента/u);
+  async function typeIdentity(value){
+    await evaluate(`(()=>{const input=${identity};input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('input'))})()`);
+  }
+  await typeIdentity('УНП 1234');
+  await press(namedButton('Сохранить и выбрать'));
+  assert.equal(await evaluate(identity+'.checkValidity()'),false);
+  assert.match(await evaluate(identity+'.validationMessage'),/УНП/u);
+  assert.equal(await evaluate('window.payerSaveCalls.length'),0);
+  await typeIdentity(rawUnp);
+  assert.equal(await evaluate(identity+'.checkValidity()'),true);
   assert.equal(await evaluate('window.payerSaveCalls.length'),0);
   await press(namedButton('Сохранить и выбрать'));
   await waitFor(element(picker+' .payer-editor [role=status]')+'?.textContent.includes("квитанция не доставлена")');
@@ -112,11 +133,23 @@ export async function checkPayerDirectory({evaluate,waitFor,view,press,api}){
   await waitFor(element('#log .promise-review')+'?.textContent.includes('+JSON.stringify(savedName)+')');
   const saves=await evaluate('window.payerSaveCalls');
   assert.equal(saves.length,2);assert.deepEqual(saves[0],saves[1]);
-  assert.equal(saves[0].name,savedName);assert.equal(saves[0].confirmed,true);assert.ok(saves[0].requestId);
+  assert.equal(saves[0].name,rawUnp);assert.equal(saves[0].confirmed,true);assert.ok(saves[0].requestId);
   await evaluate('window.fetch=window.payerOriginalFetch;true');
   await fresh();await send(request);await waitPicker();
-  await search(savedName);assert.deepEqual(await rows(),[savedName]);
+  const savedPayers=(await api({action:'listPromisePayers'})).payers.filter(p=>p.unp==='AB7654321');
+  assert.deepEqual(savedPayers,[{name:savedName,unp:'AB7654321'}]);
+  for(const query of [rawUnp.slice(0,5),savedName.toLowerCase()]){
+    await search(query);assert.deepEqual(await rows(),[savedName]);
+  }
+  await press(element(list));
+  await waitFor(element('#log .promise-review')+'?.textContent.includes('+JSON.stringify(savedName)+')');
+  await fresh();await send(request);await waitPicker();
   await search('Тестовые луга');assert.deepEqual(await rows(),[]);
+  await fresh();
+  const starter=element('#intro [data-promise-start]');
+  assert.equal(await evaluate(starter+'.textContent'),'Новое план-поступление');
+  await press(starter);await waitPicker();
+  assert.equal(await evaluate(element('#log .mine')+'.textContent'),'Новое план-поступление');
   assert.deepEqual(await portfolio(),original);
 }
 
@@ -178,7 +211,7 @@ export async function checkCounterpartyChat({evaluate,waitFor,view,press,api,com
     await standalone('Создай контрагента '+standaloneName,standaloneName,standaloneName);
     await standalone('Добавь контрагента',typedName,'');
     await fresh();await openEditor('Добавь контрагента '+declinedName,declinedName);
-    await save('Отмена');await waitFor('!'+nameInput);assert.equal((await writes()).length,2);
+    await save('Отменить');await waitFor('!'+nameInput);assert.equal((await writes()).length,2);
 
     await fresh();await press(element('#intro [data-counterparty-start]'));
     await waitFor(nameInput+' && '+ready);assert.equal(await evaluate(nameInput+'.value'),'');

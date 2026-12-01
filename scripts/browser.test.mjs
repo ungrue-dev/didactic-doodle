@@ -10,7 +10,9 @@ import {start} from './loopback.mjs'
 
 import {fixtureModel} from './model-fixture.mjs'
 import {payerDirectoryModel,checkPayerDirectory,checkCounterpartyChat} from './browser-payer-directory.mjs'
+import {checkNewPayee} from './browser-new-payee.mjs'
 import {recipientBatchScenario} from './browser-recipient-batch.mjs'
+import {checkChatScroll} from './browser-chat-scroll.mjs'
 import {checkMarkdown,markdownRequest,markdownSample} from './browser-markdown.mjs'
 import {checkArchiveRefresh} from './browser-archive-refresh.mjs'
 import {navigation,checkSectionNavigation} from './browser-navigation.mjs'
@@ -19,9 +21,11 @@ import {checkManualPromise} from './browser-manual-promise.mjs'
 import {checkDocumentReview} from './browser-documents.mjs'
 import {checkDocumentCreate,createDocumentPrompt} from './browser-document-create.mjs'
 import {assistantActionModel,checkAssistantActions} from './browser-assistant-actions.mjs'
-for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['tablet',768,1024,'reduce'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:60000}, async t => {
+for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['tablet',768,1024,'reduce'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:90000}, async t => {
   const samePayee=recipientBatchScenario();
   const timeoutMessage='Проверка журнала при тайм-ауте';
+  const plannedRequest='Новое план-поступление от клиента Мост: 18 BYN завтра';
+  const legacyPromise='Клиент Мост обещал 18 BYN завтра';
   const archiveProbe='Проверка видимости первого обращения';
   let releaseFirstReply,firstReplyRequested=false;
   const firstReply=new Promise(resolve=>{releaseFirstReply=resolve});
@@ -55,7 +59,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
       }else message={content:'Проверьте каждый черновик отдельно.'};
       return Response.json({choices:[{message}]});
     }
-    if(requested==='Клиент Мост обещал 18 BYN завтра'){
+    if(requested===plannedRequest || requested===legacyPromise){
       const message=messages.at(-1).role==='tool'?{content:'Проверьте поступление.'}:
         {tool_calls:[{id:'review-promise',type:'function',function:{name:'registerPromise',arguments:JSON.stringify({payer:'Мост',amountMinor:1800,currency:'BYN',date:'завтра'})}}]};
       return Response.json({choices:[{message}]});
@@ -812,6 +816,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('!document.querySelector("#intro").hidden && location.hash==="#chat"');
   assert.equal(await evaluate('Boolean(window.releaseChatCreation)'),false);
   assert.ok(await evaluate('document.querySelector("#intro nav [data-batch-example]")'));
+  assert.equal(await evaluate('document.querySelector("#intro [data-promise-start]").textContent'),'Новое план-поступление');
+  assert.ok(await evaluate('[...document.querySelectorAll("#intro nav button")].some(b=>b.textContent==="Покажи список план-поступлений")'));
   await evaluate('document.querySelector("#intro nav button").focus()');
   await key('Enter','Enter');
   await waitFor('document.querySelector("footer form button").disabled');
@@ -821,8 +827,9 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await evaluate("document.querySelector('#balance-floor').open=true");
   await waitFor("document.querySelector('#balance-floor input').value==='999999.00'");
   await view('promises');
-  await waitFor('document.querySelector(".promised-incoming h2")');
-  await evaluate(click('Добавить обещание'));
+  await waitFor('document.querySelector(".promised-incoming h1")?.textContent==="План-поступления"');
+  assert.equal(await evaluate('document.querySelector("[data-view=promises]").textContent'),'План-поступления');
+  await evaluate(click('Добавить план-поступление'));
   await evaluate(`(()=>{const f=document.querySelector('.promised-incoming form');f.querySelector('input[type=text]').value='Демо-Фирма';f.querySelectorAll('input[type=text]')[1].value='17,25';f.querySelector('input[type=date]').value='2026-12-15';f.requestSubmit();return true})()`);
   const addedPromise = '[...document.querySelectorAll(".promised-incoming article")].find(el=>el.textContent.includes("Демо-Фирма"))';
   const promiseButton = name => '[...('+addedPromise+').querySelectorAll("button")].find(b=>b.textContent==='+JSON.stringify(name)+').click()';
@@ -830,7 +837,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await evaluate(promiseButton('Изменить'));
   await evaluate("document.querySelector('.promised-incoming form select').value='USD';document.querySelector('.promised-incoming form').requestSubmit()");
   await waitFor('('+addedPromise+')?.textContent.match(/USD|\\$/)');
-  await evaluate(promiseButton('Отменить обещание'));
+  await evaluate(promiseButton('Отменить план-поступление'));
   await waitFor('('+addedPromise+')?.textContent.includes("Отменено")');
   await view('pending')
   await waitFor('document.querySelector("#activity .pending-source")')
@@ -844,11 +851,14 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.deepEqual(await evaluate('fetch("/api/activity?view=receipts").then(r=>r.json())'),beforeOpenArchive)
   const countPromises=async()=>(await api({action:'listPromises'})).records.length;
   const beforeReview=await countPromises();
-  for(const [which,change] of [['declinePromise',0],['acceptPromise',1]]){
+  for(const [which,change,message] of [['declinePromise',0,plannedRequest],['acceptPromise',1,legacyPromise]]){
     await waitFor('!document.querySelector("footer form button").disabled');
-    await evaluate('document.querySelector("#msg").value="Клиент Мост обещал 18 BYN завтра";document.querySelector("footer form").requestSubmit()');
+    await evaluate('document.querySelector("#msg").value='+JSON.stringify(message)+';document.querySelector("footer form").requestSubmit()');
     const selector='[data-promise-decision="'+which+'"]';
     await waitFor('document.querySelector('+JSON.stringify(selector)+')');
+    const currentCard='#log article:last-child .promise-review';
+    assert.equal(await evaluate('document.querySelector('+JSON.stringify(currentCard+' h3')+').textContent'),'Проверьте план-поступление');
+    assert.equal(await evaluate('document.querySelector('+JSON.stringify(currentCard+' [data-promise-decision=acceptPromise]')+').textContent'),'Записать план-поступление');
     assert.equal(await countPromises(),beforeReview);
     await evaluate('document.querySelector('+JSON.stringify(selector)+').click()');
     await waitFor('!document.querySelector('+JSON.stringify(selector)+')');
@@ -918,6 +928,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(closedStatus,409);
   await t.test('assistant review actions require the user to open and confirm verified bank data',
     ()=>checkAssistantActions({evaluate,waitFor,view,press,api,key,command,capture}));
+  await t.test('a newly created outgoing recipient can be selected and drafted after a lost response',
+    ()=>checkNewPayee({evaluate,waitFor,view,press,api}));
   await t.test('independent drafts for the same recipient remain unexecuted',
     ()=>samePayee.check({evaluate,waitFor,view,press,api}));
   await t.test('suggested or typed payer names continue only the active promise',()=>checkPayerDirectory({evaluate,waitFor,view,press,api}));
@@ -926,10 +938,12 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await t.test('manual promise fields accept real input and save one expected payment after reload',
     ()=>checkManualPromise({evaluate,waitFor,command,view,press,api,reload}));
   await checkDocumentReview({evaluate,waitFor,key,view,api,motion});
-  await t.test('a document can be added from its form, downloaded unchanged and signed separately',
+  await t.test('created documents can be downloaded unchanged, signed, sent or withdrawn by hand',
     ()=>checkDocumentCreate({evaluate,waitFor,command,view,press,api,reload,key}));
   await checkSectionNavigation({command,evaluate,waitFor,view,press,click:clickControl,width,height});
   await t.test('render GFM and safe HTML text in live and reopened replies',()=>checkMarkdown({evaluate,waitFor,view,press}));
+  await t.test('chat forms and composer stay reachable while scrolling a long conversation',
+    ()=>checkChatScroll({command,evaluate,waitFor,view,press,width,height}));
   if(kind==='mobile')await t.test('embedded forecasts keep all account panels inside the mobile viewport during edge swipes',
     ()=>checkEmbeddedForecast({evaluate,waitFor,command,ws,url:demo.url,width}));
 

@@ -25,6 +25,7 @@ export function app(api=handler,readActivity=activity){return http.createServer(
    '/fonts/OFL.txt':['fonts/OFL.txt','text/plain'],
    '/action-log.js':['action-log.js','text/javascript'],'/action-log.css':['action-log.css','text/css'],
    '/documents.js':['documents.js','text/javascript'],
+   '/counterparty-identity.js':['counterparty-identity.js','text/javascript'],
    '/payer-directory.js':['payer-directory.js','text/javascript'],
    '/balance-floor.js':['balance-floor.js','text/javascript'],
    '/promises.js':['promises.js','text/javascript'], '/views.js':['views.js','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};

@@ -1,9 +1,10 @@
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const actions=['listPromises','addPromise','editPromise','cancelPromise','matchPromise'];
+const actions=['listPromises','listPromisePayers','addPromise','editPromise','cancelPromise','matchPromise'];
 export const promiseAction=name=>actions.includes(name);
 const keys=(o,...names)=>names.length===Object.keys(o).length&&names.every(k=>Object.hasOwn(o,k));
 export function promiseRequest(body){
   const {action,id,version,requestId,terms,transactionId}=body;
+  if(action==='listPromisePayers'&&keys(body,'action'))return ['promise-payers'];
   if(action==='listPromises'&&keys(body,'action'))return ['promises'];
   if(action!=='addPromise'&&(!uuid.test(id)||!Number.isSafeInteger(version)||version<1))return null;
   if(action==='cancelPromise'&&keys(body,'action','id','version'))return ['promises/'+id+'/cancel',{version}];
@@ -31,7 +32,7 @@ export function promiseRead(snapshot,kind){
           received:money(c.actualMinor,c.currency),promised:money(c.promisedMinor,c.currency),expectedTotal:money(c.totalMinor,c.currency)})),
         unassigned:(p.unassigned??[]).map(c=>({currency:c.currency,promised:money(c.promisedMinor,c.currency)}))
       })),
-      assumption:'Прогноз поступлений по каждому счёту предполагает своевременную оплату открытых обещаний. Не распределённые по счетам суммы показаны отдельно. Просроченные, отменённые и сверенные обещания исключены.'};
+      assumption:'Прогноз поступлений по каждому счёту предполагает своевременную оплату открытых план-поступлений. Не распределённые по счетам суммы показаны отдельно. Просроченные, отменённые и сверенные план-поступления исключены.'};
   }
   return {today:snapshot.today,timezone:snapshot.zone,records:snapshot.records.map(r=>({
     payer:r.payer,amount:money(r.amountMinor,r.currency),dueDate:r.dueDate,status:r.status,accountId:r.accountId??null

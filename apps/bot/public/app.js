@@ -1,4 +1,5 @@
-import {payerPicker} from './payer-directory.js';
+import {samePayer,payerLabel} from './counterparty-identity.js';
+import {openCounterpartyEditor,payerPicker} from './payer-directory.js';
 import {decisionLabels} from './workspace-review-labels.js';
 import {renderWorkspaceReview} from './workspace-review.js';
 import {openDocument} from './documents.js';
@@ -11,7 +12,9 @@ const currentSection=installNavigation();
 if (/^\/embed\/?$/.test(location.pathname)) document.body.classList.add('embedded');
 const log=document.querySelector('#log'),form=document.querySelector('form'),input=document.querySelector('#msg');
 const add=(parent,tag,value)=>{const e=document.createElement(tag);e.textContent=value;parent.append(e);return e};
-const scroll=()=>log.lastElementChild?.scrollIntoView({block:'end'});
+const chatScroll=document.querySelector('.chat-scroll');
+const nearChatEnd=()=>chatScroll.scrollHeight-chatScroll.scrollTop-chatScroll.clientHeight<=24;
+function scroll(){chatScroll.scrollTop=log.childElementCount?chatScroll.scrollHeight:0}
 // A short bank read installs the session cookie before the first model call.
 // Replies in different conversations can then finish independently.
 let sessionRequest=Promise.resolve(),bankReady=false,bootstrap;
@@ -197,7 +200,6 @@ function card(d,el=add(log,'aside',''),heading='Учебный перевод'){
        buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x.dataset.action==='confirm');
        if(e.code==='insufficient_funds' && log.contains(el))input.focus();
      }
-     if(log.contains(el))scroll();
    };
  }
  edit.onclick=async()=>{
@@ -355,14 +357,14 @@ const workspaceUI={
 };
 function renderPromiseReview(line,review,chatId){
  const section=add(line,'section','');section.className='promise-review';
- add(section,'h3','Проверьте обещанное поступление');
+ add(section,'h3','Проверьте план-поступление');
  const terms=review.terms;
  const money=new Intl.NumberFormat('ru-RU',{style:'currency',currency:terms.currency});
  const rows=add(section,'dl','');
  for(const [label,value] of [['Плательщик',terms.payer],['Сумма',money.format(terms.amountMinor/100)],['Срок',terms.date],['Счёт зачисления',review.accountName||'Счёт не указан']]){
    const row=add(rows,'div','');add(row,'dt',label);add(row,'dd',value);
  }
- const status=add(section,'p','Запись появится в списке обещаний после подтверждения.');status.setAttribute('role','status');
+ const status=add(section,'p','Запись появится в списке план-поступлений после подтверждения.');status.setAttribute('role','status');
  const buttons=add(section,'div','');buttons.className='promise-actions';
  for(const [action,label] of [['acceptPromise',decisionLabels.promise],['declinePromise',decisionLabels.cancelAction]]){
    const button=add(buttons,'button',label);button.type='button';button.dataset.promiseDecision=action;
@@ -371,8 +373,8 @@ function renderPromiseReview(line,review,chatId){
      const controls=[...buttons.querySelectorAll('button')];controls.forEach(b=>b.disabled=true);
      try{
        const result=await post({action,ticket:review.ticket});
-       if(!['accepted','declined'].includes(result.decision))throw Error('Сервис не подтвердил решение. Проверьте раздел «Обещания».');
-       buttons.remove();status.textContent=result.decision==='accepted'?'Обещание записано.':'Вы отказались от записи.';
+       if(!['accepted','declined'].includes(result.decision))throw Error('Сервис не подтвердил решение. Проверьте раздел «План-поступления».');
+       buttons.remove();status.textContent=result.decision==='accepted'?'План-поступление записано.':'Вы отказались от записи.';
        if(result.at){const time=add(section,'time',new Date(result.at).toLocaleString('ru-RU'));time.dateTime=result.at;}
        if(result.decision==='accepted' && result.id)add(section,'small','Номер записи · '+result.id);
        if(result.decision==='accepted')refreshDashboard();
@@ -385,24 +387,38 @@ function renderPromiseReview(line,review,chatId){
 }
 function renderPayeeDirectory(line,directory,chatId){
  const section=add(line,'section','');section.className='payee-directory';
- const label=add(section,'label','Поиск получателя');
- const search=add(label,'input','');search.type='search';search.placeholder='Название или ID';search.autocomplete='off';
- const list=add(section,'ul','');
- const empty=add(section,'p','');empty.setAttribute('role','status');
+ const results=add(section,'div','');
+ const label=add(results,'label','Поиск получателя');
+ const search=add(label,'input','');search.type='search';search.placeholder='УНП или наименование контрагента';search.maxLength=80;search.autocomplete='off';
+ const list=add(results,'ul','');
+ const empty=add(results,'p','');empty.setAttribute('role','status');
+ const create=add(results,'button','Создать контрагента');create.type='button';
+ const current=()=>historyUI.id===chatId && section.isConnected && !sending.has(historyUI.thread) && !navigating;
+ async function select(payee){
+   if(!current())return;
+   const message='Выбираю получателя: '+payee.name+' ('+payee.id+')';
+   await submitChat(message,{listId:directory.listId,id:payee.id},chatId);
+ }
  function filter(){
-   const query=search.value.trim().toLocaleLowerCase('ru');
+   const value=search.value.trim(),query=value.toLocaleLowerCase('ru');
    list.replaceChildren();
    for(const payee of directory.payees){
-     if(!(payee.name+' '+payee.id).toLocaleLowerCase('ru').includes(query))continue;
-     const button=add(add(list,'li',''),'button',payee.name+' · '+payee.id);button.type='button';
-     button.onclick=async()=>{
-       if(historyUI.id!==chatId || !line.isConnected || sending.has(historyUI.thread) || navigating)return;
-       const message='Выбираю получателя: '+payee.name+' ('+payee.id+')';
-       await submitChat(message,{listId:directory.listId,id:payee.id},chatId);
-     };
+     if(!(payerLabel(payee)+' '+payee.id).toLocaleLowerCase('ru').includes(query))continue;
+     const button=add(add(list,'li',''),'button',payerLabel(payee)+' · '+payee.id);button.type='button';
+     button.onclick=()=>select(payee);
    }
+   create.hidden=directory.payees.some(payee=>samePayer(value,payee) || payee.id===value);
    empty.textContent=list.childElementCount?'':query?'Совпадений нет.':'В справочнике пока нет получателей.';
  }
+ create.onclick=()=>{
+   if(!current())return;
+   results.hidden=true;
+   openCounterpartyEditor(section,{value:search.value.trim(),current,saveLabel:'Сохранить и выбрать',
+     save:(name,requestId)=>post({action:'createCounterparty',purpose:'payee',listId:directory.listId,chatId,name,requestId,confirmed:true}),
+     onSaved:({payee})=>select(payee),
+     onCancel:()=>{results.hidden=false;search.focus()}
+   });
+ };
  search.oninput=filter;
  search.onkeydown=event=>{if(event.key==='ArrowDown'){event.preventDefault();list.querySelector('button')?.focus()}};
  filter();
@@ -416,12 +432,13 @@ async function submitChat(message,selection,sourceChat,payerQuestionId){
  add(log,'article',message).className='mine';
  const line=add(log,'article','Помощник готовит ответ…');line.className='waiting';line.setAttribute('role','status');scroll();
  const nodes=[...log.children];
- let chatId;
+ let chatId,followReply=false;
  try{
    chatId=await historyUI.ensure(thread);
    historyUI.track(thread,nodes);
    const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{}),...(payerQuestionId?{payerQuestionId}:{})});
    if(line.isConnected){
+     followReply=nearChatEnd();
      if(d.source==='system')serviceNotice(line,d.error,d.actionLog,d.workspaceReview);
      else{renderAssistantAnswer(line,d.message,d.actionLog,d.workspaceReview);line.className='answer'}
      log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
@@ -445,12 +462,16 @@ async function submitChat(message,selection,sourceChat,payerQuestionId){
      historyUI.failed(chatId,warning);
    }
  }catch(error){
+   followReply=nearChatEnd();
    serviceNotice(line,error.message,error.actionLog);
    if(!error.historySaved)historyUI.failed(chatId,error.message);
    if(!selection && line.isConnected && historyUI.thread===thread && !input.value)input.value=message;
  }finally{
    sending.delete(thread);historyUI.finished(chatId);updateComposer();
-   if(line.isConnected && !log.hidden){scroll();if(!document.querySelector('dialog[open]') && document.activeElement===document.body)input.focus()}
+   if(line.isConnected && !log.hidden && followReply){
+     scroll();
+     if(!document.querySelector('dialog[open]') && document.activeElement===document.body)input.focus({preventScroll:true});
+   }
  }
 }
 document.querySelector('[data-batch-example]').onclick=async event=>{
@@ -467,7 +488,8 @@ document.querySelector('[data-batch-example]').onclick=async event=>{
  }catch(error){notifyError(error.message)}
  finally{button.disabled=false}
 };
-document.querySelectorAll('#intro nav button:not([data-batch-example])').forEach(b=>b.onclick=()=>{input.value=b.textContent;form.requestSubmit()});
+document.querySelector('[data-document-start]').onclick=()=>openSection('documents',{kind:'newDocument'});
+document.querySelectorAll('#intro nav button:not([data-batch-example],[data-document-start])').forEach(b=>b.onclick=()=>{input.value=b.textContent;form.requestSubmit()});
 
 document.querySelector('#incoming').onclick=event=>prepareIncoming(event.currentTarget);
 function prepareIncoming(trigger,reviewTicket){

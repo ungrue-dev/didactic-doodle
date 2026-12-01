@@ -123,3 +123,33 @@ test('ambiguous dates and amounts give the model and its fallback the same human
   assert.match(clarificationQuestion(usd),/положительную сумму в USD/u);
   assert.ok(inaccurateClarification('Введите положительную сумму в рублях.',usd));
 });
+
+test('payer identifiers in the menu and chat never change the quoted amount',()=>{
+  const text='Создай обещание на 100 BYN 12 декабря';
+  for(const [input,unp] of [['001234567','001234567'],['УНП AB1234567','AB1234567'],['унп №ab1234567','AB1234567']]){
+    const name='УНП '+unp;
+    for(const reply of [input,'Плательщик: '+input]){
+      assert.deepEqual(evidence([text,reply],today).terms,{...full,payer:name});
+    }
+    assert.deepEqual(evidence([text+' от УНП '+unp],today).terms,{...full,payer:name});
+  }
+  for(const reply of ['Плательщик: УНП 1234','Плательщик: УНП АВ1234567','УНП ABC1234','УНП 1234 или УНП 5678']){
+    const result=evidence([text,reply],today);
+    assert.deepEqual(result.terms,{amountMinor:10000,date:'12 декабря',currency:'BYN'});
+    assert.equal(result.complete,false);
+  }
+  assert.equal(evidence(['ООО «УНП 123456789» обещало 100 BYN завтра'],today).terms.payer,'ООО «УНП 123456789»');
+});
+
+
+test('the official plan terminology works in isolation, fully specified declarations and read-only questions',()=>{
+  const base=promiseEvidence(['Новое план-поступление']);
+  assert(base && !base.complete && base.missing.includes('payer'));
+  for(const cmd of ['Добавь план-поступление','Создай план-поступление','Новое план-поступление']){
+    const result=promiseEvidence([cmd+' от клиента Мост: 18 BYN завтра'],'2026-12-01');
+    assert(result.complete);
+    assert.deepEqual(result.terms,{payer:'Мост',amountMinor:1800,currency:'BYN',date:'завтра'});
+  }
+  assert.equal(promiseEvidence(['Покажи список план-поступлений']),null);
+  assert.equal(promiseEvidence(['Не добавляй план-поступление']),null);
+});

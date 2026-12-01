@@ -63,7 +63,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(68, 95, 82)" stroke-width="1.6px" stroke-opacity="1" stroke-dasharray="none" stroke-dashoffset="0px" stroke-linecap="round" stroke-linejoin="round" vector-effect="none" font-family="Onest, system-ui, sans-serif" font-size="14px" font-weight="400" text-anchor="start" dominant-baseline="auto" letter-spacing="normal" opacity="1" color="rgb(68, 95, 82)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="24" y="231.67" width="17" height="17" id="svg-22">
                 <path d="M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4" fill="none" fill-opacity="1" stroke="rgb(68, 95, 82)" stroke-width="1.6px" stroke-opacity="1" stroke-dasharray="none" stroke-dashoffset="0px" stroke-linecap="round" stroke-linejoin="round" vector-effect="none" font-family="Onest, system-ui, sans-serif" font-size="14px" font-weight="400" text-anchor="start" dominant-baseline="auto" letter-spacing="normal" opacity="1" color="rgb(68, 95, 82)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
               </svg>
-              <text id="Обещания-23" x="51" y="244.38" fill="#445f52" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="69.78" lengthAdjust="spacingAndGlyphs">Обещания</text>
+              <text id="План-поступления-23" x="51" y="244.38" fill="#445f52" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" lengthAdjust="spacingAndGlyphs">План-поступления</text>
             </g>
             <g id="button-24">
               <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(68, 95, 82)" stroke-width="1.6px" stroke-opacity="1" stroke-dasharray="none" stroke-dashoffset="0px" stroke-linecap="round" stroke-linejoin="round" vector-effect="none" font-family="Onest, system-ui, sans-serif" font-size="14px" font-weight="400" text-anchor="start" dominant-baseline="auto" letter-spacing="normal" opacity="1" color="rgb(68, 95, 82)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="24" y="269.27" width="17" height="17" id="svg-25">
@@ -510,7 +510,7 @@
               </g>
               <g id="button-230">
                 <rect x="1053.47" y="567.31" width="332.48" height="43.0" rx="8.5" fill="#fafcfb" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
-                <text id="Какие-поступления-мне-обещали-231" x="1061.97" y="593.72" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="230.33" lengthAdjust="spacingAndGlyphs">Какие поступления мне обещали?</text>
+                <text id="Покажи-список-план-поступлений-231" x="1061.97" y="593.72" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" lengthAdjust="spacingAndGlyphs">Покажи список план-поступлений</text>
               </g>
               <g id="button-232">
                 <rect x="1053.47" y="615.31" width="332.48" height="43.0" rx="8.5" fill="#fafcfb" fill-opacity="1" stroke="#dce5df" stroke-width="1" />

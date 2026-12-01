@@ -2,19 +2,19 @@ import assert from 'node:assert/strict';
 
 const floorRequest='Установи порог остатка 500 BYN на основном счёте.';
 const incomeRequest='Открой окно создания учебного поступления.';
-const documentRequest='Открой акт для просмотра и подписи.';
+const documentRequest='Открой смету на печать каталога для просмотра и подписи.';
 const badDocumentRequest='Открой документ с номером missing-doc.';
 const requests=new Map([
   [floorRequest,['prepareBalanceFloor',{accountId:'main',currency:'BYN',floorMinor:50000}]],
   [incomeRequest,['reviewDestination',{kind:'incoming'}]],
-  [documentRequest,['reviewDestination',{kind:'document',id:'act'}]],
+  [documentRequest,['reviewDestination',{kind:'document',id:'estimate'}]],
   [badDocumentRequest,['reviewDestination',{kind:'document',id:'missing-doc'}]],
 ]);
 
 export function assistantActionModel(url,messages){
   if(!new URL(url).pathname.endsWith('/chat/completions') || !messages)return;
   const text=messages.findLast(m=>m.role==='user')?.content;
-  const promise=/^Отмени обещание ([\w-]+)$/.exec(text||'');
+  const promise=/^Отмени план-поступление ([\w-]+)$/.exec(text||'');
   const reserveChart=/^Открой график резервного счёта на (\d{4}-\d{2}-\d{2})\.$/.exec(text||'');
   let entry=requests.get(text);
   if(promise)entry=['preparePromiseReview',{mode:'cancel',id:promise[1]}];
@@ -96,17 +96,19 @@ export async function checkAssistantActions({evaluate,waitFor,view,press,api,key
   await waitFor(element('#income-notice')+'.hidden');
 
 
-  const originalDoc=(await api({action:'readDocument',id:'act'})).document;
+  const originalDoc=(await api({action:'readDocument',id:'estimate'})).document;
   last=await ask(documentRequest);await openReview(last);
   const documentDialog='dialog.business-document[open]';await waitFor(element(documentDialog));
   assert((await evaluate(element(documentDialog)+'.innerText')).includes(originalDoc.title));
   await key('Escape','Escape');await waitFor('!'+element(documentDialog));
-  assert.deepEqual((await api({action:'readDocument',id:'act'})).document,originalDoc);
+  assert.deepEqual((await api({action:'readDocument',id:'estimate'})).document,originalDoc);
 
   await view('chat');
   const records=async()=> (await api({action:'listPromises'})).records;
   const promise=(await records()).find(row=>['open','overdue'].includes(row.status));assert(promise);
-  last=await ask('Отмени обещание '+promise.id);await openReview(last);
+  last=await ask('Отмени план-поступление '+promise.id);
+  assert.equal(await evaluate(last+`.querySelector('${card} ${button}').textContent`),'Проверить план-поступление');
+  await openReview(last);
   const cancelPromise="[...document.querySelectorAll('#activity button')].find(b=>b.textContent==='Подтвердить отмену')";
   await waitFor('Boolean('+cancelPromise+')');
   assert.deepEqual((await records()).find(row=>row.id===promise.id),promise);

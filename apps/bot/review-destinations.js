@@ -230,10 +230,25 @@ async function recordDestination(kind,args,raw,bankGet){
 
 const directiveOf=message=>normalize(message.replace(/«[^»]*»|"[^"]*"|„[^“]*“|“[^”]*”/gu,' '));
 
+function documentOperation(message){
+  const text=directiveOf(message).replace(/^(?:(?:пожалуйста|да|давай|теперь|тогда) )+/u,'');
+  if(/(?:^| )(?:платеж|платежи|перевод|деньги|(?:обещание|план-поступление)|черновик|\d+(?:[.,]\d+)? (?:byn|usd|рубл[а-я]*|доллар[а-я]*))(?= |$)/u.test(text))return;
+  if(disallowed.test(text) || /(?:^| )не (?:отправ|отмен|отзыв|отзов|подпис)/u.test(text))return;
+  if(/^(?:подпиши(?:те)? (?:его |ее )?и отправь(?:те)?|подписать и отправить)(?: |$)/u.test(text))return 'signAndSend';
+  if(/^(?:отправь(?:те)?|отправить)(?: |$)/u.test(text))return 'send';
+  if(/^(?:отмени(?:те)?|отменить|отзови(?:те)?|отозвать)(?: |$)/u.test(text))return 'cancel';
+}
+const namedDocument=message=>subjects.document.test(normalize(message)) || requestedDocumentNumbers(message).length>0;
+const explicitDocumentOperation=message=>documentOperation(message) && namedDocument(message);
+export function requiresDocumentContext(message){
+  return Boolean(documentOperation(message) && !namedDocument(message));
+}
+
 // Only explicit requests for a UI action constrain model tool choice. Reading
 // document contents or explaining what a chart shows remains a data question.
 export function requestedDestinationKind(message){
   const text=directiveOf(message);
+  if(explicitDocumentOperation(message))return 'document';
   if(!direct.test(text) || disallowed.test(text) ||
     /(?:^| )(?:что|сколько|какой|какая|какие|почему|объясни|назови|перечисли|номер договора|содержимое|содержание)(?: |$)/u.test(text))return;
   const navigate=/(?:^| )(?:откро(?:й|йте)|открыть|перейди(?:те)?|подпиши(?:те)?|подписать|запусти(?:те)?|смоделируй(?:те)?|на подпись|для подписания|форму|диалог)(?: |$)/u;
@@ -245,6 +260,7 @@ export function requestedDestinationKind(message){
 // new explicit request to open/sign the previously read document.
 export function refersToReadDocument(message){
   const text=directiveOf(message);
+  if(documentOperation(message) && /(?:^| )(?:его|ее|этот документ|этот акт|эту смету|эту накладную)(?: (?:за меня|пожалуйста|уже|прямо|тут|здесь|в чате))*$/u.test(text))return true;
   return /^(?:(?:да|пожалуйста|тогда|теперь|давай) )*(?:подпиши(?:те)?|откро(?:й|йте)|дай(?:те)?)(?: мне)? (?:(?:этот|тот|данный|прочитанный|последний прочитанный) (?:документ|акт|договор)|его|(?:эту|прочитанную) (?:смету|накладную)|ее)(?: (?:на подпись|для подписания|для подписи|за меня|пожалуйста|уже|прямо|тут|здесь|в чате))*$/u.test(text);
 }
 
@@ -269,15 +285,24 @@ async function currentDocument(args,text,bankGet,evidence){
   return offer;
 }
 
-export async function prepareDestinationProposal(name,args,userMessage,bankGet,priorChoice){
+async function selectDestination(name,args,userMessage,bankGet,priorChoice){
   validateDestinationTool(name,args);
   if(args.kind==='document' && refersToReadDocument(userMessage))return currentDocument(args,userMessage,bankGet,priorChoice);
   if(isDestinationChoiceReply(userMessage,priorChoice))return resolveChoice(args,userMessage,bankGet,priorChoice);
   const text=normalize(userMessage.replace(/[‐‑–—]/gu,'-'));
   const directive=directiveOf(userMessage);
-  if(!direct.test(directive) || disallowed.test(directive) || !(subjects[args.kind].test(text) || args.kind==='document' && requestedDocumentNumbers(userMessage).length))
+  if(!(direct.test(directive) || args.kind==='document' && explicitDocumentOperation(userMessage)) || disallowed.test(directive) || !(subjects[args.kind].test(text) || args.kind==='document' && requestedDocumentNumbers(userMessage).length))
     return generic('needs_explicit_request','ask_to_open_the_bank_screen');
   if(args.kind==='incoming')return review({kind:'incoming',label:labels.incoming});
   if(args.kind==='cashflow')return chart(args,text,userMessage,bankGet);
   return recordDestination(args.kind,args,userMessage,bankGet);
+}
+
+export async function prepareDestinationProposal(name,args,userMessage,bankGet,priorChoice){
+  const result=await selectDestination(name,args,userMessage,bankGet,priorChoice);
+  const previousMode=isDestinationChoiceReply(userMessage,priorChoice) && ['send','signAndSend','cancel'].includes(priorChoice.mode)?priorChoice.mode:undefined;
+  const mode=args.kind==='document' && (documentOperation(userMessage) || previousMode);
+  if(mode && result.status==='clarify' && result.choices)result.mode=mode;
+  if(mode && result.preview?.kind==='document')result.preview={...result.preview,mode};
+  return result;
 }

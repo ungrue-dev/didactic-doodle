@@ -1,11 +1,9 @@
 import {createHash, randomUUID} from 'node:crypto'
 
 const templates = [
-  {id:'act', number:'АКТ-017', date:'2026-03-16', title:'Акт оказанных услуг',
-    body:(customer, partner)=>`Исполнитель — ${customer}. Заказчик — ${partner}.\n\nИсполнитель подготовил шесть макетов страниц каталога мебели. Стоимость услуг — 480 BYN. Заказчик получил макеты в формате PDF. Объём и состав материалов соответствуют заданию.`},
-  {id:'estimate', number:'СМ-008', date:'2026-03-18', title:'Смета на печать каталога',
+  {id:'estimate', partnerId:'p1', number:'СМ-008', date:'2026-03-18', title:'Смета на печать каталога',
     body:(customer, partner)=>`Заказчик — ${customer}. Исполнитель — ${partner}.\n\nПодготовка печатных форм — 50 BYN. Тираж из 200 экземпляров — 320 BYN. Доставка — 20 BYN. Итого — 390 BYN. Срок изготовления — семь рабочих дней после согласования цветопробы.`},
-  {id:'delivery', number:'НК-012', date:'2026-03-20', title:'Накладная на материалы',
+  {id:'delivery', partnerId:'p2', number:'НК-012', date:'2026-03-20', title:'Накладная на материалы',
     body:(customer, partner)=>`Поставщик — ${partner}. Получатель — ${customer}.\n\nБумага А3 — десять пачек по 18 BYN. Папки для образцов — двадцать штук по 1,50 BYN. Стоимость поставки — 210 BYN. Место приёмки — склад получателя.`}
 ]
 
@@ -54,20 +52,64 @@ function createDocument(row,body,approved,key){
   return {status:201,result:doc}
 }
 
+const reviewedStatuses = {
+  send: ['pending','signed'],
+  'sign-and-send': ['pending','signed'],
+  cancel: ['pending','signed','sent']
+}
+
+function actOnDocument(doc, action, body, approved, key, now, customer) {
+  if (body.revision !== doc.revision) fail(409,'document_revision_changed')
+  if (action === 'sign') {
+    approved('sign-document:'+doc.id+':'+doc.revision)
+    if (doc.receipt?.key === key) return
+    if (doc.status === 'signed') fail(409,'document_already_signed')
+    if (doc.status !== 'pending') fail(409,'document_status_changed')
+  } else {
+    if (!reviewedStatuses[action].includes(body.expectedStatus)) fail(400,'invalid_expected_status')
+    approved(action+'-document:'+doc.id+':'+doc.revision+':'+body.expectedStatus)
+    const previous = action === 'cancel' ? doc.cancelReceipt : doc.sendReceipt
+    if (previous?.key === key) return
+    if (body.expectedStatus !== doc.status) fail(409,'document_status_changed')
+  }
+
+  const at = new Date(now).toISOString()
+  const event = () => ({id:randomUUID(),key,documentId:doc.id,revision:doc.revision})
+  if (action === 'cancel') {
+    doc.cancelReceipt = {...event(),cancelledAt:at,cancelledBy:customer,previousStatus:doc.status,withdrawn:doc.status==='sent'}
+    doc.status = 'cancelled'
+    return
+  }
+  if ((action === 'sign' || action === 'sign-and-send') && doc.status === 'pending') {
+    doc.receipt = {...event(),signedAt:at,signer:customer}
+    doc.status = 'signed'
+  }
+  if (action !== 'sign') {
+    doc.sendReceipt = {...event(),sentAt:at,sender:customer,recipient:'Учебный банк',action}
+    doc.status = 'sent'
+  }
+}
+
 export function businessDocuments(row, method, id, action, body, approved, key, now) {
   const state = row.state
   if(method==='POST' && !id && !action)return createDocument(row,body,approved,key)
-  // The snapshot saved with a signature remains authoritative when templates change.
-  const documents = templates.map(({body:render,...template}, i) => {
+  // A reviewed template snapshot stays authoritative, including signatures from older sessions.
+  const documents = templates.map(({body:render,partnerId,...template}) => {
     const saved = state.signedDocuments?.[template.id]
     if (saved) return saved
-    const body = render(state.customer, state.payees[i].name)
+    const body = render(state.customer, state.payees.find(payee=>payee.id===partnerId).name)
     const revision = sha256(JSON.stringify([row.id,template.id,template.title,template.date,template.number,body]))
     return {...template,body,revision,status:'pending'}
   })
   documents.push(...Object.values(state.createdDocuments??{}))
   if (method === 'GET' && !id && !action) {
-    return {status:200,result:{documents:documents.map(({id,title,number,date,status,attachment})=>({id,title,number,date,status,...(attachment?{attachment}:{})}))}}
+    const summaries = documents.map(({id,title,number,date,status,attachment,cancelReceipt}) => {
+      const summary = {id,title,number,date,status}
+      if (attachment) summary.attachment = attachment
+      if (cancelReceipt?.withdrawn) summary.withdrawn = true
+      return summary
+    })
+    return {status:200,result:{documents:summaries}}
   }
   const doc = documents.find(d=>d.id === id)
   if (!doc) fail(404,'document_missing')
@@ -78,19 +120,11 @@ export function businessDocuments(row, method, id, action, body, approved, key, 
     return {status:200,result:{...doc.attachment,contentBase64:Buffer.from(bytes).toString('base64')}}
   }
   if (method === 'GET' && !action) return {status:200,result:doc}
-  if (method !== 'POST' || action !== 'sign') fail(404,'route_missing')
-  if (body.revision !== doc.revision) fail(409,'document_revision_changed')
-  approved('sign-document:'+doc.id+':'+doc.revision)
-  if (doc.status === 'signed') {
-    if (doc.receipt.key !== key) fail(409,'document_already_signed')
-    return {status:200,result:doc}
-  }
-  const receipt = {id:randomUUID(),key,documentId:doc.id,revision:doc.revision,signedAt:new Date(now).toISOString(),signer:state.customer}
-  const signed = {...doc,status:'signed',receipt}
-  if(id.startsWith('doc-'))Object.assign(doc,signed)
-  else{
+  if (method !== 'POST' || (action !== 'sign' && !Object.hasOwn(reviewedStatuses,action))) fail(404,'route_missing')
+  actOnDocument(doc,action,body,approved,key,now,state.customer)
+  if (!id.startsWith('doc-')) {
     state.signedDocuments ??= {}
-    state.signedDocuments[id] = signed
+    state.signedDocuments[id] = doc
   }
-  return {status:200,result:signed}
+  return {status:200,result:doc}
 }

@@ -34,24 +34,26 @@ const array=items=>({type:'array',items})
 const nullableId={type:['string','null']}
 const unassignedFlow=object({currency:str,expectedIncomingMinor:{type:'integer'},days:array(object({date,expectedIncomingMinor:{type:'integer'}}))})
 paths['/v1/monthly-cashflow']={get:{summary:'Read actual and projected daily cash flow per open account for the current Minsk month',
- description:'Amounts are minor units. Each account includes its own posted transactions, estimated expenses and assigned promises. Unassigned promises are reported by currency and date; compatibility currency projections include them once.',
+ description:'Amounts are minor units. Each account includes its own posted transactions, estimated expenses and assigned planned inflows. Unassigned planned inflows are reported by currency and date; compatibility currency projections include them once.',
  responses:{200:{description:'Every local calendar day, including today in both the actual and projected series.',content:{'application/json':{schema:object({month:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}$'},start:date,endInclusive:date,today:date,zone:{const:'Europe/Minsk'},method:str,accounts:array(cashflowAccount),unassigned:array(unassignedFlow),currencies:array(cashflowCurrency)})}}},401:{description:'Session credential required'}}}}
 const inflows=object({currency:str,actualMinor:{type:'integer'},promisedMinor:{type:'integer'},totalMinor:{type:'integer'}})
 const period=object({kind:{enum:['week','month']},start:date,endInclusive:date,accounts:array(object({accountId:str,accountName:str,...inflows.properties})),
  unassigned:array(object({currency:str,promisedMinor:{type:'integer'}})),currencies:array(inflows)})
 const promiseRecord=object({id:str,payer:str,dueDate:date,amountMinor:amount,currency:str,accountId:nullableId,version:{type:'integer'},status:{enum:['open','matched','overdue','cancelled']}})
 promiseRecord.properties.transactionId=str
-paths['/v1/promise-payers']={get:{summary:'Suggest payer names saved by this session, previously received in posted income or used in recorded promises',responses:{200:{description:'Known payer names',content:{'application/json':{schema:object({payers:{type:'array',items:object({name:str})}})}}}}}}
+const payerInfo=object({name:str})
+payerInfo.properties.unp={type:'string',pattern:'^(?:[0-9]{9}|[A-Z]{2}[0-9]{7})$'}
+paths['/v1/promise-payers']={get:{summary:'Suggest payer names saved by this session, previously received in posted income or used in recorded planned inflows',responses:{200:{description:'Known payer names',content:{'application/json':{schema:object({payers:{type:'array',items:payerInfo}})}}}}}}
 paths['/v1/promises']??={}
-paths['/v1/promises'].get={summary:'Read promises and calendar week/month income totals from this session',
- description:'Per-account totals include posted income and outstanding assigned promises. Unallocated promises are shown separately. Legacy currency totals include unallocated promises.',
+paths['/v1/promises'].get={summary:'Read planned inflows and calendar week/month income totals from this session',
+ description:'Per-account totals include posted income and outstanding assigned planned inflows. Unallocated planned inflows are shown separately. Legacy currency totals include unallocated planned inflows.',
  responses:{200:{description:'Per-account cash receipts in minor units; both period endpoints are inclusive.',content:{'application/json':{schema:object({today:date,zone:{const:'Europe/Minsk'},records:array(promiseRecord),periods:array(period),incoming:array(object({id:str,at:{type:'string',format:'date-time'},accountId:nullableId,currency:str,amountMinor:amount}))})}}}}}
 const promiseTerms=object({payer:str,amountMinor:amount,currency:{enum:['BYN','USD']},date:{type:'string',format:'date'}})
-const promiseAccount={type:['string','null'],enum:['main','reserve','usd',null],description:'Target open account in the promise currency. Null explicitly leaves the promise unassigned.'}
+const promiseAccount={type:['string','null'],enum:['main','reserve','usd',null],description:'Target open account in the planned inflow currency. Null explicitly leaves the inflow unassigned.'}
 promiseTerms.properties.accountId=promiseAccount
 paths['/v1/promise-reviews']={get:{summary:'Resolve a proposed due date to a fixed Minsk calendar date without saving a record',parameters:[{name:'date',in:'query',required:true,schema:str}],responses:{200:{description:'ISO date or null when invalid'}}}}
 for(const decision of ['accept','decline']){
- paths['/v1/promise-reviews/{id}/'+decision]={post:{summary:'Explicit human decision on reviewed immutable promise terms',
+ paths['/v1/promise-reviews/{id}/'+decision]={post:{summary:'Explicit human decision on reviewed immutable planned inflow terms',
   parameters:[{name:'id',in:'path',required:true,schema:{type:'string',format:'uuid'}},{name:'Idempotency-Key',in:'header',required:true,schema:str}],
   requestBody:{required:true,content:{'application/json':{schema:object({terms:promiseTerms,approval:approval.properties.approval})}}},
   responses:{200:{description:'Decision saved or replayed'},403:{description:'Human approval required'},409:{description:'Another decision was already recorded'}}}}
@@ -62,12 +64,12 @@ function promiseWrite(shape,summary){
 }
 const writePromiseFields={...promiseTerms.properties,date:{type:'string',description:'ISO or supported relative Minsk date'}}
 const promiseCreate={...object({...writePromiseFields,requestId:{type:'string',format:'uuid'}}),required:[...promiseTerms.required,'requestId']}
-paths['/v1/promises'].post=promiseWrite(promiseCreate,'Register a promise with optional account assignment')
-paths['/v1/promises'].post.responses[201]={description:'Promise created'}
+paths['/v1/promises'].post=promiseWrite(promiseCreate,'Register a planned inflow with optional account assignment')
+paths['/v1/promises'].post.responses[201]={description:'Planned inflow created'}
 for(const [action,shape,summary] of [
  ['edit',{...object({...writePromiseFields,version:{type:'integer'}}),required:[...promiseTerms.required,'version']},'Edit terms; omitted accountId preserves the previous assignment'],
  ['match',{...object({version:{type:'integer'},transactionId:str,accountId:promiseAccount}),required:['version','transactionId']},'Match one booked income with the same currency, amount and any explicit account'],
- ['cancel',object({version:{type:'integer'}}),'Cancel an outstanding promise']
+ ['cancel',object({version:{type:'integer'}}),'Cancel an outstanding planned inflow']
 ]){
  paths['/v1/promises/{id}/'+action]={post:{...promiseWrite(shape,summary),parameters:[{name:'id',in:'path',required:true,schema:{type:'string',format:'uuid'}}]}}
 }
@@ -82,7 +84,7 @@ paths['/v1/drafts'].post.parameters.push({name:'X-Check-Draft-Funds',in:'header'
  description:'For a new draft require current available balance to cover the amount and fee. No funds are reserved. An idempotent replay retrieves the original draft.'})
 paths['/v1/drafts'].post.description='A pending draft may include balanceWarning with currency, feeMinor, projectedMinor and floorMinor when strictly below the threshold. Replacement and draft reads use the same calculation.'
 const documentPath = {name:'id',in:'path',required:true,schema:str}
-paths['/v1/documents']={get:{summary:'List business documents for the authenticated session',responses:{200:{description:'Document summaries and signing status'}}}}
+paths['/v1/documents']={get:{summary:'List business documents for the authenticated session',description:'New sessions start with the catalogue print estimate (estimate) and materials delivery note (delivery). User-created documents also appear here.',responses:{200:{description:'Document summaries with status pending, signed, sent or cancelled. A withdrawal after dispatch also includes withdrawn: true.'}}}}
 const pdfUpload=object({name:{type:'string',minLength:1,maxLength:120},contentBase64:{type:'string',contentEncoding:'base64',contentMediaType:'application/pdf',maxLength:2796204}})
 const newDocument=object({title:{type:'string',minLength:1,maxLength:160},number:{type:'string',minLength:1,maxLength:80},date,body:{type:'string',maxLength:10000},...approval.properties})
 newDocument.properties.attachment=pdfUpload
@@ -96,19 +98,34 @@ paths['/v1/documents'].post={
   400:{description:'Invalid document fields or PDF'},403:{description:'Session proposal credential and human approval required'},
   409:{description:'Idempotency conflict or session quota'},413:{description:'Upload too large'}}
 }
-paths['/v1/documents/{id}']={get:{summary:'Read a business document and its revision or existing signature receipt',parameters:[documentPath],responses:{200:{description:'Full reviewed document'}}}}
+paths['/v1/documents/{id}']={get:{summary:'Read a business document, its revision and any signature, dispatch and cancellation receipts',parameters:[documentPath],responses:{200:{description:'Full reviewed document'}}}}
 paths['/v1/documents/{id}/attachment']={get:{
  summary:'Download the original PDF of a document in the authenticated session',parameters:[documentPath],
  responses:{200:{description:'Attachment with a digest of its original bytes',content:{'application/json':{schema:object({...pdfUpload.properties,contentType:{const:'application/pdf'},size:{type:'integer',maximum:2097152},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}})}}},
   404:{description:'Document or attachment not found in this session'}}
 }}
 paths['/v1/documents/{id}/sign']={post:{summary:'Sign the displayed revision using a human approval and proposal bearer',parameters:[documentPath,{name:'Idempotency-Key',in:'header',required:true,schema:str}],requestBody:{required:true,content:{'application/json':{schema:object({revision:str,approval:approval.properties.approval})}}},responses:{200:{description:'Signed snapshot and durable receipt'},403:{description:'Missing approval for this revision'},409:{description:'Version or signature conflict'}}}}
+for (const [action,summary,statuses] of [
+ ['send','Send the document to the demo bank queue',['pending','signed']],
+ ['sign-and-send','Sign and send in one transaction, retaining any existing signature',['pending','signed']],
+ ['cancel','Cancel the document and withdraw it if queued',['pending','signed','sent']]
+]) {
+ paths['/v1/documents/{id}/'+action]={post:{
+  summary,
+  description:'Requires the proposal bearer and a human HMAC approval for '+action+'-document:{id}:{revision}:{expectedStatus}. The displayed status and revision must still match. Replaying a successful request with its original key and valid approval returns the current document.',
+  parameters:[documentPath,{name:'Idempotency-Key',in:'header',required:true,schema:{type:'string',pattern:'^[A-Za-z0-9_-]{8,100}$'}}],
+  requestBody:{required:true,content:{'application/json':{schema:object({revision:str,expectedStatus:{type:'string',enum:statuses},...approval.properties})}}},
+  responses:{200:{description:'Full document with current status and durable facts: receipt (signature), sendReceipt (sentAt, sender, recipient and action), cancelReceipt (cancelledAt, cancelledBy, previousStatus and withdrawn). Each fact has its own id, documentId, revision and request key.'},
+   400:{description:'Invalid expected status or key'},403:{description:'Missing proposal credential or matching human approval'},
+   404:{description:'Document not found in this session'},409:{description:'Revision, reviewed status or idempotency key conflict'}}
+ }}
+}
 paths['/v1/promise-payers'].post={
- summary:'Save a named incoming counterparty in this bank session after human confirmation',
- description:'Approval target is promise-payer:create: followed by the lowercase hex SHA-256 digest of the submitted UTF-8 name. An equivalent saved name returns the original spelling. No payment details or promises are created.',
+ summary:'Save a counterparty by name or UNP, optionally also as a payment recipient, after a human decision',
+ description:'The default payer-only approval target uses promise-payer:create:. Setting purpose to payee requires payment-payee:create: and makes the saved recipient available in /v1/payees and /v1/drafts. Append the lowercase hex SHA-256 digest of the submitted UTF-8 name to either prefix. Equivalent names or identifiers return the saved identity. The name field accepts a name or UNP, optionally prefixed by УНП. This action creates no draft, payment or planned inflow.',
  parameters:[{name:'Idempotency-Key',in:'header',required:true,schema:{type:'string',pattern:'^[A-Za-z0-9_-]{8,100}$'}}],
- requestBody:{required:true,content:{'application/json':{schema:{...object({name:str,...approval.properties}),additionalProperties:false}}}},
- responses:{200:{description:'Saved counterparty, including idempotent and equivalent-name replays',content:{'application/json':{schema:object({payer:object({name:str})})}}},
-   400:{description:'Invalid name or missing idempotency key'},403:{description:'Proposal credential and explicit human approval required'},409:{description:'Key already used for a different action'}}
+ requestBody:{required:true,content:{'application/json':{schema:{...object({name:str,...approval.properties,purpose:{const:'payee'}}),required:['name','approval'],additionalProperties:false}}}},
+ responses:{200:{description:'Saved counterparty, including idempotent and equivalent-name replays',content:{'application/json':{schema:{...object({payer:payerInfo,payee:{...object({id:{type:'string',pattern:'^p[0-9]+$'},...payerInfo.properties}),required:['id','name']}}),required:['payer']}}}},
+   400:{description:'Invalid name, identifier or missing idempotency key'},403:{description:'Proposal credential and explicit human approval required'},409:{description:'Key already used for a different action'}}
 }
 writeFileSync('openapi.json',JSON.stringify({openapi:'3.1.0',info:{title:'Synthetic ИП bank',version:'1.0.0'},components:{securitySchemes:{bearer:{type:'http',scheme:'bearer'}}},security:[{bearer:[]}],paths},null,2)+'\n')

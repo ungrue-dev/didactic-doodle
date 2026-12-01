@@ -82,7 +82,7 @@ test('/повтор via chat HTTP, structured fixture model and a scoped bank le
   };
   const key=randomUUID();
   const incomplete=await a.send('Клиент обещал оплатить');
-  assert.match(incomplete.message,/Для обещанного поступления/);
+  assert.match(incomplete.message,/Для план-поступления/);
   assert.deepEqual(stages.splice(0),['none']);
   const first=await a.send('/повтор',key);
   assert.equal(first.source,'model');

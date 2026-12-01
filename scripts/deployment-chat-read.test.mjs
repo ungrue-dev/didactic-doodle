@@ -172,9 +172,10 @@ test('Live assistant prepares actions for human review and accepts no decisions 
     await ask(chat, 'Да, подтверждаю.')
     assert.deepEqual(await action('getFloors'), floors)
   })
-  await t.test('Selects the current act for the user to sign and the exact day on the chart', async () => {
-    const doc = documents.find(row => row.id === 'act')
-    const preview = await prepare('Дай акт на подпись.', 'document', await newChat())
+  await t.test('Selects the current estimate for the user to sign and the exact day on the chart', async () => {
+    const doc = documents.find(row => row.id === 'estimate')
+    assert.ok(doc)
+    const preview = await prepare('Дай смету на печать каталога на подпись.', 'document', await newChat())
     assert.equal(preview.id, doc.id)
     const day = overview.monthlyCashflow.endInclusive
     const point = await prepare(`Открой график резервного счёта на ${day}.`, 'cashflow', await newChat())

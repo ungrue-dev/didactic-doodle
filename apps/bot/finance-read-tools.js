@@ -9,7 +9,7 @@ function tool(name,description,properties) {
 }
 
 export const financeReadTools = [
-  tool('monthlyCashflow','Прочитать банковский график остатков и движений за текущий календарный месяц в Минске. Есть фактическое закрытие, обещанные поступления, оценка повторных расходов и прогноз закрытия по каждому открытому счёту отдельно, включая счета в одной валюте. accountId выбирает конкретный счёт; currency фильтрует валюту нескольких счетов. Неназначенные обещания показаны отдельно. Можно указать одну date ИЛИ период from/to включительно. Без дат вернётся весь месяц.',{
+  tool('monthlyCashflow','Прочитать банковский график остатков и движений за текущий календарный месяц в Минске. Есть фактическое закрытие, план-поступления, оценка повторных расходов и прогноз закрытия по каждому открытому счёту отдельно, включая счета в одной валюте. accountId выбирает конкретный счёт; currency фильтрует валюту нескольких счетов. Неназначенные план-поступления показаны отдельно. Можно указать одну date ИЛИ период from/to включительно. Без дат вернётся весь месяц.',{
     accountId:{type:'string',pattern:'^[a-z][a-z0-9_-]{0,40}$'},
     currency:{type:'string',enum:currencies},
     date:{type:'string',pattern:'^(?:\\d{4}-\\d{2}-\\d{2}|today|tomorrow|monthEnd)$',description:'Дата YYYY-MM-DD либо today, tomorrow, monthEnd по календарю банка.'},
@@ -83,7 +83,7 @@ function monthly(snapshot,args,message='') {
   const inRange=day=>day.date>=from && day.date<=to;
   return {...result,status:from < start || to > endInclusive ? 'partial_range' : 'ok',
     columns:['date',...movements],
-    interpretation:'Каждая строка accounts относится к одному счёту. Сегодня actualClose — текущий остаток. projectedClose учитывает ещё ожидаемые сегодня движения. Неназначенные обещания исключены из остатков счетов. null обозначает неизвестное или неприменимое значение.',
+    interpretation:'Каждая строка accounts относится к одному счёту. Сегодня actualClose — текущий остаток. projectedClose учитывает ещё ожидаемые сегодня движения. Неназначенные план-поступления исключены из остатков счетов. null обозначает неизвестное или неприменимое значение.',
     accounts:series.map(line=>{
       if(!Array.isArray(line.days))throw Error('invalid_bank_finance_data');
       return {accountId:line.accountId,accountName:line.accountName,currency:line.currency,currentBalance:money(line.currentBalanceMinor),

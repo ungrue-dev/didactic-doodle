@@ -1,3 +1,4 @@
+import {identityLabel,invalidUnp,payerLabel,samePayer,unpError} from './counterparty-identity.js';
 const fold=value=>value.trim().toLocaleLowerCase('ru').replace(/ё/gu,'е');
 function append(parent,tag,text){
   const node=document.createElement(tag);
@@ -6,34 +7,66 @@ function append(parent,tag,text){
   return node;
 }
 
-function directoryChoices(section,directory,button,selectName,writeName){
-  const names=directory.source==='bank' && Array.isArray(directory.payers)
-    ? directory.payers.map(payer=>payer?.name).filter(name=>typeof name==='string' && name.trim()):[];
-  if(names.length){
-    const label=append(section,'label','Поиск плательщика');
-    const search=append(label,'input');search.type='search';search.placeholder='Имя или название';search.autocomplete='off';
-    const list=append(section,'ul');
-    const status=append(section,'p');status.setAttribute('role','status');
-    let expanded=directory.requested===true;
-    const more=button(section,'Показать всех плательщиков ('+names.length+')',()=>{expanded=true;filter();search.focus()});
-    function filter(){
-      const query=fold(search.value);
-      const matches=names.filter(name=>fold(name).includes(query));
-      const visible=query||expanded?matches:matches.slice(0,3);
-      list.replaceChildren();
-      for(const name of visible)button(append(list,'li'),name,()=>selectName(name));
-      more.hidden=visible.length===matches.length;
-      status.textContent=matches.length?'':'Совпадений нет.';
+// The editor only saves a directory entry. The caller chooses how to use that entry.
+export function openCounterpartyEditor(container,{value='',saveLabel,save,onSaved,onCancel,current=()=>true,focus=true}){
+  const editor=append(container,'div');editor.className='payer-editor';
+  const label=append(editor,'label',identityLabel);
+  const input=append(label,'input');input.maxLength=80;input.required=true;input.autocomplete='off';input.value=value;
+  const notice=append(editor,'p');notice.setAttribute('role','status');
+  const submit=append(editor,'button',saveLabel);submit.type='button';
+  const cancel=append(editor,'button','Отменить');cancel.type='button';
+  let previous,requestId,saving=false;
+  input.oninput=()=>input.setCustomValidity('');
+  input.onkeydown=event=>{if(event.key==='Enter' && !event.isComposing){event.preventDefault();submit.click()}};
+  submit.onclick=async()=>{
+    if(saving || !current())return;
+    const name=input.value.trim();
+    if(!name || invalidUnp(name)){input.setCustomValidity(unpError);input.reportValidity();return}
+    if(previous!==name){previous=name;requestId=crypto.randomUUID()}
+    saving=true;input.disabled=submit.disabled=cancel.disabled=true;notice.textContent='Сохраняю…';
+    try{
+      const data=await save(name,requestId);
+      if(editor.isConnected && current())await onSaved(data,notice);
+    }catch(error){
+      if(editor.isConnected)notice.textContent=error.message||'Не удалось сохранить контрагента.';
+    }finally{
+      saving=false;input.disabled=submit.disabled=cancel.disabled=false;
     }
-    search.oninput=filter;
-    search.onkeydown=event=>{
-      if(event.key==='ArrowDown' && list.firstElementChild){event.preventDefault();list.querySelector('button').focus()}
-    };
-    filter();
-  }else{
-    append(section,'p',directory.source==='bank'?'В списке пока нет плательщиков.':'Не удалось загрузить список плательщиков.');
+  };
+  cancel.onclick=()=>{if(!saving && current()){editor.remove();onCancel()}};
+  if(focus)input.focus();
+  return editor;
+}
+
+function directoryChoices(container,directory,button,selectName,writeName,create){
+  const payers=directory.source==='bank' && Array.isArray(directory.payers)
+    ? directory.payers.filter(payer=>typeof payer?.name==='string' && payer.name.trim()):[];
+  const label=append(container,'label',identityLabel);
+  const search=append(label,'input');search.type='search';search.placeholder=identityLabel;search.autocomplete='off';search.maxLength=80;
+  const list=append(container,'ul');
+  const status=append(container,'p');status.setAttribute('role','status');
+  let expanded=directory.requested===true;
+  const more=button(container,'Показать всех плательщиков ('+payers.length+')',()=>{expanded=true;filter();search.focus()});
+  const newPayer=button(container,'Новый контрагент',()=>create(search.value.trim()));
+  button(container,'Ввести вручную',writeName);
+  function filter(){
+    const query=fold(search.value);
+    const matches=payers.filter(payer=>fold(payerLabel(payer)).includes(query));
+    const visible=query||expanded?matches:matches.slice(0,3);
+    list.replaceChildren();
+    for(const payer of visible)button(append(list,'li'),payerLabel(payer),()=>selectName(payer.name));
+    more.hidden=visible.length===matches.length;
+    newPayer.textContent=query?'Создать контрагента':'Новый контрагент';
+    newPayer.hidden=Boolean(query && payers.some(payer=>samePayer(search.value,payer)));
+    status.textContent=directory.source!=='bank'?'Не удалось загрузить список плательщиков.':
+      matches.length?'':query?'Совпадений нет.':'В списке пока нет плательщиков.';
   }
-  button(section,'Ввести другое имя',writeName);
+  search.oninput=filter;
+  search.onkeydown=event=>{
+    if(event.key==='ArrowDown' && list.firstElementChild){event.preventDefault();list.querySelector('button').focus()}
+  };
+  filter();
+  return search;
 }
 
 // A directory is an input aid for the current conversation. Picking a name
@@ -75,41 +108,27 @@ export function payerPicker({currentChat,busy,send,writeName,post}){
       return;
     }
     const selectName=name=>send('Плательщик: '+name,chatId,directory.questionId);
-    if(!standalone)directoryChoices(section,directory,button,selectName,writeName);
-    const newPayer=button(section,standalone?'Добавить контрагента':'Новый контрагент',()=>{
-      editor.hidden=false;newPayer.hidden=true;nameInput.focus();
-    });
-    const editor=append(section,'div');editor.className='payer-editor';editor.hidden=!formOpen;newPayer.hidden=Boolean(formOpen);
-    const label=append(editor,'label','Имя или название контрагента');
-    const nameInput=append(label,'input');nameInput.maxLength=80;nameInput.required=true;nameInput.autocomplete='off';
-    if(formOpen && typeof form.name==='string')nameInput.value=form.name;
-    nameInput.oninput=()=>nameInput.setCustomValidity('');
-    const notice=append(editor,'p');notice.setAttribute('role','status');
-    let submittedName,requestId,saving=false;
-    button(editor,standalone?'Сохранить контрагента':'Сохранить и выбрать',async()=>{
-      if(saving)return;
-      const name=nameInput.value.trim();
-      if(!name){nameInput.setCustomValidity('Введите имя или название.');nameInput.reportValidity();return}
-      if(submittedName!==name){submittedName=name;requestId=crypto.randomUUID()}
-      const controls=section.querySelectorAll('input,button');
-      saving=true;controls.forEach(control=>control.disabled=true);notice.textContent='Сохраняю…';
-      try{
-        const data=await post({action:'createCounterparty',name,requestId,confirmed:true});
-        const canonical=data.counterparty?.name;
-        if(typeof canonical!=='string' || !canonical.trim())throw Error('Не удалось получить имя сохранённого контрагента.');
-        if(!current())return;
-        if(!standalone){selectName(canonical);return}
-        section.replaceChildren(notice);
-        active=undefined;
-        notice.textContent='Контрагент '+canonical+' сохранён в справочнике.';
-        notice.tabIndex=-1;notice.focus({preventScroll:true});
-      }catch(error){
-        if(section.isConnected)notice.textContent=error.message||'Не удалось сохранить контрагента.';
-      }finally{
-        saving=false;controls.forEach(control=>control.disabled=false);
-      }
-    });
-    button(editor,'Отмена',()=>{editor.hidden=true;newPayer.hidden=false;notice.textContent='';newPayer.focus()});
+    const choices=append(section,'div');
+    let search,addButton;
+    function create(value,focus=true){
+      choices.hidden=true;
+      openCounterpartyEditor(section,{value,focus,current,
+        saveLabel:standalone?'Сохранить контрагента':'Сохранить и выбрать',
+        save:(name,requestId)=>post({action:'createCounterparty',name,requestId,confirmed:true}),
+        onSaved(data,notice){
+          const canonical=data.counterparty?.name;
+          if(typeof canonical!=='string' || !canonical.trim())throw Error('Не удалось получить имя сохранённого контрагента.');
+          if(!standalone){selectName(canonical);return}
+          section.replaceChildren(notice);active=undefined;
+          notice.textContent='Контрагент '+canonical+' сохранён в справочнике.';
+          notice.tabIndex=-1;notice.focus({preventScroll:true});
+        },
+        onCancel(){choices.hidden=false;(search??addButton).focus()}
+      });
+    }
+    if(standalone)addButton=button(choices,'Добавить контрагента',()=>create(form.name||''));
+    else search=directoryChoices(choices,directory,button,selectName,writeName,create);
+    if(formOpen)create(form.name||'',false);
   }
   return {show,clear,submitted};
 }
