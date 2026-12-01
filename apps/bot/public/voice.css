@@ -10,5 +10,5 @@
 .assistant-pane .voice-speak {width:34px;height:34px;margin-top:3px}
 .assistant-pane .voice-speak svg {width:16px;height:16px}
 .assistant-pane article audio {max-width:100%;display:block}
-.assistant-pane .voice-status {margin:5px 0 0;font-size:13px;color:var(--deep,#123a36);text-align:left}
+.assistant-pane .voice-status {margin:0 0 5px;font-size:13px;color:var(--deep,#123a36);text-align:left}
 @media(max-width:800px){.assistant-pane .voice-button{width:44px;height:44px}}

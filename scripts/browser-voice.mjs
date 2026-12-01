@@ -24,6 +24,7 @@ export async function checkVoice({view,press,waitFor,evaluate}){
         state.wav=Uint8Array.from(atob(job.data),c=>c.charCodeAt(0));
         return Response.json({text:'Проверь остаток'});
       }
+      await new Promise(resolve=>{state.releaseSpeech=resolve});
       return new Response(state.wav,{headers:{'Content-Type':'audio/wav'}});
     };
   })()`);
@@ -45,6 +46,11 @@ export async function checkVoice({view,press,waitFor,evaluate}){
     await waitFor('voiceCheck.jobs.some(j=>j.action==="speak")');
     assert.equal(await evaluate('voiceCheck.jobs.at(-1).text.includes("План на неделю")'),true);
     assert.equal(await evaluate('voiceCheck.jobs.at(-1).text.includes("Действия агента")'),false);
+    const micTop=()=>evaluate(mic+'.getBoundingClientRect().top');
+    const beforePlayback=await micTop();
+    await evaluate('voiceCheck.releaseSpeech()');
+    await waitFor('!document.querySelector(".voice-status").textContent');
+    assert.ok(Math.abs(await micTop()-beforePlayback)<1,'Microphone must stay in the same place when the playback status clears');
     await evaluate('navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException("denied","NotAllowedError")}');
     await press(mic);await waitFor('document.querySelector(".voice-status").textContent.includes("Разрешите микрофон")');
     assert.equal(await evaluate('document.querySelectorAll("#log .mine").length'),before+1);

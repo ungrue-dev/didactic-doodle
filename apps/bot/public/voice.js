@@ -50,7 +50,7 @@ export function installVoice({input,prepareSession}){
   const form=input.form,mic=button('voice-button voice-mic'),cancel=button('voice-button voice-cancel');
   const status=document.createElement('p');status.className='voice-status';status.setAttribute('role','status');
   icon(mic,'microphone','Надиктовать сообщение');icon(cancel,'cancel','Отменить диктовку');
-  cancel.hidden=true;input.parentElement.append(mic,cancel);form.after(status);
+  cancel.hidden=true;input.parentElement.append(mic,cancel);form.before(status);
   let recording,reading,blocked=false;
   function show(message=''){status.textContent=message}
   function update(){
