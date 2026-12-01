@@ -366,6 +366,10 @@ test('empty statement searches, temporary failures and incomplete payments give 
   const empty=await ask('Найди операции контрагента Отсутствующий за 2026 год');
   assert.equal(empty.status,200);assert.equal(empty.body.message,emptyTransactions);
   assert.deepEqual(empty.body.actionLog,['transactions_empty']);
+  const reversed=await ask('Найди операции с 2026-12-10 по 2026-12-01');
+  assert.match(reversed.body.error,/даты поиска/iu);
+  assert.notEqual(reversed.body.error,emptyTransactions);
+  assert.ok(!reversed.body.actionLog?.includes('transactions_empty'));
   bankFailure=true;
   const down=await ask('Найди операции контрагента Отсутствующий за 2026 год');
   assert.equal(down.status,503);assert.equal(down.body.code,'bank_read_unavailable');

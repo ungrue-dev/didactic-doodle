@@ -1391,10 +1391,6 @@ export function makeHandler(env=process.env, request=fetch){
    return sendCounterpartyResult(narrative);
  }
  if(!m.tool_calls?.length){
-   if(asksAmountAndPayee && paymentIssue?.missingFields?.includes('получатель') && paymentIssue.missingFields.includes('сумма') &&
-      (!/(?:сумм|сколько)/iu.test(m.content||'') || !/(?:получател|контрагент|кому)/iu.test(m.content||''))){
-     return sendPaymentResult({source:'bank',message:'Кому и какую сумму перевести?'+(directory?' Выберите получателя из списка или укажите его название.':'')});
-   }
    const draftFacts=paymentIssue || paymentReport || (cards.length?draftIssue(cards.map(c=>({status:c.draft.status})),cards.length):null);
    if(draftFacts && m.content && ungroundedPaymentError(m.content,draftFacts)){
      if(rejectedPaymentNarration || round>=4){
@@ -1404,6 +1400,17 @@ export function makeHandler(env=process.env, request=fetch){
      rejectedPaymentNarration=draftFacts;sealed=true;
      if(!cards.length)messages.push({role:'system',content:'Исправь предыдущий ответ: опирайся на проверенные поля и результаты по строкам.'});
      continue;
+   }
+   if(asksAmountAndPayee && paymentIssue?.missingFields?.includes('получатель') && paymentIssue.missingFields.includes('сумма') &&
+      (!/(?:сумм|сколько)/iu.test(m.content||'') || !/(?:получател|контрагент|кому)/iu.test(m.content||''))){
+     return sendPaymentResult({source:'bank',message:'Кому и какую сумму перевести?'+(directory?' Выберите получателя из списка или укажите его название.':'')});
+   }
+   if(paymentIssue?.invalidAmount && !/(?:больш[а-яё]*\s+нул|положительн|уточн[а-яё]* сумму|укаж[а-яё]* сумму|какую сумму|сколько)/iu.test(m.content||'')){
+     return sendPaymentResult({source:'bank',message:paymentIssue.detail+' '+paymentIssue.next});
+   }
+   if(paymentIssue?.missingFields?.includes('получатель') && directory &&
+      !/(?:кому|получател|контрагент|адресат|выбер[а-яё]*.{0,30}списк)/iu.test(m.content||'')){
+     return sendPaymentResult({source:'bank',message:paymentIssue.next+' Получателя можно выбрать из списка.'});
    }
    const deniedFunds=paymentIssue?.funds?[paymentIssue.funds]:(paymentIssue?.rows||[]).flatMap(row=>row.funds?[row.funds]:[]);
    if((cards.length || deniedFunds.length) && m.content && !matchesDraftAmounts(m.content,cards,deniedFunds)){

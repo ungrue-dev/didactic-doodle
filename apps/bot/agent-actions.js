@@ -23,7 +23,8 @@ export function statementSearch(message){
   if(!/^(?:пожалуйста[, ]+)?(?:найди(?:те)?|поищи(?:те)?|покажи(?:те)?|посмотри(?:те)?|какие|были ли|есть ли|проверь(?:те)?)\s+(?:мне\s+)?(?:все\s+)?(?:банковские\s+)?(?:операции|выписку|транзакции)(?![а-яё])/iu.test(message.trim()))return;
   const filters={};
   const named=/(?:контрагент[а-яё]*|получател[а-яё]*|отправител[а-яё]*|(?:^|\s)(?:с|по))\s+(?:ООО\s+|ИП\s+)?[«„“"]([^»“”"]{1,100})[»“”"]/iu.exec(message);
-  if(named)filters.payeeName=named[1].trim();
+  const plainName=/(?:контрагент(?:ом|а|у)?|получател(?:ем|я|ю)|отправител(?:ем|я|ю))\s+([^«„“".!?]{1,100}?)(?=\s+(?:за|с|от|по|до|в период|на сч[её]те)\s+|[.!?]?$)/iu.exec(message.trim());
+  if(named || plainName)filters.payeeName=(named||plainName)[1].trim();
   const datePattern=/(?:^|\s)(с|от|по|до|за|на)\s+(\d{4}-\d{2}-\d{2})(?![\d-])/giu;
   for(const [,key,date] of message.matchAll(datePattern)){
     if(/^(?:с|от|за|на)$/iu.test(key))filters.from=date;
