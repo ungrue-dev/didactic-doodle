@@ -58,7 +58,7 @@ test('weekly and monthly forecasts deduct only outstanding tax due within the re
   const afterDue=onDue+1000
   for (const c of extract(onDue)) assert.equal(c.netMinor,c.totalMinor-tax.dueMinor)
   assert.deepEqual(extract(afterDue).map(c=>c.taxDueMinor),[0,0])
-  assert.equal(taxSnapshot(state,afterDue).overdueMinor,tax.dueMinor)
+  assert.equal(taxSnapshot(state,afterDue).overdueMinor,tax.remainingMinor)
   assert.ok(promiseSnapshot(state,onDue).periods.every(p=>p.currencies.find(c=>c.currency==='USD').taxDueMinor===0))
   assert.equal(state.balance,12345678)
 })
@@ -106,4 +106,16 @@ test('tax register is isolated, versioned and write-validated through the bank A
     assert.deepEqual(await call(b.sessionToken,'taxes'),[200,original])
     assert.equal((await call(a.sessionToken,'promises'))[1].periods[1].currencies[0].taxDueMinor,result[1].dueMinor)
   } finally {store.close()}
+})
+
+
+test('a half-year estimate still includes unpaid first-quarter tax if its payment date is ahead',()=>{
+  const april=Date.parse('2026-04-20T12:00:00Z')
+  const {state,tax}=run({},april)
+  assert.equal(tax.priorDueDate,'2026-04-22')
+  assert.equal(tax.overdueMinor,0)
+  const periods=promiseSnapshot(state,april).periods
+  assert.ok(periods.every(p=>p.currencies.find(c=>c.currency==='BYN').taxDueMinor===tax.priorOutstandingMinor))
+  const later=taxSnapshot(state,Date.parse('2026-04-23T12:00:00Z'))
+  assert.equal(later.overdueMinor,tax.priorOutstandingMinor)
 })

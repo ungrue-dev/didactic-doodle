@@ -25,7 +25,7 @@ const assumptions = [
   'Учитываются введённые нарастающим итогом данные налогового регистра в BYN. Банковская выписка и обещания клиентов сами по себе не подтверждают налоговый доход.',
   'Общий порядок с документально подтверждёнными расходами. В сумму вычетов включаются только подтверждённые и доступные в выбранном отчётном периоде. Льготы, норматив расходов и особые доходы прошлых лет здесь не рассчитываются.',
   'Оценка относится к обычной деятельности резидента. Зачёт иностранного налога не включён, для валютных операций нужны суммы, правильно пересчитанные в BYN по налоговым правилам.',
-  'Уплаченные суммы относятся к этому налогу за выбранный год и сначала покрывают ранее начисленное. Прежняя задолженность показывается отдельно, её календарный график требует детализации.',
+  'Уплаченные суммы относятся к этому налогу за выбранный год и сначала покрывают ранее начисленное. Ранее начисленная часть показывается отдельно. Для полугодия известен единственный предыдущий срок. Для 9 месяцев и года разбивка прежних начислений по срокам требует детализации.',
   'Оценка до окончания периода зависит от будущих доходов, расходов и вычетов. Резерв является ориентиром для планирования, деньги на счёте остаются доступными.',
 ]
 
@@ -71,7 +71,7 @@ export function taxSnapshot(state,now) {
     inputs,version:state.taxRegister?.version??0,source:state.taxRegister?.source??'demo',asOf,
     currency,basis:'documented',supported,sources,assumptions,
     ratePercent:null,taxBaseMinor:null,accruedMinor:null,remainingMinor:null,reserveMinor:null,periodAdjustmentMinor:null,
-    priorOutstandingMinor:null,dueMinor:null,overdueMinor:null,creditMinor:null,dueDate:null,filingDate:null,
+    priorOutstandingMinor:null,priorDueDate:null,dueMinor:null,overdueMinor:null,creditMinor:null,dueDate:null,filingDate:null,
   }
   if (!supported) return {...result,reason:inputs.year!==rules.year
     ? 'Для этого налогового года правила не подтверждены. Доступен расчёт за 2026 год.'
@@ -85,9 +85,14 @@ export function taxSnapshot(state,now) {
   const priorOutstandingMinor=Math.max(0,Math.min(accruedMinor,inputs.priorAccruedMinor)-inputs.paidMinor)
   const dueMinor=remainingMinor-priorOutstandingMinor
   const dates=rules.dates[inputs.quarter-1]
+  // In the half-year return all previous accruals necessarily belong to Q1. Later YTD
+  // returns can combine several past due dates, so their split cannot be inferred.
+  const priorDueDate=inputs.quarter===2 && priorOutstandingMinor>0 ? rules.dates[0].dueDate : null
+  const previousDeadline=inputs.quarter>1 ? rules.dates[inputs.quarter-2].dueDate : null
+  const previousOverdue=previousDeadline && previousDeadline<asOf ? priorOutstandingMinor : 0
   return {...result,...dates,ratePercent,taxBaseMinor,accruedMinor,remainingMinor,
-    priorOutstandingMinor,dueMinor,reserveMinor:remainingMinor,periodAdjustmentMinor:accruedMinor-inputs.priorAccruedMinor,
-    overdueMinor:dates.dueDate<asOf ? dueMinor : 0,creditMinor:Math.max(0,inputs.paidMinor-accruedMinor)}
+    priorOutstandingMinor,priorDueDate,dueMinor,reserveMinor:remainingMinor,periodAdjustmentMinor:accruedMinor-inputs.priorAccruedMinor,
+    overdueMinor:previousOverdue+(dates.dueDate<asOf ? dueMinor : 0),creditMinor:Math.max(0,inputs.paidMinor-accruedMinor)}
 }
 
 export function taxRoute(state,method,body,now) {
@@ -109,5 +114,6 @@ export function taxRoute(state,method,body,now) {
 export function cashFlowTax(tax,lineCurrency,start,endExclusive) {
   if (lineCurrency!==currency) return 0
   if (!tax.supported) return null
-  return tax.dueDate>=tax.asOf && tax.dueDate>=start && tax.dueDate<endExclusive ? tax.dueMinor : 0
+  const inPeriod=date=>date && date>=tax.asOf && date>=start && date<endExclusive
+  return (inPeriod(tax.dueDate)?tax.dueMinor:0)+(inPeriod(tax.priorDueDate)?tax.priorOutstandingMinor:0)
 }
