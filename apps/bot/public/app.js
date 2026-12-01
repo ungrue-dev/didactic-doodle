@@ -1,3 +1,4 @@
+import {decisionLabels} from './workspace-review-labels.js';
 import {renderWorkspaceReview} from './workspace-review.js';
 import {openDocument} from './documents.js';
 import {installDashboard} from './dashboard.js';
@@ -152,7 +153,7 @@ function card(d,el=add(log,'aside',''),heading='Учебный перевод'){
  const {balanceWarning,...terms}=d.draft;
  show(el,terms);showFloorWarning(el,balanceWarning);
  const edit=add(el,'button','Изменить');
- for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){
+ for(const [action,label] of [['confirm',decisionLabels.draft],['cancel',decisionLabels.rejectDraft]]){
    const b=add(el,'button',label);
    b.dataset.action=action;
    b.onclick=async()=>{
@@ -443,7 +444,7 @@ function prepareIncoming(trigger,reviewTicket){
  box.id='income-prompt';box.className='income-card';box.setAttribute('aria-labelledby','income-question');
  add(box,'strong','Сгенерировать учебное поступление?').id='income-question';
  const actions=add(box,'div','');actions.className='income-actions';
- const yes=add(actions,'button','Сгенерировать'),no=add(actions,'button','Отклонить');
+ const yes=add(actions,'button',decisionLabels.incoming),no=add(actions,'button','Отклонить');
  yes.dataset.action='generate';yes.disabled=true;
  const status=add(box,'div',reviewTicket?'':'Подготавливаю…');status.setAttribute('role','status');
  let ticket=reviewTicket;
@@ -459,7 +460,7 @@ function prepareIncoming(trigger,reviewTicket){
    try{
      ({ticket}=await post({action:'prepareIncoming'}));
      if(!box.isConnected)return;
-     yes.textContent='Сгенерировать';status.textContent='';
+     yes.textContent=decisionLabels.incoming;status.textContent='';
    }catch(error){status.textContent=error.message;yes.textContent='Повторить подготовку'}
    finally{yes.disabled=false}
  }

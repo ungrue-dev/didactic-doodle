@@ -1,4 +1,4 @@
-import {reviewLabels as labels} from './workspace-review-labels.js';
+import {reviewLabels as labels,decisionLabels} from './workspace-review-labels.js';
 import {taxChangeDisplay} from './tax-ui.js';
 
 const settings=new Set(['balanceFloor','taxUpdate']);
@@ -30,7 +30,7 @@ function openSettings(preview,review,trigger,notify,post,onApplied,active){
   const status=element(dialog,'p');status.setAttribute('role','status');
   const controls=element(dialog,'div');controls.className='workspace-controls';
   const cancel=element(controls,'button','Отмена');cancel.type='button';cancel.dataset.cancelReview='';
-  const apply=element(controls,'button',floor?'Сохранить порог':'Сохранить и пересчитать');
+  const apply=element(controls,'button',decisionLabels[preview.kind]);
   apply.type='button';apply.dataset.applyReview='';
   let pending=false;
   cancel.onclick=()=>dialog.close();

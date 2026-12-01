@@ -1,3 +1,4 @@
+import {decisionLabels} from './workspace-review-labels.js';
 function element(parent, tag, text, className) {
   const node=document.createElement(tag);
   if(text!==undefined)node.textContent=text;
@@ -68,7 +69,7 @@ function showDocument({document:doc,ticket},trigger,refresh) {
   function review() {
     state.replaceChildren();
     const row=actions();
-    button(row,'Перейти к подписи',confirm);
+    button(row,decisionLabels.documentReview,confirm);
     button(row,'Закрыть',close);
   }
   function signed() {
@@ -84,7 +85,7 @@ function showDocument({document:doc,ticket},trigger,refresh) {
     const question=element(state,'p','Подписать эту версию документа? Банк сохранит учебную подпись и выдаст квитанцию.');
     question.tabIndex=-1;question.focus();
     const row=actions();
-    const approve=button(row,'Подписать в демо-среде',async()=>{
+    const approve=button(row,decisionLabels.document,async()=>{
       approve.disabled=true;cancel.disabled=true;
       try{
         const response=await request({action:'signDocument',ticket,confirmed:true});

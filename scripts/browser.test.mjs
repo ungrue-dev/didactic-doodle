@@ -43,23 +43,36 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     return fixtureModel(url,options);
   }
   const demo = await start(0,{model,seed:()=>42})
-  t.after(demo.close)
-  const profile = await mkdtemp(join(tmpdir(), 'vadarod-browser-'))
-  t.after(() => rm(profile,{recursive:true,force:true}))
+  let profile, child, ws
+  t.after(async () => {
+    try {
+      if (ws?.readyState === WebSocket.OPEN) ws.close()
+      if (child?.pid && child.exitCode === null && !child.signalCode) {
+        const exited = once(child, 'exit')
+        const forceExit = setTimeout(() => child.kill('SIGKILL'), 3000).unref()
+        try {
+          child.kill()
+          await exited
+        } finally {
+          clearTimeout(forceExit)
+        }
+      }
+    } finally {
+      try {
+        if (profile) await rm(profile, {recursive:true, force:true, maxRetries:3, retryDelay:100})
+      } finally {
+        await demo.close()
+      }
+    }
+  })
+  profile = await mkdtemp(join(tmpdir(), 'vadarod-browser-'))
   const browser = process.env.CHROME_BIN || 'google-chrome'
-  const child = spawn(browser, [
+  child = spawn(browser, [
     '--headless','--disable-gpu','--disable-background-networking','--remote-debugging-port=0',
     '--user-data-dir=' + profile, demo.url
   ], {stdio:'ignore'})
   let launchError
   child.on('error', error => { launchError = error })
-  t.after(async () => {
-    if (child.exitCode === null && child.pid && !child.signalCode) {
-      const exited = once(child,'exit')
-      child.kill()
-      await exited
-    }
-  })
   let port
   const startupDeadline = Date.now() + 30000
   while (!port && Date.now() < startupDeadline) {
@@ -72,9 +85,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const tabs = await (await fetch('http://127.0.0.1:'+port+'/json/list')).json()
   const tab = tabs.find(t => t.type === 'page')
   assert.ok(tab)
-  const ws = new WebSocket(tab.webSocketDebuggerUrl)
+  ws = new WebSocket(tab.webSocketDebuggerUrl)
   await once(ws,'open')
-  t.after(() => ws.close())
   let next = 0
   async function command(method, params) {
     const id = ++next

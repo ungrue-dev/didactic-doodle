@@ -80,7 +80,7 @@ export function chatHistory(env,request,sid){
      const lastReview=lastTurn?.actionLog?.includes('awaiting_confirmation')?'payment':
        lastTurn?.actionLog?.includes('promise_preview')?'promise':
        lastTurn?.workspaceReview?'workspace:'+lastTurn.workspaceReview.preview.kind:lastTurn?.reviewReminder;
-     return {remaining:100-turns.length,messages,promiseInputs,paymentTrail,lastReview,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
+     return {remaining:100-turns.length,messages,promiseInputs,paymentTrail,lastReview,lastReviewGuide:lastTurn?.reviewGuide || lastTurn?.workspaceReview?.preview,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async hasWorkspaceReview(id,reviewId){
      const raw=await command(['HGET',key,id],4*1024*1024);
@@ -93,12 +93,16 @@ export function chatHistory(env,request,sid){
      const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=allTurns?0:Math.max(0,end-25);
      return {chat,...(includeIndex?index:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:t.source==='system'?'notice':'assistant',text:t.assistant,...(t.workspaceReview?{workspaceReview:t.workspaceReview}:{}),...actionLogFields(t.actionLog)}])};
    },
-   async append(id,requestId,message,response,transferContext,reference,reviewReminder){
+   async append(id,requestId,message,response,transferContext,reference,reviewReminder,previousGuide){
      const user=archiveText(message,'user');
      const assistant=archiveText(response.error || response.message,'assistant');
      const review=response.workspaceReview;
      const pointer=review?{chatId:id,id:review.id,preview:{kind:review.preview.kind}}:undefined;
-     const turn={id:requestId||randomUUID(),user,assistant,...(pointer?{workspaceReview:pointer}:{}),...(reviewReminder?{reviewReminder}:{}),...(response.source==='system'?{source:'system'}:{}),...actionLogFields(response.actionLog),...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
+     // Only stable interface metadata is retained for follow-up questions.
+     const preview=review?.preview;
+     const guide=preview?{kind:preview.kind,...(preview.mode?{mode:preview.mode}:{}),...(preview.status?{status:preview.status}:{}),...(preview.label?{label:preview.label}:{})}:
+       reviewReminder?.startsWith('workspace:')?previousGuide:undefined;
+     const turn={id:requestId||randomUUID(),user,assistant,...(guide?{reviewGuide:guide}:{}),...(pointer?{workspaceReview:pointer}:{}),...(reviewReminder?{reviewReminder}:{}),...(response.source==='system'?{source:'system'}:{}),...actionLogFields(response.actionLog),...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
      return await command(['EVAL',appendPair,1,key,id,JSON.stringify(turn),user.slice(0,60)||'Новый чат',new Date().toISOString()])===1;
    }
  };

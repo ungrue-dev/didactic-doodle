@@ -171,8 +171,34 @@ export function requestedDestinationKind(message){
   return kinds.find(kind=>subjects[kind].test(text));
 }
 
+// A pronoun alone cannot select a document. This branch is entered only for a
+// new explicit request to open/sign the previously read document.
+export function refersToReadDocument(message){
+  const text=directiveOf(message);
+  return /^(?:(?:да|пожалуйста|тогда|теперь|давай) )*(?:подпиши(?:те)?|откро(?:й|йте)|дай(?:те)?)(?: мне)? (?:(?:этот|тот|данный|прочитанный|последний прочитанный) (?:документ|акт|договор)|его|(?:эту|прочитанную) (?:смету|накладную)|ее)(?: (?:на подпись|для подписания|для подписи|за меня|пожалуйста))*$/u.test(text);
+}
+
+export function documentReferenceTool(id){
+  const base=destinationProposalTools[0].function;
+  const properties={kind:{type:'string',enum:['document']}};
+  if(id)properties.id={type:'string',enum:[id]};
+  return {type:'function',function:{...base,parameters:{...base.parameters,properties}}};
+}
+
+async function currentDocument(args,bankGet,evidence){
+  const id=evidence?.lastReadId;
+  if(evidence?.kind!=='document' || !docId.test(id || '') || !/^[a-f0-9]{64}$/u.test(evidence?.readRevision || '') || (args.id && args.id!==id)){
+    const {documents}=await readRecordsTool('documents',{limit:8},bankGet);
+    return generic('clarify','read_or_choose_the_document',documents.map(choice));
+  }
+  const offer=await recordDestination('document',{kind:'document',id},'открой '+id,bankGet);
+  return offer.status==='review' && offer.proof.revision!==evidence.readRevision?
+    generic('clarify','read_the_changed_document_again'):offer;
+}
+
 export async function prepareDestinationProposal(name,args,userMessage,bankGet,priorChoice){
   validateDestinationTool(name,args);
+  if(args.kind==='document' && refersToReadDocument(userMessage))return currentDocument(args,bankGet,priorChoice);
   if(isDestinationChoiceReply(userMessage,priorChoice))return resolveChoice(args,userMessage,bankGet,priorChoice);
   const text=normalize(userMessage);
   const directive=directiveOf(userMessage);

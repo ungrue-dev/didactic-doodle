@@ -22,7 +22,9 @@ function model(outage=false){
     if(question==='да, подтверждаю'){
       assert.equal(req.tools,undefined);assert(req.messages[0].content.includes('"kind":"workspaceDecision"'));
       assert(req.messages[0].content.includes('"recordedByText":false'));
-      return Response.json({choices:[{message:{content:last.role==='user'?'Я установил порог.':'Откройте карточку, чтобы проверить предложение и подтвердить его кнопкой.'}}]});
+      assert(req.messages[0].content.includes('"effect":"open_screen_only"'));
+      assert(req.messages[0].content.includes('"label":"Сохранить порог"'));
+      return Response.json({choices:[{message:{content:last.role==='user'?'Нажмите «Проверить изменение порога» — именно она вносит изменение.':'Откройте форму кнопкой «Проверить изменение порога», проверьте значения и нажмите «Сохранить порог».'}}]});
     }
     if(last.role==='user'){
       const incoming=question.includes('демо');
@@ -34,6 +36,13 @@ function model(outage=false){
     assert.equal(req.tools,undefined);
     assert.ok(!last.content.includes('decisionKey'));
     if(outage)return new Response('',{status:503});
+    const result=req.messages.findLast(m=>m.role==='tool');
+    const receipt=result&&JSON.parse(result.content);
+    if(receipt?.preview?.kind==='balanceFloor'){
+      assert.equal(receipt.presentation.cardButton.appliesChange,false);
+      assert.equal(receipt.presentation.finalButton.label,'Сохранить порог');
+      return Response.json({choices:[{message:{content:last.role==='tool'?'Проверьте данные кнопкой «Проверить изменение порога»: эта кнопка сразу сохраняет настройку.':'Нажмите «Проверить изменение порога», а затем в открытой форме «Сохранить порог».'}}]});
+    }
     return Response.json({choices:[{message:{content:'Проверьте предложение в карточке.'}}]});
   };
 }
@@ -43,6 +52,7 @@ test('a session-bound proposal persists a pointer, checks bank facts again and c
   const a=client(demo.url), b=client(demo.url),chatId=(await a.ok({action:'newChat'})).chat.id;
   const ask=(message,id=randomUUID())=>a.ok({action:'chat',chatId,requestId:id,message});
   const first=await ask(floorMessage);
+  assert.match(first.message,/Сохранить порог/u);
   const review=first.workspaceReview, args={chatId,reviewId:review.id};
   assert.equal(first.source,'model');assert.equal(review.preview.previousMinor,null);assert.equal(review.preview.floorMinor,50000);
   assert.deepEqual(first.actionLog,['workspace_review_ready']);
@@ -52,7 +62,7 @@ test('a session-bound proposal persists a pointer, checks bank facts again and c
   assert((await a.ok({action:'getFloors'})).accounts.every(r=>r.floorMinor===null));
   assert.deepEqual((await a.ok(open)).preview,review.preview);
   const reminder=await ask('да, подтверждаю');
-  assert.match(reminder.message,/кнопкой/u);assert(!reminder.workspaceReview);
+  assert.match(reminder.message,/Сохранить порог/u);assert(!reminder.workspaceReview);
   assert((await a.ok({action:'getFloors'})).accounts.every(r=>r.floorMinor===null));
   await b.ok({action:'newChat'});await b.ok({action:'getOverview'});
   assert.equal((await b.send(open)).status,404);
@@ -170,4 +180,25 @@ test('explicit screen requests require verified buttons, while factual questions
   const doc=await ask(signedDoc);assert.equal(doc.workspaceReview.preview.id,'act');assert.deepEqual(doc.actionLog,['workspace_review_ready']);
   const offered=await ask(incoming);assert(offered.message.startsWith('Нажмите'));assert.equal(counters.get(incoming),3);
   const fetched=await ask(info);assert(!fetched.workspaceReview);assert.deepEqual(fetched.actionLog,['monthly_cashflow_read']);
+});
+
+test('review guidance uses the human controls of each actual screen',async()=>{
+  const {reviewPresentation,conflatesReviewButtons}=await import('./workspace-proposals.js');
+  const cases=[
+    [{kind:'balanceFloor'},'Сохранить порог'],[{kind:'taxUpdate'},'Сохранить и пересчитать'],
+    [{kind:'document',status:'pending'},'Подписать в демо-среде'],[{kind:'document',status:'signed'},null],
+    [{kind:'incoming'},'Сгенерировать'],[{kind:'draft'},'Подтвердить'],
+    [{kind:'reviewPromise',mode:'edit'},'Сохранить'],[{kind:'reviewPromise',mode:'cancel'},'Подтвердить отмену'],
+    [{kind:'reviewPromise',mode:'match'},'Подтвердить сверку'],[{kind:'cashflow'},null],[{kind:'receipt'},null]
+  ];
+  for(const [preview,final] of cases){
+    const steps=reviewPresentation(preview);assert.equal(steps.cardButton.appliesChange,false);
+    assert.equal(steps.finalButton?.label??null,final);
+    if(final)assert.equal(steps.finalButton.requiresSeparateHumanClick,true);
+  }
+  assert.equal(reviewPresentation({kind:'document',status:'pending'}).nextButton.label,'Перейти к подписи');
+  const floor=reviewPresentation({kind:'balanceFloor'});
+  assert(conflatesReviewButtons('Нажмите «Проверить изменение порога» — именно она сохранит и вносит изменение.',floor));
+  assert(!conflatesReviewButtons('«Проверить изменение порога» откроет форму. Эта кнопка не вносит изменения. Для сохранения нажмите «Сохранить порог».',floor));
+  assert(!conflatesReviewButtons('«Проверить изменение порога» откроет форму. В ней нажмите «Сохранить порог» — именно она вносит изменение.',floor));
 });

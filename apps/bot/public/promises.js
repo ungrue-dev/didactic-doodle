@@ -1,3 +1,4 @@
+import {decisionLabels} from './workspace-review-labels.js';
 const money=(n,c)=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:c}).format(n/100);
 function el(container,tag,value){const node=document.createElement(tag);if(value!=null)node.textContent=value;container.append(node);return node}
 async function post(body){
@@ -38,7 +39,7 @@ export async function renderPromises(panel,preview){
     const amount=field('Сумма','input','text',row?((proposal?.proposedAmountMinor??row.amountMinor)/100).toFixed(2):'');amount.inputMode='decimal';
     const currency=field('Валюта','select');for(const c of ['BYN','USD'])el(currency,'option',c);currency.value=proposal?.proposedCurrency||row?.currency||'BYN';
     const date=field('Дата оплаты','input','date',proposal?.proposedDate||row?.dueDate);
-    const save=el(f,'button','Сохранить');save.type='submit';const requestId=crypto.randomUUID();
+    const save=el(f,'button',decisionLabels.edit);save.type='submit';const requestId=crypto.randomUUID();
     button(f,'Закрыть',()=>editor.replaceChildren());
     f.onsubmit=async e=>{e.preventDefault();const m=/^(\d{1,8})(?:[.,](\d{1,2}))?$/.exec(amount.value.trim());if(!m){notice.textContent='Введите сумму цифрами, до двух знаков после запятой.';return}
       save.disabled=true;try{const terms={payer:payer.value.trim(),amountMinor:Number(m[1])*100+Number((m[2]||'').padEnd(2,'0')),currency:currency.value,date:date.value};
@@ -58,7 +59,7 @@ export async function renderPromises(panel,preview){
       const option=el(choice,'option',date+' · '+money(tx.amountMinor,tx.currency)+' · '+tx.id);option.value=tx.id;
     }
     if(proposal?.transactionId)choice.value=proposal.transactionId;
-    const confirm=button(parent,'Подтвердить сверку',async()=>{
+    const confirm=button(parent,decisionLabels.match,async()=>{
       if(!matches.some(tx=>tx.id===choice.value))return;
       await post({action:'matchPromise',id:row.id,version:row.version,transactionId:choice.value});await refresh();
     });
@@ -86,7 +87,7 @@ export async function renderPromises(panel,preview){
   if(preview.mode==='edit'){edit(row,preview);return}
   if(preview.mode==='cancel'){
     reviewHeading(row,'Проверка отмены обещания');
-    button(editor,'Подтвердить отмену',async()=>{
+    button(editor,decisionLabels.cancel,async()=>{
       await post({action:'cancelPromise',id:row.id,version:row.version});await refresh();
     });
     button(editor,'Закрыть',()=>editor.replaceChildren()).focus();return;

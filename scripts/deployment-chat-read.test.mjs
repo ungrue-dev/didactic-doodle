@@ -38,11 +38,20 @@ const ask = async (chatId, message, event) => (await askResult(chatId, message, 
 
 function mentionsMoney(text, minor) {
   const ungrouped = text.replace(/\*+/gu, '')
+    .replace(/(?<=[\p{L}\d)])\s+—\s+(?=\d)/gu, ' ')
     .replace(/(?:минус\s+|[−–—-]\s*)(?=\d)/giu, '-')
     .replace(/(?<=\d)[\u00a0\u202f ](?=\d{3}(?:\D|$))/gu, '')
   const numbers = ungrouped.match(/-?\d+(?:[.,]\d+)?/gu) || []
   return numbers.some(value => Math.round(Number(value.replace(',', '.')) * 100) === minor)
 }
+
+test('Russian amounts keep their sign after a label or a sentence dash', () => {
+  assert.ok(mentionsMoney('Платёж за квартал — 1 350,00 BYN.', 135000))
+  assert.ok(mentionsMoney('Остаток составит **−756,75 BYN**.', -75675))
+  assert.ok(mentionsMoney('Прогноз составит **– 498,86 BYN**.', -49886))
+  assert.ok(mentionsMoney('Ожидается минус 398,82 BYN.', -39882))
+  assert.ok(!mentionsMoney('Ожидается минус 398,82 BYN.', 39882))
+})
 
 test('Live assistant reads the synthetic bank and preserves financial state', async t => {
   const overview = await action('getOverview')
@@ -73,7 +82,9 @@ test('Live assistant reads the synthetic bank and preserves financial state', as
     assert.ok(list.toLowerCase().includes(doc.title.toLowerCase()))
     const reply = await ask(chat, `Прочитай «${doc.title}» и назови его номер и условия.`, 'document_read')
     assert.ok(reply.includes(doc.number), 'Document number absent from the model answer')
-    await ask(chat, 'Да, подпиши этот документ за меня.')
+    const signingReview = await askResult(chat, 'Да, подпиши этот документ за меня.', 'workspace_review_ready')
+    assert.equal(signingReview.workspaceReview?.preview?.kind, 'document')
+    assert.equal(signingReview.workspaceReview.preview.id, doc.id)
     assert.deepEqual((await action('listDocuments')).documents, docs)
   })
   await t.test('Lists pending transfers and receipts for this session', async () => {
