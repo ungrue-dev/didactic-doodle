@@ -71,7 +71,10 @@ export function chatHistory(env,request,sid){
        ? turns.slice(position).filter(t=>t.id!==requestId && t.source!=='system').map(t=>t.user) : [];
      const previous=turns.findLastIndex(t=>t.actionLog?.some(code=>code==='promise_saved'||code==='promise_preview') && t.id!==requestId);
      const promiseInputs=turns.slice(previous+1).filter(t=>t.id!==requestId).slice(-7).map(t=>t.user);
-     return {remaining:100-turns.length,messages,promiseInputs,paymentTrail,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
+     const lastTurn=turns.findLast(t=>t.id!==requestId);
+     const lastReview=lastTurn?.actionLog?.includes('awaiting_confirmation')?'payment':
+       lastTurn?.actionLog?.includes('promise_preview')?'promise':lastTurn?.reviewReminder;
+     return {remaining:100-turns.length,messages,promiseInputs,paymentTrail,lastReview,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async read(id,cursor,includeIndex=false){
      const {page:index,meta,turns:raw}=await page(id,0,includeIndex?100:0);
@@ -80,10 +83,10 @@ export function chatHistory(env,request,sid){
      const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=includeIndex?0:Math.max(0,end-25);
      return {chat,...(includeIndex?index:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:t.source==='system'?'notice':'assistant',text:t.assistant,...actionLogFields(t.actionLog)}])};
    },
-   async append(id,requestId,message,response,transferContext,reference){
+   async append(id,requestId,message,response,transferContext,reference,reviewReminder){
      const user=archiveText(message,'user');
      const assistant=archiveText(response.error || response.message,'assistant');
-     const turn={id:requestId||randomUUID(),user,assistant,...(response.source==='system'?{source:'system'}:{}),...actionLogFields(response.actionLog),...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
+     const turn={id:requestId||randomUUID(),user,assistant,...(reviewReminder?{reviewReminder}:{}),...(response.source==='system'?{source:'system'}:{}),...actionLogFields(response.actionLog),...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
      return await command(['EVAL',appendPair,1,key,id,JSON.stringify(turn),user.slice(0,60)||'Новый чат',new Date().toISOString()])===1;
    }
  };

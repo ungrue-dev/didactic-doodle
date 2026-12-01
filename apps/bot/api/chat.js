@@ -1,3 +1,4 @@
+import {actionFacts,narrationRules,unsupportedActionClaim} from '../action-narration.js';
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
 import {explicitBatchRequest,batchRows,completeRowQuotes,batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
@@ -219,7 +220,7 @@ export function makeHandler(env=process.env, request=fetch){
  return async function handler(req,res){
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
  let record;
- let conversation=[],promiseInputs=[],paymentTrail=[],savedTransfer,transferUpdate,reference,refUpdate;
+ let conversation=[],promiseInputs=[],paymentTrail=[],lastReview,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
  const actions=agentActions();
  const send=async(status,data)=>{
    if(data.error)data={...data,source:'system'};
@@ -309,10 +310,10 @@ export function makeHandler(env=process.env, request=fetch){
    }
    const window=await history.conversation(body.chatId,body.requestId,body.message);
    if(!window)return send(404,{error:'Чат не найден.'});
-   conversation=window.messages;promiseInputs=window.promiseInputs;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;reference=window.reference;
+   conversation=window.messages;promiseInputs=window.promiseInputs;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;lastReview=window.lastReview;reference=window.reference;
 
    if(!window.remaining)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
-   record=response=>history.append(body.chatId,body.requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate);
+   record=response=>history.append(body.chatId,body.requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder);
  }
  const cookie=getCookie('vsession');
  let identity;
@@ -569,15 +570,33 @@ export function makeHandler(env=process.env, request=fetch){
  let expectedTool=needsBatch && !batchOverLimit?'proposeBatch':collecting?'collect':undefined;
  let correctedDraftAmounts=false;
  let needsDirectory=Boolean(barePayment && body.chatId);
+ let decision, retriedNarration=false;
+ if(lastReview && !repeating && /^(?:да|(?:да[, ]+)?(?:подтверди(?:те)?|подтверждаю)(?:\s+(?:(?:этот|это)\s+)?(?:плат[её]ж|перевод|обещание))?)[.!]?$/iu.test(body.message.trim())){
+   reviewReminder=lastReview;
+   if(lastReview==='payment'){
+     const finish=actions.begin('status_unknown');
+     const {pending}=await bank('pending-drafts');
+     check(Array.isArray(pending));
+     const count=pending.filter(d=>d.chatId===body.chatId).length;
+     finish('status_read');
+     decision={kind:'paymentDecision',pendingInThisChat:count,recordedByText:false,
+       actions:count?['Подтвердить','Отклонить']:[],location:'На подтверждении'};
+   }else{
+     decision={kind:'promiseDecision',recordedByText:false,actions:['Записать обещание','Отказаться'],location:'открытая карточка обещания'};
+   }
+   sealed=true;
+ }
  modelLoop: for(let round=0;round<5;round++){
  let m,category='network';
  const requestedTool=repeatStep && repeatStep!=='done'?repeatStep:expectedTool || (needsDirectory?'payees':undefined);
  const toolChoice=requestedTool?{type:'function',function:{name:requestedTool}}:(sealed || round===4 || repeating)?'none':undefined;
+ const facts=actionFacts({directory,selectedPayee,promiseReview,cards,decision,active});
  const roundStarted=performance.now();
  try{
    const finalContext=toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards):messages;
    const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать получателя.'}:m):messages;
-   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages:requestMessages,...(toolChoice==='none'?{}:{tools}),tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
+   const grounded=facts?requestMessages.map((m,i)=>i===0?{...m,content:m.content+' '+narrationRules+' '+JSON.stringify(facts)}:m):requestMessages;
+   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages:grounded,...(toolChoice==='none'?{}:{tools}),tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
    if(!response.ok){
      category=completionCategory(response.status);
      if(response.status===429){
@@ -620,6 +639,12 @@ export function makeHandler(env=process.env, request=fetch){
      correctedDraftAmounts=true;continue;
    }
    if(!m.content?.trim())return providerFailure('model_malformed',completionErrors.malformed);
+   if(unsupportedActionClaim(m.content,facts)){
+     if(retriedNarration || round>=4)return providerFailure('model_malformed',completionErrors.malformed);
+     retriedNarration=true;sealed=true;
+     messages.push({role:'system',content:'Исправь описание следующего шага: опиши только действия доступных кнопок и проверенные поля. '+JSON.stringify(facts)});
+     continue;
+   }
    if(/(?:пришлите|сообщите|укажите|предоставьте|отправьте).{0,50}реквизит/iu.test(m.content)){
      if(round>=3)return providerFailure('model_malformed',completionErrors.malformed);
      messages.push({role:'assistant',content:m.content},{role:'system',content:'Сторонние реквизиты не принимаются. Ответь пользователю в рамках возможностей справочника.'});continue
