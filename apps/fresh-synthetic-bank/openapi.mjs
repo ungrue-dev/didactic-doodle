@@ -83,8 +83,23 @@ paths['/v1/balance-floors']={
  get:{summary:'Read thresholds for open accounts',responses:{200:floorResponse}},
  post:{summary:'Set or clear a threshold. An optional expectedFloorMinor compares the reviewed value in the same transaction.',requestBody:{required:true,content:{'application/json':{schema:{...object({accountId:str,currency:str,floorMinor,expectedFloorMinor:floorMinor}),required:['accountId','currency','floorMinor'],additionalProperties:false}}}},responses:{200:floorResponse,409:{description:'Reviewed threshold has changed'},default:{description:'JSON error code'}}}
 }
-paths['/v1/drafts'].post.parameters.push({name:'X-Check-Draft-Funds',in:'header',required:false,schema:{type:'string',enum:['1']},
- description:'For a new draft require current available balance to cover the amount and fee. No funds are reserved. An idempotent replay retrieves the original draft.'})
+const minor={type:'integer',minimum:0}
+const funds=object({accountId:str,accountName:str,currency:str,balanceMinor:minor,amountMinor:amount,feeMinor:minor,totalMinor:minor,shortfallMinor:minor})
+const fundsRef={$ref:'#/components/schemas/PaymentFunds'}
+paths['/v1/payment-funds']={get:{
+ summary:'Read current funds and the full cost of a proposed payment on one open account',
+ parameters:['accountId','currency','amountMinor'].map(name=>({name,in:'query',required:true,schema:payment.properties[name]})),
+ responses:{200:{description:'Snapshot in account currency. A positive shortfall is the amount missing. No funds are reserved.',content:{'application/json':{schema:object({funds:fundsRef})}}},
+  400:{description:'Invalid account, amount or currency mismatch'},409:{description:'Account closed'}}
+}}
+for(const path of ['/v1/drafts','/v1/drafts/{id}/replace']){
+ paths[path].post.parameters.push({name:'X-Check-Draft-Funds',in:'header',required:false,schema:{type:'string',enum:['1']},
+  description:'For a new draft require current available balance to cover the amount and fee. No funds are reserved. An idempotent replay retrieves the existing draft.'})
+}
+for(const path of ['/v1/drafts','/v1/drafts/{id}/replace','/v1/drafts/{id}/confirm']){
+ paths[path].post.responses[409]={description:'State conflict. An insufficient_funds error includes the balance, cost and shortfall at the time of the request.',
+  content:{'application/json':{schema:{type:'object',required:['error'],properties:{error:str,funds:fundsRef}}}}}
+}
 paths['/v1/drafts'].post.description='A pending draft may include balanceWarning with currency, feeMinor, projectedMinor and floorMinor when strictly below the threshold. Replacement and draft reads use the same calculation.'
 const documentPath = {name:'id',in:'path',required:true,schema:str}
 paths['/v1/documents']={get:{summary:'List business documents for the authenticated session',description:'New sessions start with the catalogue print estimate (estimate) and materials delivery note (delivery). User-created documents also appear here.',responses:{200:{description:'Document summaries with status pending, signed, sent or cancelled. A withdrawal after dispatch also includes withdrawn: true.'}}}}
@@ -131,4 +146,4 @@ paths['/v1/promise-payers'].post={
  responses:{200:{description:'Saved counterparty, including idempotent and equivalent-name replays',content:{'application/json':{schema:{...object({payer:payerInfo,payee:{...object({id:{type:'string',pattern:'^p[0-9]+$'},...payerInfo.properties}),required:['id','name']}}),required:['payer']}}}},
    400:{description:'Invalid name, identifier or missing idempotency key'},403:{description:'Proposal credential and explicit human approval required'},409:{description:'Key already used for a different action'}}
 }
-writeFileSync('openapi.json',JSON.stringify({openapi:'3.1.0',info:{title:'Synthetic ИП bank',version:'1.0.0'},components:{securitySchemes:{bearer:{type:'http',scheme:'bearer'}}},security:[{bearer:[]}],paths},null,2)+'\n')
+writeFileSync('openapi.json',JSON.stringify({openapi:'3.1.0',info:{title:'Synthetic ИП bank',version:'1.0.0'},components:{schemas:{PaymentFunds:funds},securitySchemes:{bearer:{type:'http',scheme:'bearer'}}},security:[{bearer:[]}],paths},null,2)+'\n')

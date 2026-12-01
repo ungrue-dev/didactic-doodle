@@ -76,6 +76,29 @@ function select(rows, selector, payees) {
   return matches.filter(tx => Date.parse(tx.at) === when);
 }
 
+// A repeat searches the complete ledger. Once the bank resolves one row, later
+// tool calls may refer only to that row and its checked payment terms.
+export function repeatTool(tool, transaction, terms) {
+  const name=tool.function.name;
+  let fields={};
+  if(name==='transactionReference')fields={accountId:transaction.accountId,transactionId:transaction.id,mode:'repeat'};
+  if(name==='propose')fields={accountId:terms.accountId,payeeId:terms.payeeId,amountMinor:terms.amountMinor,currency:terms.currency};
+  const properties=Object.fromEntries(Object.entries(fields).map(([field,value])=>
+    [field,{...tool.function.parameters.properties[field],enum:[value]}]));
+  return {...tool,function:{...tool.function,parameters:{...tool.function.parameters,properties,required:Object.keys(fields)}}};
+}
+
+export function repeatChoicesText(result, accounts) {
+  const names=new Map(accounts.map(account=>[account.id,account.name]));
+  const lines=result.options.map((tx,index)=>{
+    const amount=(tx.amountMinor/100).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+    const date=tx.at.slice(0,10).split('-').reverse().join('.');
+    return `${index+1}. ${tx.recipientName} · ${amount} ${tx.currency} · ${names.get(tx.accountId)||tx.accountId} · ${date} · № ${tx.id}`;
+  });
+  const more=result.omitted>0?`\n\nЕщё операций по этому запросу: ${result.omitted}. Уточните дату или номер платежа, чтобы выбрать другую.`:'';
+  return 'Какой из этих платежей повторить?\n\n'+lines.join('\n')+more;
+}
+
 export function repeatSelection(transactions, directory, selector, choice, answer) {
   const payees = new Map(directory.map(p => [p.id,p]));
   const rows = transactions.filter(postedOutgoing);

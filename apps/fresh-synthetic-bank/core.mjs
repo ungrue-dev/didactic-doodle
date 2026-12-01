@@ -30,14 +30,24 @@ function sourceAccount(accounts, id, currency) {
   return account
 }
 const termFields=['accountId','payeeId','currency','amountMinor']
+const validAmount=amount=>Number.isSafeInteger(amount) && amount>0 && amount<=1000000000
 function sameTerms(draft,terms) {
   return termFields.every(field=>draft[field]===terms[field])
 }
 function validateTerms(state,accounts,terms) {
   const account=sourceAccount(accounts,terms.accountId,terms.currency)
-  check(state.payees.some(p=>p.id===terms.payeeId) && Number.isSafeInteger(terms.amountMinor) &&
-    terms.amountMinor>0 && terms.amountMinor<=1000000000,400,'invalid_payment')
+  check(state.payees.some(p=>p.id===terms.payeeId) && validAmount(terms.amountMinor),400,'invalid_payment')
   return account
+}
+function paymentFunds(account,amountMinor) {
+  const {feeMinor,totalMinor}=paymentCost(amountMinor)
+  return {accountId:account.id,accountName:account.name,currency:account.currency,balanceMinor:account.balanceMinor,
+    amountMinor,feeMinor,totalMinor,shortfallMinor:Math.max(0,totalMinor-account.balanceMinor)}
+}
+function requireFunds(account,amountMinor) {
+  const funds=paymentFunds(account,amountMinor)
+  if(funds.shortfallMinor)throw Object.assign(new Error('insufficient_funds'),{status:409,funds})
+  return funds
 }
 const draftLifetimeMs=300000
 function createDraft(state,{accountId,payeeId,currency,amountMinor},now) {
@@ -115,6 +125,12 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
         }
         if(resource==='promises')return promiseRoute(s,method,id,action,b,clock(),accounts)
         if(method==='GET' && !id && resource==='accounts') result={customer:s.customer,accounts}
+        else if(pathname==='/v1/payment-funds' && method==='GET'){
+          const account=sourceAccount(accounts,q.get('accountId'),q.get('currency'))
+          const rawAmount=q.get('amountMinor'),amountMinor=Number(rawAmount)
+          check(rawAmount!==null && /^[0-9]+$/.test(rawAmount) && validAmount(amountMinor),400,'invalid_payment')
+          result={funds:paymentFunds(account,amountMinor)}
+        }
         else if(pathname==='/v1/balance-floors' && (method==='GET'||method==='POST')){
           if(method==='POST'){
             const account=sourceAccount(accounts,b.accountId,b.currency)
@@ -178,9 +194,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
               return {status:200,result:reviewFloor(s,accounts,existing)}
             }
           }
-          if(headers.get('x-check-draft-funds')==='1'){
-            check(account.balanceMinor>=paymentCost(b.amountMinor).totalMinor,409,'insufficient_funds')
-          }
+          if(headers.get('x-check-draft-funds')==='1')requireFunds(account,b.amountMinor)
           const chatId=headers.get('x-source-chat')
           check(chatId===null || /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(chatId),400,'invalid_source_chat')
           const draft=createDraft(s,b,clock())
@@ -205,7 +219,8 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
             }
             check(d.status!=='confirmed',409,'already_confirmed')
             check(d.status==='pending',409,'draft_cancelled')
-            validateTerms(s,accounts,b)
+            const account=validateTerms(s,accounts,b)
+            if(headers.get('x-check-draft-funds')==='1')requireFunds(account,b.amountMinor)
             result=createDraft(s,b,now)
             if(s.draftChats?.[id])s.draftChats[result.id]=s.draftChats[id]
             d.status='cancelled'
@@ -221,8 +236,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
               check(d.status==='pending',409,'draft_cancelled')
               check(d.expiresAt===undefined || clock()<d.expiresAt,409,'draft_expired')
               const source=sourceAccount(accounts,d.accountId,d.currency)
-              const {totalMinor,feeMinor}=paymentCost(d.amountMinor)
-              check(source.balanceMinor>=totalMinor,409,'insufficient_funds')
+              const {totalMinor,feeMinor}=requireFunds(source,d.amountMinor)
               const balanceAfterMinor=source.balanceMinor-totalMinor
               if(source.id==='main') s.balance=balanceAfterMinor
               else s.otherBalances[source.id]=balanceAfterMinor
@@ -250,6 +264,8 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
         return {status,result}
       }, store.sessionRouted ? token.split('.',1)[0] : undefined)
       return send(outcome.status,outcome.result)
-    } catch(error){return send(error.status||500,{error:error.status?error.message:'internal_error'})}
+    } catch(error){
+      return send(error.status||500,{error:error.status?error.message:'internal_error',...(error.funds?{funds:error.funds}:{})})
+    }
   }
 }

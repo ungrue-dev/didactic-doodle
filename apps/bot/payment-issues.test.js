@@ -131,3 +131,91 @@ test('malformed narration clarifies only the verified missing payment fields whi
   assert.equal(unavailable.code,'model_network');assert.match(unavailable.error,/Не удалось соединиться с OpenRouter/u);
   assert.equal(narrations,2);
 });
+
+test('a fee can exhaust the balance at write time; the same chat can lower the amount and retry',async t=>{
+  const serviceKey='s'.repeat(32),approvalKey='a'.repeat(32),redis=fixtureRedis();
+  async function listen(server){
+    server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());return 'http://127.0.0.1:'+server.address().port;
+  }
+  const bankUrl=await listen(bank({filename:':memory:',serviceKey,approvalKey,seed:()=>42}));
+  let terms,failAt,checkedPosts=0;
+  const funds={accountId:'reserve',accountName:'Резервный',amountMinor:4300,currency:'BYN',balanceMinor:4300,feeMinor:15,totalMinor:4315,shortfallMinor:15};
+  const transport=async(url,options)=>{
+    if(url===redis.url)return redis.request(options);
+    if(new URL(url).origin===bankUrl){
+      const path=new URL(url).pathname;
+      if(options.method==='POST' && path==='/v1/drafts'){
+        assert.equal(options.headers['X-Check-Draft-Funds'],'1');checkedPosts++;
+        terms=JSON.parse(options.body);
+      }
+      if(options.method==='POST' && path.endsWith(failAt)){
+        if(failAt==='/replace')assert.equal(options.headers['X-Check-Draft-Funds'],'1');
+        const quoted=failAt==='/confirm'?{...funds,amountMinor:4200,balanceMinor:4200,totalMinor:4215}:funds;
+        return Response.json({error:'insufficient_funds',funds:quoted},{status:409});
+      }
+      return fetch(url,options);
+    }
+    const request=JSON.parse(options.body);
+    const proposed=request.tool_choice?.function?.name;
+    const message=proposed==='collect'?{tool_calls:[{id:'p',type:'function',function:{name:'collect',arguments:'{"mode":"update"}'}}]}:
+      request.tool_choice==='none' && failAt==='/v1/drafts'?{content:'Не хватает 300 BYN.'}:
+      {content:'Проверьте карточку перевода.'};
+    return Response.json({choices:[{message}]});
+  };
+  const env={...redis.env,BANK_URL:bankUrl,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,
+    OPENROUTER_API_KEY:'local-test',SESSION_SECRET:'k'.repeat(32),SESSION_DB:':memory:'};
+  env.APP_ORIGIN=await listen(app(makeHandler(env,transport)));
+  const jar=new Map();
+  async function post(data,status=200){
+    const res=await fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{Origin:env.APP_ORIGIN,'Content-Type':'application/json',Cookie:[...jar.values()].join('; ')},body:JSON.stringify(data)});
+    for(const entry of res.headers.getSetCookie()){const pair=entry.split(';')[0];jar.set(pair.split('=')[0],pair)}
+    const reply=await res.json();assert.equal(res.status,status,JSON.stringify(reply));return reply;
+  }
+  const chatId=(await post({action:'newChat'})).chat.id;
+  const ask=message=>post({action:'chat',chatId,requestId:randomUUID(),message});
+  const before=await post({action:'getOverview'});
+  failAt='/v1/drafts';
+  const refused=await ask('Переведи 43 BYN с резервного счёта получателю Бумага «Крапинка»');
+  assert.equal(checkedPosts,1);assert.equal(refused.draft,undefined);assert.deepEqual(refused.funds,funds);
+  assert.match(refused.error,/0,15 BYN/);assert.doesNotMatch(refused.error,/300|модел/u);
+  failAt=undefined;
+  const corrected=await ask('42 BYN');
+  assert.equal(checkedPosts,2);
+  assert.deepEqual(terms,{accountId:'reserve',payeeId:'p3',currency:'BYN',amountMinor:4200});
+  assert.equal(corrected.draft.amountMinor,4200);
+  assert.equal(corrected.draft.payeeId,'p3');assert.equal(corrected.draft.status,'pending');
+  failAt='/replace';
+  const replacement=await post({action:'replaceDraft',ticket:corrected.ticket,terms:{...terms,amountMinor:4300}},409);
+  assert.deepEqual(replacement.funds,funds);
+  failAt='/confirm';
+  const confirmation=await post({action:'confirm',ticket:corrected.ticket},409);
+  assert.deepEqual(confirmation.funds,{...funds,amountMinor:4200,balanceMinor:4200,totalMinor:4215});
+  assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
+});
+
+test('one transfer group cannot silently exceed the shared account balance',async t=>{
+  let rows;
+  const demo=await start(0,{seed:()=>42,model:(_url,options)=>{
+    const call=JSON.parse(options.body);
+    const msg=call.tool_choice==='none'?{content:'Строка 1 — черновик готов. Строка 2 — недостаточно средств.'}:
+      {tool_calls:[{id:'batch',type:'function',function:{name:'proposeBatch',arguments:JSON.stringify({items:rows})}}]};
+    return Response.json({choices:[{message:msg}]});
+  }});t.after(demo.close);
+  const jar=new Map();
+  const post=async data=>{
+    const reply=await fetch(demo.url+'/api/chat',{headers:{Cookie:[...jar.values()].join('; '),Origin:demo.url,'Content-Type':'application/json'},method:'POST',body:JSON.stringify(data)});
+    for(const entry of reply.headers.getSetCookie()){const pair=entry.split(';')[0];jar.set(pair.split('=')[0],pair)}
+    assert.equal(reply.status,200);return reply.json();
+  };
+  const before=await post({action:'getOverview'});
+  const account=before.accounts.find(a=>a.id==='reserve');
+  const half=Math.floor(account.balanceMinor/2)+1;
+  rows=['p0','p1'].map(payeeId=>({accountId:'reserve',currency:'BYN',amountMinor:half,payeeId,
+    quote:(half/100).toFixed(2)+' BYN с резервного счёта получателю '+payeeId}));
+  const chatId=(await post({action:'newChat'})).chat.id;
+  const result=await post({action:'chat',chatId,requestId:randomUUID(),message:'Подготовь два перевода: '+rows.map(row=>row.quote).join('; ')+'.'});
+  assert.equal(result.draft.payeeId,'p0');assert.equal(result.draft.amountMinor,half);assert.equal(result.drafts,undefined);
+  assert.deepEqual(result.fundsRows,[{row:2,funds:{accountId:'reserve',accountName:account.name,currency:'BYN',
+    balanceMinor:account.balanceMinor,amountMinor:2*half,feeMinor:0,totalMinor:2*half,shortfallMinor:2*half-account.balanceMinor,paymentCount:2}}]);
+  assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
+});

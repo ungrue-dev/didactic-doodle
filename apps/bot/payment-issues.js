@@ -1,3 +1,4 @@
+import {fundsDescription} from './payment-funds.js';
 import {unsupportedActionClaim} from './action-narration.js';
 
 // Explanations of verified tool outcomes, never instructions to execute a transfer.
@@ -21,8 +22,8 @@ const fieldList=new Intl.ListFormat('ru',{type:'conjunction'});
 export function localPaymentIssue(result) {
   const [detail,next]=textChecks[aliases[result.validation]||result.validation] || ['Не удалось проверить условия поручения.', 'Уточните условия перевода.'];
   const fields=result.missingFields;
-  return {stage:'проверка условий',draftRequestSent:false,detail,
-    next:fields?.length?'Укажите '+fieldList.format(fields.map(field=>accusativeFieldNames[field]??field))+'.':next,...(fields?.length?{missingFields:fields}:{}),...(Number.isInteger(result.item)?{row:result.item}:{})};
+  return {stage:'проверка условий',draftRequestSent:false,detail:result.funds?fundsDescription(result.funds):detail,...(result.funds?{funds:result.funds}:{}),
+    next:fields?.length?'Укажите '+fieldList.format(fields.map(field=>accusativeFieldNames[field]??field))+'.':result.funds?'Укажите меньшую сумму или другой счёт списания.':next,...(fields?.length?{missingFields:fields}:{}),...(Number.isInteger(result.item)?{row:result.item}:{})};
 }
 
 const draftStates = {
@@ -44,7 +45,8 @@ export function failedDraftState(error) {
 export function draftIssue(outcomes,requested) {
   const rows=Array.from({length:requested},(_,i)=>{
     const state=outcomes[i]?.status||'not_submitted';
-    return {row:i+1,state,detail:draftStates[state]||draftStates.unknown};
+    const funds=outcomes[i]?.funds;
+    return {row:i+1,state,detail:funds?fundsDescription(funds)+' Укажите меньшую сумму или другой счёт списания.':draftStates[state]||draftStates.unknown,...(funds?{funds}:{})};
   });
   return {stage:'запрос черновиков',rows,paymentConfirmationSent:false};
 }
@@ -60,9 +62,11 @@ export const issueRules='Опиши проверенный результат п
 export function ungroundedPaymentError(text,issue) {
   if(unsupportedActionClaim(text,{kind:'paymentValidation'}))return true;
   const normalized=text.toLowerCase().replace(/ё/g,'е');
+  if(issue.currencies && !issue.currencies.every(code=>normalized.includes(code.toLowerCase())))return true;
   if(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/iu.test(text))return true;
   if(/дубликат|дублирующ|не\s*уникальн|повторное списание|уже (?:есть|существ|имеется).{0,35}(?:платеж|перевод|списан)|(?:платеж|списание|перевод).{0,20}уже (?:есть|существ|имеется)/u.test(normalized))return true;
   if(!issue.rows?.some(r=>r.state==='confirmed') && /(?:уже\s+|успешно\s+)?(?:списал[иа]?|списан[ыоа]?|перевел[иа]?|проведен[аы]?|подтвержден[аы]?|совершен[аы]?|оплачен[аы]?)(?![а-я])/u.test(normalized.replace(/не\s+(?:были?\s+)?(?:списан[ыоа]?|подтвержден[аы]?|проведен[аы]?|совершен[аы]?|оплачен[аы]?)/gu,'')))return true;
+  if(issue.funds && !/(?:недостат|не хват|превыша|меньш[еую]|больше остатка)/u.test(normalized))return true;
   const pending=issue.rows?.some(r=>r.state==='pending');
   if(pending && /(?:ни одного|ни один|ничего не|все.{0,8}не)\s*(?:черновик[а-я]*\s+)?(?:не )?(?:созда|подготов|готов)|черновик[аи]? не (?:созданы|подготовлены)/u.test(normalized))return true;
   if(issue.rows?.some(r=>!['pending','confirmed','cancelled'].includes(r.state)) &&
@@ -74,7 +78,7 @@ export function ungroundedPaymentError(text,issue) {
   }
   const claimsBankRefusal=/банк.{0,30}(?:вернул|отклон|отказ|запрет|заблокир|не принял|обнаруж)|(?:отклон[еия]|отказ|ошибк).{0,18}банк/u.test(normalized);
   if(!issue.rows && claimsBankRefusal)return true;
-  if(!issue.rows && !issue.detail.includes('остатка') && /недостаточно средств|не хватает (?:средств|денег)/u.test(normalized))return true;
+  if(!issue.rows && !issue.funds && !issue.detail.includes('остатка') && /недостаточно средств|не хватает (?:средств|денег)/u.test(normalized))return true;
   if(!issue.rows && /(?:черновик[аи]?\s+(?:готов[ы]?|создан[ы]?|подготовлен[ы]?)|(?:создал[аи]?|подготовил[аи]?|созданы?|подготовлены?)\s+(?:два |все )?черновик)/u.test(normalized))return true;
   if(issue.rows?.some(r=>r.state==='unknown') && !/(?:не удалось|неизвест|неясн|нет (?:ответа|подтверждения)|не получ|не подтвержд|не могу (?:проверить|установить)|не можем (?:проверить|установить))/u.test(normalized))return true;
   if(issue.rows?.some(r=>r.state==='insufficient_funds') && !/(?:недостат|не хватает|не хватило|не хватит)/u.test(normalized))return true;

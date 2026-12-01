@@ -13,6 +13,7 @@ import {payerDirectoryModel,checkPayerDirectory,checkCounterpartyChat} from './b
 import {checkNewPayee} from './browser-new-payee.mjs'
 import {recipientBatchScenario} from './browser-recipient-batch.mjs'
 import {checkChatScroll} from './browser-chat-scroll.mjs'
+import {checkInsufficientFunds,insufficientFundsModel} from './browser-insufficient-funds.mjs'
 import {checkMarkdown,markdownRequest,markdownSample} from './browser-markdown.mjs'
 import {checkArchiveRefresh} from './browser-archive-refresh.mjs'
 import {navigation,checkSectionNavigation} from './browser-navigation.mjs'
@@ -32,6 +33,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
 
   function model(url,options){
     const input=JSON.parse(options.body),{messages}=input;
+    const fundsResponse=insufficientFundsModel(input);if(fundsResponse)return fundsResponse;
     const payerResponse=payerDirectoryModel(url,input);if(payerResponse)return payerResponse;
     const batchResponse=samePayee.model(url,messages);if(batchResponse)return batchResponse;
     const actionResponse=assistantActionModel(url,messages);if(actionResponse)return actionResponse;
@@ -932,6 +934,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     ()=>checkNewPayee({evaluate,waitFor,view,press,api}));
   await t.test('independent drafts for the same recipient remain unexecuted',
     ()=>samePayee.check({evaluate,waitFor,view,press,api}));
+  await t.test('unavailable funds remain visible in history and draft edits can be corrected',
+    ()=>checkInsufficientFunds({evaluate,waitFor,view,press,api}));
   await t.test('suggested or typed payer names continue only the active promise',()=>checkPayerDirectory({evaluate,waitFor,view,press,api}));
   await t.test('counterparties are saved by hand in chat and selectable before promising an amount',
     ()=>checkCounterpartyChat({evaluate,waitFor,view,press,api,command}));
