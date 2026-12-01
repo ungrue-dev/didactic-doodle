@@ -271,9 +271,9 @@ function archivedPending(root,chatId){
  }).catch(()=>{});
 }
 const sending=new Set();
-let navigating=false,preparing=false;
+let navigating=false;
 function updateComposer(){
- const disabled=(navigating && !historyUI?.creating)||preparing||sending.has(historyUI?.id);
+ const disabled=navigating || sending.has(historyUI?.thread);
  form.querySelector('button').disabled=disabled;
 }
 function notifyError(message){
@@ -289,8 +289,8 @@ let historyUI;
 historyUI=installHistory({
  post,
  blocked(value){navigating=value;log.inert=value;updateComposer()},
- activate(messages,error,background){
-   log.replaceChildren();input.value='';
+ activate(messages,error,background,nodes){
+   log.replaceChildren(...(nodes||[]));input.value='';
    const lastDraftAnswer=messages.findLast(m=>m.actionLog?.includes('draft_created'));
    for(const message of messages){
      const row=add(log,'article','');row.className='archived';
@@ -380,7 +380,7 @@ function renderPayeeDirectory(line,directory,chatId){
      if(!(payee.name+' '+payee.id).toLocaleLowerCase('ru').includes(query))continue;
      const button=add(add(list,'li',''),'button',payee.name+' · '+payee.id);button.type='button';
      button.onclick=async()=>{
-       if(historyUI.id!==chatId || !line.isConnected || sending.has(chatId) || navigating || preparing)return;
+       if(historyUI.id!==chatId || !line.isConnected || sending.has(historyUI.thread) || navigating)return;
        const message='Выбираю получателя: '+payee.name+' ('+payee.id+')';
        await submitChat(message,{listId:directory.listId,id:payee.id},chatId);
      };
@@ -393,51 +393,48 @@ function renderPayeeDirectory(line,directory,chatId){
 }
 form.onsubmit=event=>{event.preventDefault();return submitChat(input.value.trim())};
 async function submitChat(message,selection,sourceChat){
- if(!message||(navigating && !historyUI.creating)||preparing||sending.has(historyUI.id))return;
- preparing=true;updateComposer();
- let chatId;
- try{chatId=await historyUI.ensure()}finally{preparing=false;updateComposer()}
- if(!chatId || (selection && chatId!==sourceChat))return;
- sending.add(chatId);updateComposer();if(!selection)input.value='';
+ const thread=historyUI.thread;
+ if(!message || navigating || sending.has(thread) || (selection && thread.id!==sourceChat))return;
+ sending.add(thread);updateComposer();if(!selection)input.value='';
  document.querySelector('#intro').hidden=true;
  add(log,'article',message).className='mine';
  const line=add(log,'article','Помощник готовит ответ…');line.className='waiting';line.setAttribute('role','status');scroll();
- const work=(async()=>{
-   try{
-     const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{})});
-     if(line.isConnected){
-       if(d.source==='system')serviceNotice(line,d.error,d.actionLog,d.workspaceReview);
-       else{renderAssistantAnswer(line,d.message,d.actionLog,d.workspaceReview);line.className='answer'}
-       log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
-       if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
-       if(d.promiseReview)renderPromiseReview(line,d.promiseReview,chatId);
-       if(d.draft)card(d);
-       else if(d.drafts?.length){
-         const group=add(line,'section','');
-         group.className='batch-drafts';group.setAttribute('aria-label','Отдельные черновики переводов');
-         d.drafts.forEach((entry,index)=>card(entry,add(group,'aside',''),'Перевод '+(index+1)+' из '+d.drafts.length));
-       }
+ const nodes=[...log.children];
+ let chatId;
+ try{
+   chatId=await historyUI.ensure(thread);
+   historyUI.track(thread,nodes);
+   const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{})});
+   if(line.isConnected){
+     if(d.source==='system')serviceNotice(line,d.error,d.actionLog,d.workspaceReview);
+     else{renderAssistantAnswer(line,d.message,d.actionLog,d.workspaceReview);line.className='answer'}
+     log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
+     if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
+     if(d.promiseReview)renderPromiseReview(line,d.promiseReview,chatId);
+     if(d.draft)card(d);
+     else if(d.drafts?.length){
+       const group=add(line,'section','');
+       group.className='batch-drafts';group.setAttribute('aria-label','Отдельные черновики переводов');
+       d.drafts.forEach((entry,index)=>card(entry,add(group,'aside',''),'Перевод '+(index+1)+' из '+d.drafts.length));
      }
-     if(d.draft||d.drafts)pendingChanged();
-     if(d.historySaved===false){
-       const warning=d.historyError==='archive_limit'
-         ?'Ответ не сохранён: достигнут предел истории чата.'
-         :'Ответ не сохранён: история временно недоступна.';
-       if(line.isConnected)notifyError(warning);
-       historyUI.failed(chatId,warning);
-     }
-     await historyUI.changed();
-   }catch(error){
-     serviceNotice(line,error.message,error.actionLog);
-     if(error.historySaved)await historyUI.changed();else historyUI.failed(chatId,error.message);
-     if(!selection && line.isConnected && historyUI.id===chatId && !input.value)input.value=message;
-   }finally{
-     sending.delete(chatId);updateComposer();
-     if(line.isConnected && !log.hidden){scroll();if(!document.querySelector('dialog[open]') && document.activeElement===document.body)input.focus()}
    }
- })();
- historyUI.track(chatId,work);
-};
+   if(d.draft||d.drafts)pendingChanged();
+   if(d.historySaved===false){
+     const warning=d.historyError==='archive_limit'
+       ?'Ответ не сохранён: достигнут предел истории чата.'
+       :'Ответ не сохранён: история временно недоступна.';
+     if(line.isConnected)notifyError(warning);
+     historyUI.failed(chatId,warning);
+   }
+ }catch(error){
+   serviceNotice(line,error.message,error.actionLog);
+   if(!error.historySaved)historyUI.failed(chatId,error.message);
+   if(!selection && line.isConnected && historyUI.thread===thread && !input.value)input.value=message;
+ }finally{
+   sending.delete(thread);historyUI.finished(chatId);updateComposer();
+   if(line.isConnected && !log.hidden){scroll();if(!document.querySelector('dialog[open]') && document.activeElement===document.body)input.focus()}
+ }
+}
 document.querySelector('[data-batch-example]').onclick=async event=>{
  const button=event.currentTarget;
  button.disabled=true;
