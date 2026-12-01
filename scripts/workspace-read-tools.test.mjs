@@ -7,8 +7,8 @@ import {makeHandler} from '../apps/bot/api/chat.js';
 import {makeActivity} from '../apps/bot/api/activity.js';
 import {fixtureRedis} from './fixture-redis.mjs';
 
-const names=['monthlyCashflow','taxEstimate','balanceFloors','documents','documentDetail','receipts','receiptDetail','pendingDrafts'];
-const major=(minor)=>(minor/100).toFixed(2);
+const names=['monthlyCashflow','balanceFloors','documents','documentDetail','receipts','receiptDetail','pendingDrafts'];
+const major=minor=>minor===null?null:(minor/100).toFixed(2);
 const secret=()=>randomBytes(32).toString('hex');
 const listen=async server=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -51,6 +51,7 @@ test('banking questions use scoped read-only bank tools, including missing and u
     const available=body.tools.map(tool=>tool.function.name);
     if(body.tool_choice?.function?.name==='reviewDestination')assert.deepEqual(available,['reviewDestination']);
     else for(const name of names)assert(available.includes(name),'absent read tool '+name);
+    for(const removed of ['taxEstimate','prepareTaxUpdate'])assert(!available.includes(removed));
     for(const write of ['signDocument','confirm','setFloor','setTaxes','acceptPromise','matchPromise'])
       assert(!available.includes(write),'provider received a human-only action');
     return Response.json({choices:[{message:{role:'assistant',tool_calls:[{type:'function',id:'read-call',
@@ -91,29 +92,62 @@ test('banking questions use scoped read-only bank tools, including missing and u
       assert(facts && requests.length && requests.every(r=>r.method==='GET'),name+' must only read the bank');
       return facts;
     }
-    return {action,activity,ask,read,overview,chat};
+    return {action,http,activity,ask,read,overview,chat};
   }
   const a=await browser(),b=await browser();
-  await t.test('daily USD actual and forecast equal the independent dashboard values',async()=>{
+  await t.test('native monthly cash-flow reads preserve each same-currency account and its ledger amounts',async()=>{
     const snapshot=a.overview.monthlyCashflow;
-    const today=snapshot.today;
-    const usd=snapshot.currencies.find(row=>row.currency==='USD');
-    const current=usd.days.find(row=>row.date===today);
-    const monthly=await a.read('Что у меня сегодня с остатком в долларах?','monthlyCashflow',
-      {currency:'USD',date:'today'},'monthly_cashflow_read');
-    assert.equal(monthly.today,today);assert.equal(monthly.currencies.length,1);
-    const series=monthly.currencies[0];
-    assert.equal(series.currency,'USD');assert.equal(series.currentBalance,major(usd.currentBalanceMinor));
-    assert.equal(series.days.length,1);
-    const point=Object.fromEntries(monthly.columns.map((k,i)=>[k,series.days[0][i]]));
-    assert.equal(point.date,today);assert.equal(point.actualClose,major(current.actualCloseMinor));
-    assert.equal(point.projectedClose,major(current.projectedCloseMinor));
+    const names=new Map(a.overview.accounts.map(account=>[account.id,account.name]));
+    const compare=(result,expected,date)=>{
+      assert.deepEqual(result.accounts.map(row=>row.accountId).sort(),expected.map(row=>row.accountId).sort());
+      for(const row of result.accounts){
+        const original=expected.find(line=>line.accountId===row.accountId);
+        assert.equal(row.accountName,names.get(row.accountId));assert.equal(row.currency,original.currency);
+        assert.equal(row.currentBalance,major(original.currentBalanceMinor));assert.equal(row.days.length,1);
+        const day=original.days.find(d=>d.date===date);
+        const point=Object.fromEntries(result.columns.map((key,i)=>[key,row.days[0][i]]));
+        assert.equal(point.date,day.date);assert.equal(point.actualClose,major(day.actualCloseMinor));
+        assert.equal(point.projectedClose,major(day.projectedCloseMinor));
+      }
+    };
+    for(const currency of ['USD','BYN']){
+      const monthly=await a.read('Какие сегодня остатки на моих счетах в '+currency+'?','monthlyCashflow',
+        {currency,date:'today'},'monthly_cashflow_read');
+      assert.equal(monthly.today,snapshot.today);
+      const expected=snapshot.accounts.filter(row=>row.currency===currency);
+      assert.equal(expected.length,currency==='BYN'?2:1);
+      compare(monthly,expected,snapshot.today);
+      const aggregate=snapshot.currencies.find(row=>row.currency===currency);
+      assert.equal(aggregate.currentBalanceMinor,expected.reduce((sum,row)=>sum+row.currentBalanceMinor,0));
+    }
+    const reserve=snapshot.accounts.find(row=>row.accountId==='reserve');
+    const one=await a.read('Какой остаток ожидается на резервном счёте в конце месяца?','monthlyCashflow',
+      {accountId:'reserve',date:'monthEnd'},'monthly_cashflow_read');
+    compare(one,[reserve],snapshot.endInclusive);assert.deepEqual(one.unassigned,[]);
   });
 
-  await t.test('tax due date and major-unit amount agree with the tax profile',async()=>{
-    const actualTax=await a.action({action:'getTaxes'});
-    const tax=await a.read('Какой налог и срок платежа показывает мой профиль?','taxEstimate',{},'tax_estimate_read');
-    assert.equal(tax.currency,actualTax.currency);assert.equal(tax.dueDate,actualTax.dueDate);assert.equal(tax.due,major(actualTax.dueMinor));
+  await t.test('an incompatible account and currency or a closed account never fall back to another balance',async()=>{
+    for(const [args,status] of [[{accountId:'reserve',currency:'USD'},'currency_unavailable'],[{accountId:'archive'},'account_unavailable']]){
+      const result=await a.read('Доступен ли остаток по указанному счёту?','monthlyCashflow',
+        {...args,date:'today'},'monthly_cashflow_read');
+      assert.equal(result.status,status);assert.deepEqual(result.accounts,[]);assert.deepEqual(result.unassigned,[]);
+    }
+  });
+
+  await t.test('retired settings cannot read or write bank data through the gateway or the model',async()=>{
+    assert(!Object.hasOwn(a.overview,'taxes'));
+    const offset=bankRequests.length;
+    const inputs={regime:'income-tax',year:2026,quarter:1,incomeMinor:10000,thresholdIncomeMinor:10000,
+      expensesMinor:0,deductionsMinor:0,paidMinor:0,priorAccruedMinor:0};
+    for(const payload of [{action:'getTaxes'},{action:'setTaxes',version:1,inputs}]){
+      const {status}=await a.http('/api/chat',payload);
+      assert.equal(status,400);
+    }
+    assert.equal(bankRequests.length,offset);
+    const denied=await a.ask('Проверь сведения о старом профиле.','taxEstimate',{},503);
+    assert.equal(denied.reply.code,'model_malformed');
+    assert.equal(denied.facts,undefined);
+    assert(denied.requests.every(({path,method})=>method==='GET' && path!=='/v1/taxes'));
   });
 
   await t.test('account floor, banking identity and conversation histories stay separate',async()=>{

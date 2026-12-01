@@ -19,7 +19,9 @@ export function codec(secret){
     if(kind==='document' && (typeof data.docId!=='string' || !/^[a-z][a-z0-9-]{0,40}$/.test(data.docId) || typeof data.revision!=='string' || !/^[a-f0-9]{64}$/.test(data.revision)))throw Error('Invalid document');
     if(kind==='promise'){
       const terms=data?.terms;
-      if(!exactFields(terms,['payer','amountMinor','currency','date']) ||
+      const fields=['payer','amountMinor','currency','date'];
+      if(terms && Object.hasOwn(terms,'accountId'))fields.push('accountId');
+      if(!exactFields(terms,fields) || (Object.hasOwn(terms,'accountId') && terms.accountId!==null && !['main','reserve','usd'].includes(terms.accountId)) ||
         typeof terms.payer!=='string' || !terms.payer.trim() || terms.payer.length>80 ||
         !Number.isSafeInteger(terms.amountMinor) || terms.amountMinor<1 || terms.amountMinor>1e9 ||
         !['BYN','USD'].includes(terms.currency) || !/^\d{4}-\d{2}-\d{2}$/.test(terms.date))throw Error('Invalid promise terms');

@@ -1,8 +1,4 @@
 import {reviewLabels as labels,decisionLabels} from './workspace-review-labels.js';
-import {taxChangeDisplay} from './tax-ui.js';
-
-const settings=new Set(['balanceFloor','taxUpdate']);
-
 
 function element(parent,tag,text){
   const node=document.createElement(tag);if(text!==undefined)node.textContent=text;parent.append(node);return node;
@@ -14,19 +10,16 @@ function floorValue(value,currency){
 }
 
 // The archived card identifies a review. All terms below come from its fresh server recheck.
-function openSettings(preview,review,trigger,notify,post,onApplied,active){
-  const floor=preview.kind==='balanceFloor';
-  const title=floor?'Изменение порога остатка':'Изменение налоговых данных';
-  const changes=floor?[[preview.accountName,floorValue(preview.previousMinor,preview.currency),floorValue(preview.floorMinor,preview.currency)]]:
-    preview.changes.map(change=>taxChangeDisplay(change,preview.currency));
+function openFloorReview(preview,review,trigger,notify,post,onApplied,active){
+  const title='Изменение порога остатка';
   const dialog=element(document.body,'dialog');dialog.className='workspace-settings';
   dialog.setAttribute('aria-label',title);element(dialog,'h2',title);
   const table=element(dialog,'table'),head=element(table,'thead'),columns=element(head,'tr');
   for(const name of ['Поле','Сейчас','После сохранения'])element(columns,'th',name).scope='col';
-  const body=element(table,'tbody');
-  for(const [name,before,after] of changes){
-    const row=element(body,'tr');element(row,'th',name).scope='row';element(row,'td',before);element(row,'td',after);
-  }
+  const row=element(element(table,'tbody'),'tr');
+  element(row,'th',preview.accountName).scope='row';
+  element(row,'td',floorValue(preview.previousMinor,preview.currency));
+  element(row,'td',floorValue(preview.floorMinor,preview.currency));
   const status=element(dialog,'p');status.setAttribute('role','status');
   const controls=element(dialog,'div');controls.className='workspace-controls';
   const cancel=element(controls,'button','Отмена');cancel.type='button';cancel.dataset.cancelReview='';
@@ -46,7 +39,7 @@ function openSettings(preview,review,trigger,notify,post,onApplied,active){
     try{
       const answer=await post({action:'applyWorkspaceReview',chatId:review.chatId,reviewId:review.id,confirmed:true});
       if(answer.status!=='applied')throw Error('Проверьте текущие настройки перед повторной попыткой.');
-      status.textContent=floor?'Порог сохранён.':'Налоговые данные сохранены.';
+      status.textContent='Порог сохранён.';
       notify(status.textContent);onApplied(preview.kind);
     }catch(error){status.textContent=error.message||'Проверьте актуальные настройки.';}
     finally{
@@ -73,8 +66,8 @@ export function renderWorkspaceReview(row,review,{post,currentChat,open,onApplie
       if(!active())return;
       if(preview?.kind!==kind)throw Error('Действие изменилось. Запросите актуальные данные.');
       status.textContent='';
-      if(settings.has(kind)){
-        openSettings(preview,review,button,text=>{status.textContent=text},post,onApplied,active);
+      if(kind==='balanceFloor'){
+        openFloorReview(preview,review,button,text=>{status.textContent=text},post,onApplied,active);
       }else await open(preview,button,active,actionTicket);
     }catch(error){
       if(!active())return;

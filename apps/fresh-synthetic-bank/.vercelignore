@@ -5,6 +5,6 @@ README.md
 migration.sql
 test-fixtures/
 blob-sqlite.test.mjs
-taxes.test.mjs
+promise-reconciliation.test.mjs
 multi-draft.test.mjs
 race-matrix.test.mjs

@@ -1,9 +1,9 @@
+import {accountCatalog} from './forecast-accounts.mjs'
 import {monthlyCashflow} from './monthly-cashflow.mjs'
 import {businessData} from './demo-data.mjs'
 import {listFloors,setFloor,reviewFloor,paymentCost} from './balance-floor.mjs'
 import {businessDocuments} from './documents.mjs'
 import {dueDate,promiseRoute} from './promises.mjs'
-import {taxRoute,createDemoTaxRegister} from './taxes.mjs'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 function check(ok, status, code) {
   if (!ok) throw Object.assign(new Error(code), { status })
@@ -16,12 +16,6 @@ export function signature(secret, sessionId, action, key, expires) {
 function number(seed, index) {
   return parseInt(digest(seed + ':' + index).slice(0,8),16)
 }
-const accountCatalog = [
-  {id:'main',name:'Основной',currency:'BYN',status:'open'},
-  {id:'reserve',name:'Резервный',currency:'BYN',status:'open'},
-  {id:'usd',name:'Валютный',currency:'USD',status:'open'},
-  {id:'archive',name:'Архивный',currency:'BYN',status:'closed'}
-]
 function accountsFor(state) {
   // Keep the original main balance as its single source of truth during rollout.
   state.otherBalances ??= {reserve:20000+number(state.seed,8)%100000,usd:10000+number(state.seed,9)%50000,archive:0}
@@ -72,7 +66,6 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
         const prefix=store.sessionRouted?id+'.':''
         const sessionToken=prefix+randomBytes(32).toString('hex'), proposalToken=prefix+randomBytes(32).toString('hex')
         const state=fixtures(seed(),now)
-        state.taxRegister=createDemoTaxRegister(now)
         await store.create(id,digest(sessionToken),digest(proposalToken),now,state)
         return send(201,{sessionId:id,sessionToken,proposalToken,customer:state.customer})
       }
@@ -100,25 +93,24 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           check(method==='GET',405,'cashflow_method')
           return {status:200,result:monthlyCashflow(s,accounts,clock())}
         }
-        if(pathname==='/v1/taxes')return taxRoute(s,method,b,clock())
         if(resource==='promise-reviews'){
           if(method==='GET' && !id && !action)return {status:200,result:{date:dueDate(q.get('date'),clock())}};
           check(method==='POST' && id===key && /^[a-f0-9-]{36}$/i.test(id) && ['accept','decline'].includes(action),400,'invalid_promise_decision');
           const terms=b.terms;
-          check(terms && Object.keys(terms).length===4 && ['payer','amountMinor','currency','date'].every(k=>Object.hasOwn(terms,k)),400,'promise_fields');
-          const fingerprint=digest(JSON.stringify([terms.payer,terms.amountMinor,terms.currency,terms.date]));
+          check(terms && Object.keys(terms).length===(Object.hasOwn(terms,'accountId')?5:4) && ['payer','amountMinor','currency','date'].every(k=>Object.hasOwn(terms,k)),400,'promise_fields');
+          const fingerprint=digest(JSON.stringify([terms.payer,terms.amountMinor,terms.currency,terms.date,...(Object.hasOwn(terms,'accountId')?[terms.accountId]:[])]));
           approved('promise-review:'+action+':'+id+':'+fingerprint);
           const decisions=s.promiseReviewDecisions??={};
           if(!Object.hasOwn(decisions,id)){
             const at=new Date(clock()).toISOString();
             if(action==='accept'){
-              const saved=promiseRoute(s,'POST',null,null,{...terms,requestId:id},clock());
+              const saved=promiseRoute(s,'POST',null,null,{...terms,requestId:id},clock(),accounts);
               decisions[id]={decision:'accepted',id:saved.result.id,at,actor:'human'};
             }else decisions[id]={decision:'declined',at,actor:'human'};
           }
           return {status:200,result:decisions[id]};
         }
-        if(resource==='promises')return promiseRoute(s,method,id,action,b,clock())
+        if(resource==='promises')return promiseRoute(s,method,id,action,b,clock(),accounts)
         if(method==='GET' && !id && resource==='accounts') result={customer:s.customer,accounts}
         else if(pathname==='/v1/balance-floors' && (method==='GET'||method==='POST')){
           if(method==='POST'){

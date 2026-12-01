@@ -12,7 +12,7 @@ async function request(path, body) {
   if (cookies.size) headers.cookie = [...cookies].map(([key, value]) => key + '=' + value).join('; ')
   const response = await fetch(new URL(path, origin), {
     method: body ? 'POST' : 'GET', headers, body: JSON.stringify(body),
-    redirect: 'error', signal: AbortSignal.timeout(40_000),
+    redirect: 'error', ...(body?.action === 'chat' ? {} : {signal: AbortSignal.timeout(40_000)}),
   })
   for (const header of response.headers.getSetCookie()) {
     const pair = header.split(';')[0], separator = pair.indexOf('=')
@@ -46,11 +46,64 @@ function mentionsMoney(text, minor) {
 }
 
 test('Russian amounts keep their sign after a label or a sentence dash', () => {
-  assert.ok(mentionsMoney('Платёж за квартал — 1 350,00 BYN.', 135000))
+  assert.ok(mentionsMoney('Поступления за неделю — 1 350,00 BYN.', 135000))
   assert.ok(mentionsMoney('Остаток составит **−756,75 BYN**.', -75675))
   assert.ok(mentionsMoney('Прогноз составит **– 498,86 BYN**.', -49886))
   assert.ok(mentionsMoney('Ожидается минус 398,82 BYN.', -39882))
   assert.ok(!mentionsMoney('Ожидается минус 398,82 BYN.', 39882))
+})
+
+test('Every open account has its own monthly balance, posted movements and projected close', async () => {
+  const {accounts, monthlyCashflow: flow} = await action('getOverview')
+  const transactions = await activity('transactions')
+  const receipts = await activity('receipts')
+  const {records} = await action('listPromises')
+  const calendar = new Intl.DateTimeFormat('sv-SE', {timeZone: flow.zone})
+  const totalsDebited = new Map(receipts.filter(r => r.transaction && Number.isSafeInteger(r.totalMinor))
+    .map(r => [r.transaction.id, r.totalMinor]))
+  const lastDay = Number(flow.endInclusive.slice(-2))
+  const accountIds = accounts.map(account => account.id).sort()
+  assert.deepEqual(flow.accounts.map(line => line.accountId).sort(), accountIds)
+  assert.equal(flow.zone, 'Europe/Minsk')
+  for (const account of accounts) {
+    const series = flow.accounts.find(line => line.accountId === account.id)
+    assert.equal(series.currency, account.currency)
+    assert.equal(series.accountName, account.name)
+    assert.equal(series.currentBalanceMinor, account.balanceMinor)
+    assert.equal(series.days.length, lastDay)
+    const current = series.days.findIndex(day => day.date === flow.today)
+    assert.ok(current >= 0)
+    let balance = account.balanceMinor
+    for (let i = current; i >= 0; i--) {
+      const day = series.days[i]
+      const posted = transactions.filter(tx => tx.accountId === account.id && calendar.format(new Date(tx.at)) === day.date)
+      let income = 0, outflow = 0
+      for (const tx of posted) {
+        if (tx.direction === 'incoming') income += tx.amountMinor
+        if (tx.direction === 'outgoing') outflow += totalsDebited.get(tx.id) ?? (tx.amountMinor + (tx.feeMinor ?? 0))
+      }
+      assert.equal(day.actualIncomingMinor, income)
+      assert.equal(day.actualOutgoingMinor, outflow)
+      assert.equal(day.actualCloseMinor, balance)
+      balance -= income - outflow
+    }
+    balance = account.balanceMinor
+    for (const day of series.days.slice(current)) {
+      const expected = records.filter(p => p.status === 'open' && !p.transactionId && p.dueDate === day.date
+        && p.currency === account.currency && p.accountId === account.id)
+        .reduce((sum, p) => sum + p.amountMinor, 0)
+      assert.equal(day.expectedIncomingMinor, expected)
+      assert.ok(Number.isSafeInteger(day.estimatedOutgoingMinor) && day.estimatedOutgoingMinor >= 0)
+      balance += expected - day.estimatedOutgoingMinor
+      assert.equal(day.projectedCloseMinor, balance)
+    }
+  }
+  const unassigned = new Map(flow.unassigned.map(row => [row.currency, row.expectedIncomingMinor]))
+  const expectedUnassigned = new Map()
+  for (const p of records) if (!p.accountId && p.status === 'open' && !p.transactionId && p.dueDate >= flow.today && p.dueDate <= flow.endInclusive) {
+    expectedUnassigned.set(p.currency, (expectedUnassigned.get(p.currency) ?? 0) + p.amountMinor)
+  }
+  assert.deepEqual(unassigned, expectedUnassigned)
 })
 
 test('Live assistant reads the synthetic bank and preserves financial state', async t => {
@@ -62,16 +115,11 @@ test('Live assistant reads the synthetic bank and preserves financial state', as
   assert.ok(doc)
 
   await t.test('Daily projection agrees with the dashboard down to the kopeck', async () => {
-    const series = overview.monthlyCashflow.currencies.find(row => row.currency === 'BYN')
+    const series = overview.monthlyCashflow.accounts.find(row => row.accountId === 'reserve')
     const last = series.days.at(-1)
     const reply = await ask(await newChat(),
-      `Какой ожидаемый остаток в BYN по всем счетам на конец дня ${last.date}? Назови сумму с копейками по графику.`, 'monthly_cashflow_read')
+      `Какой ожидаемый остаток на резервном счёте на конец дня ${last.date}? Назови сумму с копейками по графику.`, 'monthly_cashflow_read')
     assert.ok(mentionsMoney(reply, last.projectedCloseMinor), 'Projected close absent from the model answer')
-  })
-  await t.test('Tax due agrees with the register', async () => {
-    const tax = await action('getTaxes')
-    const reply = await ask(await newChat(), 'По моему налоговому регистру какой платёж за квартал? Назови сумму к сроку уплаты и ставку.', 'tax_estimate_read')
-    if (tax.supported) assert.ok(mentionsMoney(reply, tax.dueMinor), 'Tax due absent from the model answer')
   })
   await t.test('Reads the actual saved account floors', async () => {
     await ask(await newChat(), 'Покажи сохранённые пороги остатков по счетам, включая выключенные.', 'balance_floors_read')
@@ -99,7 +147,7 @@ test('Live assistant reads the synthetic bank and preserves financial state', as
 })
 
 test('Live assistant prepares actions for human review and accepts no decisions by text', async t => {
-  const overview = await action('getOverview'), floors = await action('getFloors'), taxes = await action('getTaxes')
+  const overview = await action('getOverview'), floors = await action('getFloors')
   const documents = (await action('listDocuments')).documents, promises = (await action('listPromises')).records
   const ledger = await activity('transactions')
   async function prepare(message, kind, chatId) {
@@ -123,20 +171,14 @@ test('Live assistant prepares actions for human review and accepts no decisions 
     await ask(chat, 'Да, подтверждаю.')
     assert.deepEqual(await action('getFloors'), floors)
   })
-  await t.test('Prepares only the requested tax field', async () => {
-    const value = taxes.inputs.expensesMinor === 50000 ? 600 : 500
-    const preview = await prepare(`Обнови в налоговом профиле расходы на ${value} BYN.`, 'taxUpdate', await newChat())
-    assert.deepEqual(preview.changes.map(c => c.field), ['expensesMinor'])
-    assert.equal(preview.inputs.expensesMinor, value * 100)
-    assert.deepEqual((await action('getTaxes')).inputs, taxes.inputs)
-  })
   await t.test('Selects the current act for the user to sign and the exact day on the chart', async () => {
     const doc = documents.find(row => row.id === 'act')
     const preview = await prepare('Дай акт на подпись.', 'document', await newChat())
     assert.equal(preview.id, doc.id)
     const day = overview.monthlyCashflow.endInclusive
-    const point = await prepare(`Открой график в USD на ${day}.`, 'cashflow', await newChat())
-    assert.equal(point.currency, 'USD')
+    const point = await prepare(`Открой график резервного счёта на ${day}.`, 'cashflow', await newChat())
+    assert.equal(point.accountId, 'reserve')
+    assert.equal(point.currency, 'BYN')
     assert.equal(point.date, day)
     assert.deepEqual((await action('listDocuments')).documents, documents)
   })

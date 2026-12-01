@@ -1,5 +1,4 @@
 import {renderCashflow} from './cashflow-chart.js';
-import {renderTaxes} from './tax-ui.js';
 const number = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
 const money = minor => number.format(minor / 100);
 const dateLabel = iso => new Date(iso+'T12:00:00Z').toLocaleDateString('ru-RU',{day:'numeric',month:'long',timeZone:'UTC'});
@@ -12,58 +11,86 @@ function node(parent,tag,text,className) {
   return element;
 }
 
+// A currency total cannot substitute for a missing series, even when two accounts share it.
+function accountSeries(flow,account) {
+  const series=flow?.accounts?.find(row=>row.accountId===account.id && row.currency===account.currency);
+  const end=flow?.endInclusive;
+  if(!series || typeof end!=='string' || typeof flow.today!=='string' || !Array.isArray(series.days))return null;
+  const count=Number(end.slice(8));
+  if(count<28 || count>31 || series.days.length!==count)return null;
+  const complete=series.days.every((day,i)=>{
+    if(day?.date!==end.slice(0,8)+String(i+1).padStart(2,'0'))return false;
+    const fact=[day.actualIncomingMinor,day.actualOutgoingMinor,day.actualCloseMinor];
+    const forecast=[day.expectedIncomingMinor,day.estimatedOutgoingMinor,day.projectedCloseMinor];
+    return (day.date>flow.today || fact.every(Number.isSafeInteger)) &&
+      (day.date<flow.today || forecast.every(Number.isSafeInteger));
+  });
+  return complete?series:null;
+}
+
 export function installDashboard(post) {
   const root=document.querySelector('#dashboard');
-  let chosen=null,version=0;
+  let version=0;
   function show(data,review) {
     root.replaceChildren();
     document.querySelector('#business-caption').textContent=data.customer;
-    const currencies=[...new Set(data.accounts.map(a=>a.currency))];
-    if(!currencies.length){node(root,'p','Открытых счетов нет.');renderTaxes(root,data.taxes,post,refresh);return;}
-    if(review?.kind==='cashflow' && currencies.includes(review.currency))chosen=review.currency;
-    if(!currencies.includes(chosen))chosen=currencies[0];
-    const tax=data.taxes,flow=data.monthlyCashflow;
-    const series=flow?.currencies?.find(item=>item.currency===chosen && item.days?.length);
-    const balance=series?.currentBalanceMinor??data.accounts.filter(a=>a.currency===chosen).reduce((sum,a)=>sum+a.balanceMinor,0);
-    const hero=node(root,'article',undefined,'overview-hero');
-    const head=node(hero,'div',undefined,'dashboard-head cashflow-head');
-    node(head,'h2','Прогноз остатка');
-    if(currencies.length>1){
-      const options=node(head,'div',undefined,'currency-options');
-      options.setAttribute('role','group');options.setAttribute('aria-label','Валюта расчёта');
-      for(const c of currencies){
-        const button=node(options,'button',c);button.type='button';
-        button.setAttribute('aria-pressed',String(c===chosen));
-        button.onclick=()=>{chosen=c;show(data);root.querySelector('.currency-options [aria-pressed="true"]').focus();};
+    const accounts=data.accounts.filter(a=>!a.status || a.status==='open');
+    if(!accounts.length){node(root,'p','Открытых счетов нет.');return;}
+    const flow=data.monthlyCashflow;
+    const group=node(root,'section',undefined,'account-forecasts');
+    group.setAttribute('aria-label','Месячный прогноз по счетам');
+    const chartRequest=review?.kind==='cashflow';
+    let selectedChart=null;
+    for(const account of accounts){
+      const series=accountSeries(flow,account);
+      const hero=node(group,'article',undefined,'overview-hero account-forecast');
+      hero.dataset.accountId=account.id;
+      const head=node(hero,'div',undefined,'dashboard-head cashflow-head');
+      const name=node(head,'h2',account.name);name.id='forecast-'+account.id;
+      hero.setAttribute('aria-labelledby',name.id);
+      node(head,'small',account.currency,'account-currency');
+      const numbers=node(hero,'div',undefined,'account-balances');
+      const projection=node(numbers,'div',undefined,'cashflow-value');
+      const through=flow?.endInclusive;
+      node(projection,'p',series?'Прогноз на '+dateLabel(through):'Прогноз на конец месяца');
+      const net=series?.days.at(-1)?.projectedCloseMinor;
+      const final=node(projection,'strong',Number.isSafeInteger(net)?money(net):'—','large-value');
+      node(final,'small',' '+account.currency);
+      const current=node(numbers,'div',undefined,'account-current');node(current,'span','Сейчас на счёте');
+      const balance=series?.currentBalanceMinor??account.balanceMinor;
+      node(current,'strong',Number.isSafeInteger(balance)?money(balance)+' '+account.currency:'—','amount');
+      if(!series){
+        const note=node(hero,'p','Прогноз по этому счёту временно недоступен.','account-unavailable');
+        note.setAttribute('role','status');
+        node(hero,'button','Обновить прогноз').onclick=refresh;
+        continue;
       }
+      const requested=chartRequest && account.id===review.accountId &&
+        (!review.currency || account.currency===review.currency) && series.days.some(day=>day.date===review.date);
+      renderCashflow(hero,{...series,accountName:account.name},flow.today,requested?review.date:undefined);
+      if(requested)selectedChart=hero;
     }
-    const totals=node(root,'section',undefined,'summary-metrics');
-    const metric=(label,value)=>{
-      const cell=node(totals,'div');node(cell,'small',label);
-      const n=node(cell,'strong',money(value));node(n,'small',' '+chosen);
-    };
-    metric('Баланс счетов',balance);
-    if(series){
-      const schedule=series.days,through=flow.endInclusive;
-      const last=schedule.at(-1),net=last.projectedCloseMinor;
-      const projection=node(hero,'div',undefined,'cashflow-value');
-      const value=node(projection,'strong',Number.isSafeInteger(net)?money(net):'—','large-value');
-      node(value,'small',' '+chosen);
-      node(projection,'p','Ожидаемый остаток на '+dateLabel(through)+' '+through.slice(0,4));
-      const requested=review?.kind==='cashflow';
-      const available=requested && series.currency===review.currency && series.days.some(day=>day.date===review.date);
-      renderCashflow(hero,series,flow.today,available?review.date:undefined);
-      if(requested && !available)node(hero,'p','Выбранная дата или валюта больше не входит в текущий график.').setAttribute('role','status');
-      const sum=key=>schedule.reduce((total,row)=>total+(row[key]??0),0);
-      metric('Обещано к поступлению',sum('expectedIncomingMinor'));
-      const note=node(hero,'div',undefined,'projection-note');
-      const due=sum('taxDueMinor');
-      const taxText=!series.taxKnown?'Налог пока не учтён в прогнозе':tax && tax.currency!==chosen?'Налог ИП рассчитывается в '+tax.currency:'Налог ИП к уплате до '+dateLabel(through)+' · '+money(due)+' '+chosen;
-      node(note,'span',taxText);
-      node(note,'small','Ожидаемые оплаты — оценка по истории. Будущие приходы включают открытые обещания клиентов.');
-    }else{
-      const p=node(hero,'p','Месячный прогноз временно недоступен.');p.setAttribute('role','status');
-      node(hero,'button','Повторить загрузку графика').onclick=refresh;
+    if(chartRequest && !selectedChart){
+      const note=node(root,'p',review.accountId?'Запрошенный график или дата больше недоступны.':'Для перехода на график укажите счёт в чате.','forecast-status');
+      note.setAttribute('role','status');note.tabIndex=-1;note.focus();
+    }
+    const unassigned=flow?.unassigned?.filter(row=>Number.isSafeInteger(row.expectedIncomingMinor) && row.expectedIncomingMinor>0)||[];
+    if(unassigned.length){
+      const box=node(group,'section',undefined,'unassigned-promises');
+      node(box,'h2','Обещания без счёта');
+      const values=node(box,'div',undefined,'unassigned-values');
+      for(const row of unassigned){
+        const amount=node(values,'strong',money(row.expectedIncomingMinor)+' '+row.currency,'unassigned-amount');
+        amount.dataset.currency=row.currency;
+      }
+      node(box,'p','До конца месяца. Выберите счёт в разделе «Обещания», чтобы включить эти поступления в его прогноз.');
+      const dates=unassigned.flatMap(row=>(row.days||[]).map(day=>({...day,currency:row.currency}))).sort((a,b)=>a.date.localeCompare(b.date));
+      if(dates.length){
+        const details=node(box,'details');node(details,'summary','По датам');
+        const list=node(details,'ul');
+        for(const day of dates)node(list,'li',dateLabel(day.date)+' · '+money(day.expectedIncomingMinor)+' '+day.currency);
+      }
+      node(box,'button','Открыть обещания').onclick=()=>document.querySelector('[data-view=promises]').click();
     }
     const panel=node(root,'section',undefined,'ledger-preview'),top=node(panel,'div',undefined,'dashboard-head');
     node(top,'h2','Последние операции');
@@ -79,7 +106,10 @@ export function installDashboard(post) {
       node(row,'b',(incoming?'+':'−')+money(tx.amountMinor)+' '+tx.currency,incoming?'credit':'debit');
     }
     if(!data.transactions.length)node(panel,'p','Операций пока нет.');
-    renderTaxes(root,tax,post,refresh);
+    if(selectedChart){
+      selectedChart.querySelector('[role=slider]').focus({preventScroll:true});
+      selectedChart.scrollIntoView({block:'start'});
+    }
   }
   async function refresh(review){
     if(document.body.dataset.page!=='overview')return;

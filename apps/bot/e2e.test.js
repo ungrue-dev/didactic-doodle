@@ -52,12 +52,12 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.deepEqual(body.provider,{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
    if(body.tool_choice==='none')assert.equal(Object.hasOwn(body,'tools'),false);
-   else if(['prepareBalanceFloor','prepareTaxUpdate','preparePromiseReview','reviewDestination','registerPromise'].includes(body.tool_choice?.function?.name))
+   else if(['prepareBalanceFloor','preparePromiseReview','reviewDestination','registerPromise'].includes(body.tool_choice?.function?.name))
      assert.deepEqual(body.tools.map(t=>t.function.name),[body.tool_choice.function.name]);
    else assert.deepEqual(body.tools.map(x=>x.function.name).sort(),[
      'transactionReference','collect','accounts','transactions','payees','status','propose','promises','incomeForecast','registerPromise','proposeBatch',
-     'monthlyCashflow','taxEstimate','balanceFloors','documents','documentDetail','receipts','receiptDetail','pendingDrafts',
-     'prepareBalanceFloor','prepareTaxUpdate','preparePromiseReview','reviewDestination'
+     'monthlyCashflow','balanceFloors','documents','documentDetail','receipts','receiptDetail','pendingDrafts',
+     'prepareBalanceFloor','preparePromiseReview','reviewDestination'
    ].sort());
    const user=body.messages.findLast(m=>m.role==='user').content;
    assert.deepEqual(body.reasoning,{effort:'low'});
@@ -81,9 +81,9 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      if(last.role==='user')return tool(user.startsWith('Прогноз')?'incomeForecast':'promises');
      const found=JSON.parse(last.content);
      if(user.startsWith('Прогноз')){
-       assert.ok(found.tax.sources.length);
+       assert.ok(found.periods.every(period=>Array.isArray(period.accounts)));
        assert.deepEqual(found.periods.map(p=>p.kind),['week','month']);
-       return Response.json({choices:[{message:{content:'Прогноз за неделю и месяц рассчитан с учётом налога.'}}]});
+       return Response.json({choices:[{message:{content:'Прогноз за неделю и месяц по счетам готов.'}}]});
      }
      return Response.json({choices:[{message:{content:JSON.stringify(found)}}]});
    }
@@ -272,7 +272,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const readRows=await promiseApi({action:'chat',message:'Какие поступления мне обещали?'});
  assert.equal(JSON.parse(readRows.message).records.find(row=>row.payer==='Сапфир').amount,'1234.00 BYN');
  const forecastRows=await promiseApi({action:'chat',message:'Прогноз на неделю и месяц'});
- assert.equal(forecastRows.message,'Прогноз за неделю и месяц рассчитан с учётом налога.');
+ assert.equal(forecastRows.message,'Прогноз за неделю и месяц по счетам готов.');
  assert.equal((await promiseApi(listPromises)).records.length,snapshot.records.length);
  const promiseFollow=await promiseApi({action:'chat',message:'Клиент «Сапфир» обещал оплатить'},b.cookie);
  assert.equal(promiseFollow.message,'Когда и сколько ожидаете?');
@@ -392,7 +392,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.deepEqual(await historyPost({action:'listChats'}),{chats:[]});
  const firstThread=(await historyPost({action:'newChat'})).chat;
  const secondThread=(await historyPost({action:'newChat'})).chat;
- assert.deepEqual((await historyPost({action:'listChats'})).chats.map(c=>c.id),[secondThread.id,firstThread.id]);
+ assert.deepEqual(await historyPost({action:'listChats'}),{chats:[]});
  const scoped=(id,message,requestId=randomUUID())=>historyPost({action:'chat',chatId:id,message,requestId});
  const iterative=(await historyPost({action:'newChat'})).chat;
  const isolated=(await historyPost({action:'newChat'})).chat;
@@ -489,7 +489,9 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const renewed=await post({action:'chat',chatId:firstThread.id,message:'баланс'},archiveCookie);
  assert.equal(renewed.status,200);
  assert(renewed.headers.getSetCookie().some(value=>value.startsWith('vsession=')));
- for(let i=0;i<20;i++)await historyPost({action:'newChat'});
+ for(let i=0;i<20;i++){
+   const {chat}=await historyPost({action:'newChat'});await scoped(chat.id,'баланс');
+ }
  const firstPage=await historyPost({action:'listChats'});
  assert.equal(firstPage.chats.length,20);
  const older=await historyPost({action:'listChats',cursor:firstPage.nextCursor});
@@ -903,7 +905,7 @@ test('every fragment reaches the provider and only model-requested reviews can b
  }
 });
 
-test('a slow second completion can finish past 18s; the 30s deadline keeps the verified correction',async t=>{
+test('a slow HTTP completion can finish past 30s and keeps the verified correction',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'chat-deadline-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const serviceKey='s'.repeat(32),approvalKey='a'.repeat(32);
  const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>2});
@@ -911,13 +913,11 @@ test('a slow second completion can finish past 18s; the 30s deadline keeps the v
  const redis=fixtureRedis(), env={...redis.env,BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'k'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
  const {setTimeout:delay}=await import('node:timers/promises');
  const waits=new Map();
- const transport=async(url,options)=>{
-   if(url===redis.url)return redis.request(options);
-   if(new URL(url).origin===origin){
-     assert(options.method==='GET' || new URL(url).pathname==='/v1/sessions','no bank writes during correction');
-     return fetch(url,options);
-   }
-   const {messages}=JSON.parse(options.body),last=messages.at(-1);
+ const {createServer}=await import('node:http');
+ const provider=createServer(async(req,res)=>{
+   const chunks=[];for await(const chunk of req)chunks.push(chunk);
+   const {messages,tool_choice}=JSON.parse(Buffer.concat(chunks).toString());
+   const last=messages.at(-1);
    const user=messages.findLast(m=>m.role==='user').content;
    let message;
    if(user==='проверка'){
@@ -926,19 +926,29 @@ test('a slow second completion can finish past 18s; the 30s deadline keeps the v
    }else if(last.role==='user'){
      message={tool_calls:[{id:'terms',function:{name:'collect',arguments:JSON.stringify({mode:user==='7к'?'start':'update'})}}]};
    }else{
-     assert.equal(JSON.parse(options.body).tool_choice,'none');
+     assert.equal(tool_choice,'none');
      assert.ok(JSON.parse(last.content).missingFields.includes('получатель'));
      if(user!=='7к'){
        assert.equal(JSON.parse(last.content).verifiedTerms.amountMinor,600000);
        waits.set(user,(waits.get(user)||0)+1);
-       await delay(user==='нет, лучше 6к'?19000:35000,null,{signal:options.signal});
+       await delay(user==='нет, лучше 6к'?19000:35000);
      }
      message={content:'Получено'};
    }
-   return Response.json({choices:[{message}]});
+   res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message}]}));
+ });
+ const modelOrigin=await listen(provider);t.after(()=>provider.close());
+ const transport=async(url,options)=>{
+   if(url===redis.url)return redis.request(options);
+   if(new URL(url).origin===origin){
+     assert(options.method==='GET' || new URL(url).pathname==='/v1/sessions','no bank writes during correction');
+     return fetch(url,options);
+   }
+   assert.equal(new URL(url).origin,'https://openrouter.ai');
+   return fetch(modelOrigin,options);
  };
  const server=app(makeHandler(env,transport));env.APP_ORIGIN=await listen(server);t.after(()=>server.close());
- async function scenario(correction,expectedStatus){
+ async function scenario(correction){
    let cookie='';
    async function post(message){
      const r=await fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{origin:env.APP_ORIGIN,cookie,'content-type':'application/json'},body:JSON.stringify({action:'chat',message})});
@@ -946,13 +956,13 @@ test('a slow second completion can finish past 18s; the 30s deadline keeps the v
      return {status:r.status,data:await r.json()};
    }
    assert.equal((await post('7к')).status,200);
-   const answer=await post(correction);assert.equal(answer.status,expectedStatus);
-   if(expectedStatus===503)assert.equal(answer.data.code,'model_timeout');else assert.equal(answer.data.message,'Получено');
+   const answer=await post(correction);assert.equal(answer.status,200);
+   assert.equal(answer.data.message,'Получено');
    assert.deepEqual(answer.data.actionLog,['terms_incomplete']);
    assert.equal(waits.get(correction),1);
    assert.equal((await post('проверка')).data.message,'Проверено');
  }
- await Promise.all([scenario('нет, лучше 6к',200),scenario('нет, пусть будет 6к',503)]);
+ await Promise.all([scenario('нет, лучше 6к'),scenario('нет, пусть будет 6к')]);
 });
 
 test('model-requested directory resolves same-name IDs only in the issuing chat',async t=>{
@@ -1061,7 +1071,10 @@ test('the 101st dashboard chat and later pages keep the first archived conversat
  const store=chatHistory(redis.env,(_,o)=>redis.request(o),randomUUID());
  const oldest=await store.create();
  await store.append(oldest.id,randomUUID(),'Первый вопрос',{message:'Первый реальный ответ.'});
- for(let i=0;i<104;i++)await store.create();
+ for(let i=0;i<104;i++){
+   const chat=await store.create();
+   await store.append(chat.id,randomUUID(),'Вопрос '+i,{message:'Ответ'});
+ }
  const first=await store.list(0,100),last=await store.list(first.nextCursor);
  assert.equal(first.chats.length,100);assert.equal(last.chats.length,5);
  assert.equal(last.chats.at(-1).id,oldest.id);
@@ -1070,17 +1083,14 @@ test('the 101st dashboard chat and later pages keep the first archived conversat
  assert.equal(archive.messages[1].text,'Первый реальный ответ.');
 });
 
-test('income forecast exposes dated tax, reserve, source and signed net in major currency units',async()=>{
+test('income forecast preserves actual and promised amounts for each account',async()=>{
  const {promiseRead}=await import('./promised-incoming.js');
- const currencies=[{currency:'BYN',actualMinor:1234,promisedMinor:500,totalMinor:1734,taxDueMinor:2000,netMinor:-266},
-   {currency:'USD',actualMinor:0,promisedMinor:0,totalMinor:0,taxDueMinor:null,netMinor:null}];
- const taxes={supported:true,inputs:{regime:'income-tax',year:2026,quarter:2},currency:'BYN',dueDate:'2026-07-22',
-   reserveMinor:3500,dueMinor:2000,sources:[{title:'Проверенный источник',url:'https://example.test/tax'}]};
- const forecast=promiseRead({today:'2026-07-20',zone:'Europe/Minsk',periods:[{kind:'week',currencies}]},'incomeForecast',taxes);
- assert.equal(forecast.tax.reserve,'35.00 BYN');assert.equal(forecast.tax.due,'20.00 BYN');
- assert.equal(forecast.tax.dueDate,'2026-07-22');assert.deepEqual(forecast.tax.sources,taxes.sources);
- assert.equal(forecast.periods[0].currencies[0].netAfterTax,'-2.66 BYN');
- assert.equal(forecast.periods[0].currencies[1].netAfterTax,null);
+ const accounts=[{accountId:'main',accountName:'Основной',currency:'BYN',actualMinor:1234,promisedMinor:500,totalMinor:1734},
+   {accountId:'usd',accountName:'Валютный',currency:'USD',actualMinor:0,promisedMinor:0,totalMinor:0}];
+ const forecast=promiseRead({today:'2026-07-20',zone:'Europe/Minsk',periods:[{kind:'week',accounts}]},'incomeForecast');
+ assert.deepEqual(forecast.periods[0].accounts.map(row=>[row.accountId,row.received,row.promised,row.expectedTotal]),[
+   ['main','12.34 BYN','5.00 BYN','17.34 BYN'],['usd','0.00 USD','0.00 USD','0.00 USD']
+ ]);
 });
 
 test('payment fragments revalidate skipped archive turns, present real payees and preserve unrelated questions',async t=>{
@@ -1118,8 +1128,8 @@ test('payment fragments revalidate skipped archive turns, present real payees an
        else message={content:'Укажите номер счёта (accountId) и валюту (currency).'};
      }else message={content:'Ответ по фактам '+(facts.status || facts.missingFields.join(','))};
    }else{
-     assert.equal(user,'Когда платить налог?');unrelated=true;
-     message={content:'Какой налог вы имеете в виду?'};
+     assert.equal(user,'Какие документы ждут подписи?');unrelated=true;
+     message={content:'Уточните, какой документ вас интересует.'};
    }
    return Response.json({choices:[{message}]});
  };
@@ -1145,7 +1155,7 @@ test('payment fragments revalidate skipped archive turns, present real payees an
  }
  const result=await ask('в бунах, с основы');
  assert.equal(result.draft.amountMinor,600000);assert.equal(result.source,'model');assert.equal(writes,1);
- await ask('типографии');assert(!(await ask('Когда платить налог?')).draft);assert(unrelated);assert.equal(writes,1);
+ await ask('типографии');assert(!(await ask('Какие документы ждут подписи?')).draft);assert(unrelated);assert.equal(writes,1);
 });
 
 test('model narrates card actions without requesting additional bank fields or promising execution',async t=>{
@@ -1224,9 +1234,9 @@ test('dashboard reads the monthly cash flow with the session read token and tole
  const env={BANK_URL:await listen(ledger),BANK_SERVICE_KEY:serviceKey,SESSION_SECRET:'x'.repeat(32),SESSION_DB:':memory:'};
  t.after(()=>ledger.close());
  const chart={month:'2026-12',start:'2026-12-01',endInclusive:'2026-12-31',today:'2026-12-01',zone:'Europe/Minsk',
-   method:'test fixture',currencies:[{currency:'BYN',currentBalanceMinor:10000,taxKnown:true,days:[{
+   method:'test fixture',accounts:[{accountId:'main',accountName:'Основной',currency:'BYN',currentBalanceMinor:10000,days:[{
      date:'2026-12-01',actualIncomingMinor:0,actualOutgoingMinor:100,actualCloseMinor:10000,expectedIncomingMinor:200,
-     estimatedOutgoingMinor:50,taxDueMinor:0,projectedCloseMinor:10150}]}]};
+     estimatedOutgoingMinor:50,projectedCloseMinor:10150}]}]};
  let accountsToken,chartToken,chartReads=0,chartStatus=200;
  const transport=(url,options)=>{
    if(new URL(url).pathname==='/v1/accounts')accountsToken=options.headers.Authorization;
@@ -1247,9 +1257,120 @@ test('dashboard reads the monthly cash flow with the session read token and tole
  }
  const {monthlyCashflow,...cards}=await overview();assert.deepEqual(monthlyCashflow,chart);
  assert.ok(accountsToken && accountsToken!==('Bearer '+serviceKey));assert.equal(chartToken,accountsToken);
- assert.ok(cards.accounts.length && cards.transactions.length && cards.taxes);
+ assert.ok(cards.accounts.length && cards.transactions.length);
  for(const status of [404,503]){
    chartStatus=status;assert.deepEqual(await overview(),{...cards,monthlyCashflow:null});
  }
  assert.equal(chartReads,3);
+});
+
+test('chat reports complete model rounds and bounded numeric usage in Server-Timing',async t=>{
+ const {start}=await import('../../scripts/loopback.mjs');
+ let mode='tool',calls=0;
+ const model=async()=>{
+   ++calls;
+   if(mode==='rate')return new Response(null,{status:429});
+   if(mode==='network')throw Error('private-provider-error');
+   if(mode==='invalid')return new Response('{');
+   const message=calls===1
+     ? {tool_calls:[{id:'timed',type:'function',function:{name:'accounts',arguments:'{}'}}]}
+     : {content:'Остатки проверены.'};
+   const usage=calls===1?{prompt_tokens:81,completion_tokens:10,prompt_tokens_details:{cached_tokens:0},
+     completion_tokens_details:{reasoning_tokens:4},private_field:'private-usage'}:
+     {prompt_tokens:'private-usage',completion_tokens:-1};
+   const bytes=new TextEncoder().encode(JSON.stringify({choices:[{message}],usage}));
+   return new Response(new ReadableStream({async pull(controller){
+     await new Promise(resolve=>setTimeout(resolve,30));
+     controller.enqueue(bytes);controller.close();
+   }}));
+ };
+ const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+ const cookies=new Map();
+ async function post(body){
+   const response=await fetch(demo.url+'/api/chat',{method:'POST',headers:{Origin:demo.url,
+     'Content-Type':'application/json',Cookie:[...cookies.values()].join('; ')},body:JSON.stringify(body)});
+   for(const cookie of response.headers.getSetCookie()){
+     const pair=cookie.split(';')[0];cookies.set(pair.split('=')[0],pair);
+   }
+   const timing=response.headers.get('server-timing');
+   const metrics=new Map((timing?.split(', ')||[]).map(metric=>{
+     const match=/^([a-z0-9]+);dur=(\d+\.\d)(?:;desc="([\w =]+)")?$/.exec(metric);
+     assert.ok(match);return [match[1],{ms:Number(match[2]),description:match[3]}];
+   }));
+   return {status:response.status,data:await response.json(),metrics};
+ }
+ const created=await post({action:'newChat'});assert.equal(created.metrics.size,0);
+ const ask=()=>post({action:'chat',message:'баланс',chatId:created.data.chat.id,requestId:randomUUID()});
+ const success=await ask();assert.equal(success.status,200);assert.equal(calls,2);
+ const {metrics}=success;
+ assert.deepEqual([...metrics.keys()],['chat','model','bank','redis','model1','model2']);
+ assert.equal(metrics.get('model').description,'2 calls');
+ assert.equal(metrics.get('model1').description,'input=81 output=10 cached=0 reasoning=4');
+ assert.equal(metrics.get('model2').description,undefined);
+ for(const name of ['model1','model2'])assert.ok(metrics.get(name).ms>=25,'includes delayed response body');
+ assert.ok(Math.abs(metrics.get('model').ms-metrics.get('model1').ms-metrics.get('model2').ms)<0.2);
+ assert.ok(metrics.get('chat').ms>=metrics.get('model').ms);
+ for(const name of ['bank','redis'])assert.match(metrics.get(name).description,/^[1-9]\d* calls summed$/);
+ for(mode of ['rate','network','invalid']){
+   const error=await ask();
+   assert.equal(error.status,503);assert.match(error.data.code,/^model_/);
+   assert.equal(error.metrics.get('model').description,'1 calls');assert.equal(error.metrics.get('model1').description,undefined);
+ }
+ const rejected=await post({action:'chat',message:''});
+ assert.equal(rejected.status,400);assert.equal(rejected.metrics.get('model').description,'0 calls');
+ assert.equal((await post({action:'getOverview'})).metrics.size,0);
+});
+
+test('empty reservations and legacy blank index rows stay out of every archive page',async t=>{
+ const {chatHistory}=await import('./chat-history.js');
+ const redis=fixtureRedis();t.after(redis.expire);
+ const owner=randomUUID(),key='vadarod:history:v2:local:'+owner;
+ const store=chatHistory(redis.env,(_,o)=>redis.request(o),owner);
+ const stamp=new Date().toISOString();
+ const ids=Array.from({length:7},()=>randomUUID());
+ const index=ids.map((id,i)=>({id,title:'Старая тема '+i,updatedAt:stamp}));
+ const hset=['HSET',key,'index',JSON.stringify(index)];
+ for(const [i,id] of ids.entries())hset.push(id,i%2?JSON.stringify([{id:randomUUID(),user:'Вопрос '+i,assistant:'Ответ'}]):'[]');
+ await redis.request({body:JSON.stringify(hset)});
+ const blank=await store.create();
+ assert.deepEqual((await store.read(blank.id,0)).messages,[]);
+ assert.deepEqual((await store.read(ids[0],0)).messages,[]);
+ assert.deepEqual((await store.list(0,2)).chats.map(row=>row.id),[ids[1],ids[3]]);
+ assert.deepEqual((await store.list(2,2)).chats.map(row=>row.id),[ids[5]]);
+ assert.equal((await store.list(2,2)).nextCursor,undefined);
+ const requestId=randomUUID();
+ assert.deepEqual(await Promise.all(Array.from({length:4},()=>store.accept(ids[0],requestId,'Первое сообщение'))),[1,1,1,1]);
+ assert.equal(await store.accept(ids[0],requestId,'Другой запрос'),-2);
+ const waiting=await store.read(ids[0],0,true);
+ assert.equal(waiting.chat.title,'Первое сообщение');assert.equal(waiting.chats[0].id,ids[0]);
+ assert.deepEqual(waiting.messages,[{role:'user',text:'Первое сообщение'}]);
+ assert.deepEqual(await Promise.all(Array.from({length:4},()=>store.append(ids[0],requestId,'Первое сообщение',{message:'Ответ получен'}))),[true,true,true,true]);
+ assert.equal((await store.read(ids[0],0)).messages.length,2);
+});
+
+test('first accepted message is visible during model work and an upstream error completes that same turn',async t=>{
+ const {start}=await import('../../scripts/loopback.mjs');
+ let arrived,release;
+ const started=new Promise(resolve=>arrived=resolve),gate=new Promise(resolve=>release=resolve);
+ const demo=await start(0,{model:async()=>{arrived();await gate;return new Response(null,{status:502})}});
+ t.after(demo.close);
+ const jar=new Map();
+ async function post(body){
+   const res=await fetch(demo.url+'/api/chat',{method:'POST',headers:{origin:demo.url,'content-type':'application/json',cookie:[...jar.values()].join('; ')},body:JSON.stringify(body)});
+   for(const value of res.headers.getSetCookie()){const cookie=value.split(';')[0];jar.set(cookie.split('=')[0],cookie)}
+   return [res.status,await res.json()];
+ }
+ const [, {chat}]=await post({action:'newChat'});
+ assert.deepEqual(await post({action:'listChats'}),[200,{chats:[]}]);
+ const body={action:'chat',chatId:chat.id,requestId:randomUUID(),message:'Мой первый вопрос'};
+ const pending=post(body);
+ try{
+   await Promise.race([started,pending.then(([status])=>assert.fail('provider was not reached: '+status))]);
+   const [,list]=await post({action:'listChats'});assert.deepEqual(list.chats.map(row=>[row.id,row.title]),[[chat.id,body.message]]);
+   const [,archive]=await post({action:'getChat',chatId:chat.id});
+   assert.deepEqual(archive.messages,[{role:'user',text:body.message}]);
+ }finally{release()}
+ const [status,failure]=await pending;assert.equal(status,503);assert.equal(failure.historySaved,true);
+ const [,archive]=await post({action:'getChat',chatId:chat.id});assert.deepEqual(archive.messages,[{role:'user',text:body.message},{role:'notice',text:failure.error}]);
+ await post(body);assert.deepEqual((await post({action:'getChat',chatId:chat.id}))[1].messages,archive.messages);
 });

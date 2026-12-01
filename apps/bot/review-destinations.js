@@ -7,7 +7,8 @@ const props={
   kind:{type:'string',enum:kinds},
   id:{type:'string',maxLength:80,description:'ID существующей банковской записи. При неоднозначности опусти поле.'},
   date:{type:'string',description:'Для графика: дата ISO, today, tomorrow или monthEnd.'},
-  currency:{type:'string',enum:['BYN','USD']}
+  currency:{type:'string',enum:['BYN','USD']},
+  accountId:{type:'string',pattern:'^[a-z][a-z0-9_-]{0,40}$',description:'Для графика: ID конкретного открытого счёта, названного пользователем.'}
 };
 export const destinationProposalTools=[{type:'function',function:{name:'reviewDestination',
   description:'По явной просьбе пользователя предложить открыть документ для просмотра/подписи, квитанцию, активный платёжный черновик, диалог учебного поступления или точку месячного графика. Только проверка и ссылка на штатный экран; переход и все решения делает человек. При нескольких вариантах предложи открыть конкретный по названию или ID.',
@@ -16,9 +17,10 @@ export const destinationProposalTools=[{type:'function',function:{name:'reviewDe
 export function validateDestinationTool(name,args){
   if(name!=='reviewDestination' || !args || typeof args!=='object' || Array.isArray(args) ||
       !kinds.includes(args.kind) || Object.keys(args).some(k=>!Object.hasOwn(props,k)))throw Error('invalid_destination');
-  const {kind,id,date,currency}=args;
+  const {kind,id,date,currency,accountId}=args;
   if(id!==undefined && (typeof id!=='string' || (kind==='document'?!docId.test(id):!['receipt','draft'].includes(kind)||!uuid.test(id))))throw Error('invalid_destination_id');
-  if((date!==undefined || currency!==undefined) && kind!=='cashflow')throw Error('invalid_chart_fields');
+  if((date!==undefined || currency!==undefined || accountId!==undefined) && kind!=='cashflow')throw Error('invalid_chart_fields');
+  if(accountId!==undefined && (typeof accountId!=='string' || !/^[a-z][a-z0-9_-]{0,40}$/u.test(accountId)))throw Error('invalid_chart_account');
   if(currency!==undefined && !props.currency.enum.includes(currency))throw Error('invalid_currency');
   if(date!==undefined && (typeof date!=='string' || !/^(?:\d{4}-\d{2}-\d{2}|today|tomorrow|monthEnd)$/.test(date)))throw Error('invalid_date');
 }
@@ -34,6 +36,15 @@ const review=preview=>({status:'review',preview});
 const labels={document:'Открыть документ',receipt:'Открыть квитанцию',draft:'Проверить черновик',incoming:'Открыть демо-поступление',cashflow:'Открыть график'};
 const months='января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(' ');
 const relative=(date,flow)=>date==='today'?flow.today:date==='tomorrow'?new Date(Date.parse(flow.today+'T12:00:00Z')+86400000).toISOString().slice(0,10):date==='monthEnd'?flow.endInclusive:date;
+
+function namedAccount(account,text){
+  const words=tokens(text),name=normalize(account.accountName);
+  if(words.includes(' id '+account.accountId+' '))return true;
+  if((name!==account.currency.toLowerCase() && words.includes(' '+name+' ')) ||
+    (account.accountId!==account.currency.toLowerCase() && words.includes(' '+account.accountId+' ')))return true;
+  if(!/^[а-я]+(?:ый|ой|ий)$/u.test(name))return false;
+  return new RegExp('(?:^| )'+name.slice(0,-2)+'(?:ый|ой|ий|ого|его|ому|ему|ом|ем)(?: |$)','u').test(text);
+}
 
 async function chart(args,text,raw,bankGet){
   const flow=await bankGet('monthly-cashflow');
@@ -52,11 +63,26 @@ async function chart(args,text,raw,bankGet){
     const day=/(?:^|\s)(?:на|за)\s+([0-3]?\d)(?:-?(?:е|го|й))?(?:\s+число)?(?=\s|$)/gu;
     for(const [,d] of text.matchAll(day))dates.add(flow.month+'-'+d.padStart(2,'0'));
   }
-  if(units.size!==1 || dates.size!==1)return generic('clarify','specify_one_date_and_currency');
-  const [currency]=units,[date]=dates;
-  if((args.date && relative(args.date,flow)!==date) || (args.currency && args.currency!==currency))return generic('clarify','chart_terms_conflict');
-  if(!flow.currencies.some(c=>c.currency===currency && c.days.some(d=>d.date===date)))return generic('not_found','outside_month_or_currency_unavailable');
-  return review({kind:'cashflow',label:labels.cashflow,date,currency});
+  if(units.size>1 || dates.size>1)return generic('clarify','specify_one_date_and_account');
+  const dateHint=/(?:^| )(?:через|вчера|послезавтра|понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье|недел[а-я]*|дн[яей]*|[0-9]+)(?: |$)/u;
+  if(!dates.size && dateHint.test(text))return generic('clarify','specify_one_date_and_account');
+  const date=dates.size?[...dates][0]:flow.today;
+  const [currency]=units;
+  if((args.date && relative(args.date,flow)!==date) || (args.currency && currency && args.currency!==currency))return generic('clarify','chart_terms_conflict');
+  if(date<flow.start || date>flow.endInclusive)return generic('not_found','outside_month');
+  if(!Array.isArray(flow.accounts))return generic('not_found','account_forecast_unavailable');
+  const named=flow.accounts.filter(account=>namedAccount(account,text));
+  if(/(?:^| )(?:архивн(?:ый|ой|ого|ому|ом)|archive)(?: |$)/u.test(text))return generic('not_found','account_unavailable');
+  const options=named.length?named:flow.accounts.filter(account=>!currency || account.currency===currency);
+  if(named.some(account=>currency && account.currency!==currency))return generic('clarify','chart_terms_conflict');
+  if(!options.length)return generic('not_found','account_unavailable');
+  if(options.length!==1){
+    return {...generic('clarify','choose_one_account',options.slice(0,8).map(a=>({id:a.accountId,title:a.accountName,currency:a.currency}))),date};
+  }
+  const [account]=options;
+  if((args.accountId && account.accountId!==args.accountId) || (args.currency && account.currency!==args.currency))return generic('clarify','chart_terms_conflict');
+  if(!account.days.some(row=>row.date===date))return generic('not_found','outside_month');
+  return review({kind:'cashflow',label:labels.cashflow,date,currency:account.currency,accountId:account.accountId,accountName:account.accountName});
 }
 
 function described(row,text){
@@ -87,11 +113,12 @@ function ordinal(text){
   return ordinals.findIndex(stem=>new RegExp('^'+stem+'(?:ый|ой|ий|ью|ая|яя|ую|юю|ье|е|я|ю)$','u').test(word));
 }
 export function isDestinationChoiceReply(text,priorChoice){
-  if(typeof text!=='string' || !priorChoice || !['document','draft','receipt'].includes(priorChoice.kind) ||
+  if(typeof text!=='string' || !priorChoice || !['document','draft','receipt','cashflow'].includes(priorChoice.kind) ||
      !Array.isArray(priorChoice.ids) || !priorChoice.ids.length || priorChoice.ids.length>8 || text.length>130)return false;
   const reply=choiceText(text);
   if(!reply || /[?;\n]/u.test(text))return false;
   if(ordinal(reply)>=0 || priorChoice.ids.includes(reply))return true;
+  if(priorChoice.kind==='cashflow')return /^(?:основн|резервн|валютн)(?:ый|ой|ий|ого|ому|ом)(?: счет(?:а|у|е)?)?$/u.test(reply);
   return priorChoice.kind==='document' && /^(?:акт(?:а|у|ом|е)?|смет[ауые]|накладн(?:ая|ую|ой)|договор(?:а|у)?|соглашени[ея])(?:\s+[а-я0-9-]+){0,4}$/u.test(reply) &&
     !/(?:отмен|отправ|запла|покаж|подпиш|измени|сдела|обнови|откро|оплати|удали|зачисли|переведи)/u.test(reply);
 }
@@ -99,6 +126,16 @@ async function resolveChoice(args,text,bankGet,prior){
   if(args.kind!==prior.kind)return generic('clarify','choose_from_previous_records');
   const reply=choiceText(text),rank=ordinal(reply);
   let id=rank>=0?prior.ids[rank]:prior.ids.find(candidate=>candidate===reply);
+  if(args.kind==='cashflow'){
+    if(typeof prior.date!=='string' || !/^\d{4}-\d{2}-\d{2}$/u.test(prior.date))return generic('clarify','specify_one_date_and_account');
+    const flow=await bankGet('monthly-cashflow');
+    const candidates=(flow.accounts??[]).filter(account=>prior.ids.includes(account.accountId));
+    const selected=id?candidates.find(account=>account.accountId===id):candidates.find(account=>namedAccount(account,reply));
+    if(!selected || (args.accountId && args.accountId!==selected.accountId))return generic('clarify','choose_from_previous_accounts');
+    if((args.currency && args.currency!==selected.currency) || (args.date && relative(args.date,flow)!==prior.date))return generic('clarify','chart_terms_conflict');
+    if(!selected.days.some(row=>row.date===prior.date))return generic('not_found','outside_month');
+    return review({kind:'cashflow',label:labels.cashflow,date:prior.date,currency:selected.currency,accountId:selected.accountId,accountName:selected.accountName});
+  }
   if(!id && rank<0 && args.kind==='document'){
     const {documents}=await bankGet('documents');
     const matches=documents.filter(row=>prior.ids.includes(row.id) && described(row,reply));

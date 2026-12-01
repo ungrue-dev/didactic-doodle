@@ -11,17 +11,37 @@ if (/^\/embed\/?$/.test(location.pathname)) document.body.classList.add('embedde
 const log=document.querySelector('#log'),form=document.querySelector('form'),input=document.querySelector('#msg');
 const add=(parent,tag,value)=>{const e=document.createElement(tag);e.textContent=value;parent.append(e);return e};
 const scroll=()=>log.lastElementChild?.scrollIntoView({block:'end'});
-// Both entry points may create the first session. Dispatch them in order so
-// the second request carries the cookie installed by the first response.
-let sessionRequest=Promise.resolve();
-function post(body){
+// A short bank read installs the session cookie before the first model call.
+// Replies in different conversations can then finish independently.
+let sessionRequest=Promise.resolve(),bankReady=false,bootstrap;
+async function post(body){
+ if(body.action==='chat'){
+   await sessionRequest;
+   if(!bankReady){
+     bootstrap??=post({action:'getFloors'}).finally(()=>{bootstrap=undefined});
+     await bootstrap;
+   }
+   return sendRequest(body);
+ }
  if(body.action==='newChat' && historyUI?.id)return sendRequest(body);
- if(!['chat','prepareIncoming','newChat','getFloors','getOverview'].includes(body.action))return sendRequest(body);
+ if(!['prepareIncoming','newChat','getFloors','getOverview'].includes(body.action))return sendRequest(body);
  const result=sessionRequest.then(()=>sendRequest(body));
- sessionRequest=result.catch(()=>{});
+ sessionRequest=result.then(()=>{if(body.action!=='newChat')bankReady=true},()=>{});
  return result;
 }
-async function sendRequest(body){const r=await fetch('/api/chat',{...(body.action==='chat'?{signal:AbortSignal.timeout(60000)}:{}),method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Сервис недоступен.'),{code:d.code,status:r.status,actionLog:d.actionLog,historySaved:d.historySaved});return d}
+async function sendRequest(body){
+ let response,data;
+ try{
+   response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   data=await response.json();
+ }catch(error){
+   if(error instanceof SyntaxError)throw Error('Сервис вернул нечитаемый ответ.');
+   if(error instanceof TypeError)throw Error('Связь с сервисом прервалась. Проверьте историю чата.');
+   throw error;
+ }
+ if(!response.ok)throw Object.assign(Error(data.error||'Сервис недоступен.'),{code:data.code,status:response.status,actionLog:data.actionLog,historySaved:data.historySaved});
+ return data;
+}
 const fields={totalMinor:'Всего к списанию',expiresAt:'Действителен до',accountName:'Название счёта',payeeName:'Получатель',balanceAfterMinor:'Остаток',transaction:'Операция',draftId:'Черновик',at:'Время',direction:'Направление',eventKey:'Номер события',id:'Номер',accountId:'Счёт',payeeId:'Код получателя',amountMinor:'Сумма',currency:'Валюта',status:'Статус',feeMinor:'Комиссия'};
 function show(parent,obj){
  const states={pending:'На проверке',cancelled:'Отклонён',confirmed:'Подтверждён',incoming:'Поступление',outgoing:'Списание'};
@@ -251,9 +271,9 @@ function archivedPending(root,chatId){
  }).catch(()=>{});
 }
 const sending=new Set();
-let navigating=false,preparing=false;
+let navigating=false;
 function updateComposer(){
- const disabled=(navigating && !historyUI?.creating)||preparing||sending.has(historyUI?.id);
+ const disabled=navigating || sending.has(historyUI?.thread);
  form.querySelector('button').disabled=disabled;
 }
 function notifyError(message){
@@ -269,8 +289,8 @@ let historyUI;
 historyUI=installHistory({
  post,
  blocked(value){navigating=value;log.inert=value;updateComposer()},
- activate(messages,error,background){
-   log.replaceChildren();input.value='';
+ activate(messages,error,background,nodes){
+   log.replaceChildren(...(nodes||[]));input.value='';
    const lastDraftAnswer=messages.findLast(m=>m.actionLog?.includes('draft_created'));
    for(const message of messages){
      const row=add(log,'article','');row.className='archived';
@@ -291,7 +311,6 @@ const workspaceUI={
  post,currentChat:()=>historyUI.id,
  onApplied(kind){
    if(kind==='balanceFloor')document.querySelector('#balance-floor').dispatchEvent(new Event('floor-changed'));
-   else if(kind==='taxUpdate')refreshDashboard();
  },
  async open(preview,trigger,active,actionTicket){
    switch(preview.kind){
@@ -324,7 +343,7 @@ function renderPromiseReview(line,review,chatId){
  const terms=review.terms;
  const money=new Intl.NumberFormat('ru-RU',{style:'currency',currency:terms.currency});
  const rows=add(section,'dl','');
- for(const [label,value] of [['Плательщик',terms.payer],['Сумма',money.format(terms.amountMinor/100)],['Срок',terms.date]]){
+ for(const [label,value] of [['Плательщик',terms.payer],['Сумма',money.format(terms.amountMinor/100)],['Срок',terms.date],['Счёт зачисления',review.accountName||'Счёт не указан']]){
    const row=add(rows,'div','');add(row,'dt',label);add(row,'dd',value);
  }
  const status=add(section,'p','Запись появится в списке обещаний после подтверждения.');status.setAttribute('role','status');
@@ -361,7 +380,7 @@ function renderPayeeDirectory(line,directory,chatId){
      if(!(payee.name+' '+payee.id).toLocaleLowerCase('ru').includes(query))continue;
      const button=add(add(list,'li',''),'button',payee.name+' · '+payee.id);button.type='button';
      button.onclick=async()=>{
-       if(historyUI.id!==chatId || !line.isConnected || sending.has(chatId) || navigating || preparing)return;
+       if(historyUI.id!==chatId || !line.isConnected || sending.has(historyUI.thread) || navigating)return;
        const message='Выбираю получателя: '+payee.name+' ('+payee.id+')';
        await submitChat(message,{listId:directory.listId,id:payee.id},chatId);
      };
@@ -374,51 +393,48 @@ function renderPayeeDirectory(line,directory,chatId){
 }
 form.onsubmit=event=>{event.preventDefault();return submitChat(input.value.trim())};
 async function submitChat(message,selection,sourceChat){
- if(!message||(navigating && !historyUI.creating)||preparing||sending.has(historyUI.id))return;
- preparing=true;updateComposer();
- let chatId;
- try{chatId=await historyUI.ensure()}finally{preparing=false;updateComposer()}
- if(!chatId || (selection && chatId!==sourceChat))return;
- sending.add(chatId);updateComposer();if(!selection)input.value='';
+ const thread=historyUI.thread;
+ if(!message || navigating || sending.has(thread) || (selection && thread.id!==sourceChat))return;
+ sending.add(thread);updateComposer();if(!selection)input.value='';
  document.querySelector('#intro').hidden=true;
  add(log,'article',message).className='mine';
- const line=add(log,'article','Готовлю ответ…');line.className='waiting';scroll();
- const work=(async()=>{
-   try{
-     const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{})});
-     if(line.isConnected){
-       if(d.source==='system')serviceNotice(line,d.error,d.actionLog,d.workspaceReview);
-       else{renderAssistantAnswer(line,d.message,d.actionLog,d.workspaceReview);line.className='answer'}
-       log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
-       if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
-       if(d.promiseReview)renderPromiseReview(line,d.promiseReview,chatId);
-       if(d.draft)card(d);
-       else if(d.drafts?.length){
-         const group=add(line,'section','');
-         group.className='batch-drafts';group.setAttribute('aria-label','Отдельные черновики переводов');
-         d.drafts.forEach((entry,index)=>card(entry,add(group,'aside',''),'Перевод '+(index+1)+' из '+d.drafts.length));
-       }
+ const line=add(log,'article','Помощник готовит ответ…');line.className='waiting';line.setAttribute('role','status');scroll();
+ const nodes=[...log.children];
+ let chatId;
+ try{
+   chatId=await historyUI.ensure(thread);
+   historyUI.track(thread,nodes);
+   const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{})});
+   if(line.isConnected){
+     if(d.source==='system')serviceNotice(line,d.error,d.actionLog,d.workspaceReview);
+     else{renderAssistantAnswer(line,d.message,d.actionLog,d.workspaceReview);line.className='answer'}
+     log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
+     if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
+     if(d.promiseReview)renderPromiseReview(line,d.promiseReview,chatId);
+     if(d.draft)card(d);
+     else if(d.drafts?.length){
+       const group=add(line,'section','');
+       group.className='batch-drafts';group.setAttribute('aria-label','Отдельные черновики переводов');
+       d.drafts.forEach((entry,index)=>card(entry,add(group,'aside',''),'Перевод '+(index+1)+' из '+d.drafts.length));
      }
-     if(d.draft||d.drafts)pendingChanged();
-     if(d.historySaved===false){
-       const warning=d.historyError==='archive_limit'
-         ?'Ответ не сохранён: достигнут предел истории чата.'
-         :'Ответ не сохранён: история временно недоступна.';
-       if(line.isConnected)notifyError(warning);
-       historyUI.failed(chatId,warning);
-     }
-     await historyUI.changed();
-   }catch(error){
-     serviceNotice(line,error.message,error.actionLog);
-     if(error.historySaved)await historyUI.changed();else historyUI.failed(chatId,error.message);
-     if(!selection && line.isConnected && historyUI.id===chatId && !input.value)input.value=message;
-   }finally{
-     sending.delete(chatId);updateComposer();
-     if(line.isConnected && !log.hidden){scroll();if(!document.querySelector('dialog[open]') && document.activeElement===document.body)input.focus()}
    }
- })();
- historyUI.track(chatId,work);
-};
+   if(d.draft||d.drafts)pendingChanged();
+   if(d.historySaved===false){
+     const warning=d.historyError==='archive_limit'
+       ?'Ответ не сохранён: достигнут предел истории чата.'
+       :'Ответ не сохранён: история временно недоступна.';
+     if(line.isConnected)notifyError(warning);
+     historyUI.failed(chatId,warning);
+   }
+ }catch(error){
+   serviceNotice(line,error.message,error.actionLog);
+   if(!error.historySaved)historyUI.failed(chatId,error.message);
+   if(!selection && line.isConnected && historyUI.thread===thread && !input.value)input.value=message;
+ }finally{
+   sending.delete(thread);historyUI.finished(chatId);updateComposer();
+   if(line.isConnected && !log.hidden){scroll();if(!document.querySelector('dialog[open]') && document.activeElement===document.body)input.focus()}
+ }
+}
 document.querySelector('[data-batch-example]').onclick=async event=>{
  const button=event.currentTarget;
  button.disabled=true;

@@ -450,8 +450,8 @@
     },
     "/v1/monthly-cashflow": {
       "get": {
-        "summary": "Read current Minsk calendar month cash flows in minor units per currency",
-        "description": "One snapshot of open accounts. Actual values end today. Projected closing balances start at the current balance and include open promises, estimated recurring historical expenses and tax by its due date, starting today. Unknown tax is null and omitted from that projection.",
+        "summary": "Read actual and projected daily cash flow per open account for the current Minsk month",
+        "description": "Amounts are minor units. Each account includes its own posted transactions, estimated expenses and assigned promises. Unassigned promises are reported by currency and date; compatibility currency projections include them once.",
         "responses": {
           "200": {
             "description": "Every local calendar day, including today in both the actual and projected series.",
@@ -466,6 +466,8 @@
                     "today",
                     "zone",
                     "method",
+                    "accounts",
+                    "unassigned",
                     "currencies"
                   ],
                   "properties": {
@@ -491,25 +493,29 @@
                     "method": {
                       "type": "string"
                     },
-                    "currencies": {
+                    "accounts": {
                       "type": "array",
                       "items": {
                         "type": "object",
                         "required": [
+                          "accountId",
+                          "accountName",
                           "currency",
                           "currentBalanceMinor",
-                          "taxKnown",
                           "days"
                         ],
                         "properties": {
+                          "accountId": {
+                            "type": "string"
+                          },
+                          "accountName": {
+                            "type": "string"
+                          },
                           "currency": {
                             "type": "string"
                           },
                           "currentBalanceMinor": {
                             "type": "integer"
-                          },
-                          "taxKnown": {
-                            "type": "boolean"
                           },
                           "days": {
                             "type": "array",
@@ -524,7 +530,6 @@
                                 "actualCloseMinor",
                                 "expectedIncomingMinor",
                                 "estimatedOutgoingMinor",
-                                "taxDueMinor",
                                 "projectedCloseMinor"
                               ],
                               "properties": {
@@ -566,7 +571,120 @@
                                   ],
                                   "minimum": 0
                                 },
-                                "taxDueMinor": {
+                                "projectedCloseMinor": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "unassigned": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "currency",
+                          "expectedIncomingMinor",
+                          "days"
+                        ],
+                        "properties": {
+                          "currency": {
+                            "type": "string"
+                          },
+                          "expectedIncomingMinor": {
+                            "type": "integer"
+                          },
+                          "days": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "date",
+                                "expectedIncomingMinor"
+                              ],
+                              "properties": {
+                                "date": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "expectedIncomingMinor": {
+                                  "type": "integer"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "currencies": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "currency",
+                          "currentBalanceMinor",
+                          "days"
+                        ],
+                        "properties": {
+                          "currency": {
+                            "type": "string"
+                          },
+                          "currentBalanceMinor": {
+                            "type": "integer"
+                          },
+                          "days": {
+                            "type": "array",
+                            "minItems": 28,
+                            "maxItems": 31,
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "date",
+                                "actualIncomingMinor",
+                                "actualOutgoingMinor",
+                                "actualCloseMinor",
+                                "expectedIncomingMinor",
+                                "estimatedOutgoingMinor",
+                                "projectedCloseMinor"
+                              ],
+                              "properties": {
+                                "date": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "actualIncomingMinor": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "minimum": 0
+                                },
+                                "actualOutgoingMinor": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "minimum": 0
+                                },
+                                "actualCloseMinor": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "expectedIncomingMinor": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "minimum": 0
+                                },
+                                "estimatedOutgoingMinor": {
                                   "type": [
                                     "integer",
                                     "null"
@@ -592,6 +710,311 @@
           },
           "401": {
             "description": "Session credential required"
+          }
+        }
+      }
+    },
+    "/v1/promises": {
+      "get": {
+        "summary": "Read promises and calendar week/month income totals from this session",
+        "description": "Per-account totals include posted income and outstanding assigned promises. Unallocated promises are shown separately. Legacy currency totals include unallocated promises.",
+        "responses": {
+          "200": {
+            "description": "Per-account cash receipts in minor units; both period endpoints are inclusive.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "today",
+                    "zone",
+                    "records",
+                    "periods",
+                    "incoming"
+                  ],
+                  "properties": {
+                    "today": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "zone": {
+                      "const": "Europe/Minsk"
+                    },
+                    "records": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "payer",
+                          "dueDate",
+                          "amountMinor",
+                          "currency",
+                          "accountId",
+                          "version",
+                          "status"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "payer": {
+                            "type": "string"
+                          },
+                          "dueDate": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000000000
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "accountId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "version": {
+                            "type": "integer"
+                          },
+                          "status": {
+                            "enum": [
+                              "open",
+                              "matched",
+                              "overdue",
+                              "cancelled"
+                            ]
+                          },
+                          "transactionId": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "periods": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "kind",
+                          "start",
+                          "endInclusive",
+                          "accounts",
+                          "unassigned",
+                          "currencies"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "week",
+                              "month"
+                            ]
+                          },
+                          "start": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "endInclusive": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "accounts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "accountId",
+                                "accountName",
+                                "currency",
+                                "actualMinor",
+                                "promisedMinor",
+                                "totalMinor"
+                              ],
+                              "properties": {
+                                "accountId": {
+                                  "type": "string"
+                                },
+                                "accountName": {
+                                  "type": "string"
+                                },
+                                "currency": {
+                                  "type": "string"
+                                },
+                                "actualMinor": {
+                                  "type": "integer"
+                                },
+                                "promisedMinor": {
+                                  "type": "integer"
+                                },
+                                "totalMinor": {
+                                  "type": "integer"
+                                }
+                              }
+                            }
+                          },
+                          "unassigned": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "currency",
+                                "promisedMinor"
+                              ],
+                              "properties": {
+                                "currency": {
+                                  "type": "string"
+                                },
+                                "promisedMinor": {
+                                  "type": "integer"
+                                }
+                              }
+                            }
+                          },
+                          "currencies": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "currency",
+                                "actualMinor",
+                                "promisedMinor",
+                                "totalMinor"
+                              ],
+                              "properties": {
+                                "currency": {
+                                  "type": "string"
+                                },
+                                "actualMinor": {
+                                  "type": "integer"
+                                },
+                                "promisedMinor": {
+                                  "type": "integer"
+                                },
+                                "totalMinor": {
+                                  "type": "integer"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "incoming": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "at",
+                          "accountId",
+                          "currency",
+                          "amountMinor"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "accountId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "amountMinor": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1000000000
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Register a promise with optional account assignment",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "payer",
+                  "amountMinor",
+                  "currency",
+                  "date",
+                  "requestId"
+                ],
+                "properties": {
+                  "payer": {
+                    "type": "string"
+                  },
+                  "amountMinor": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  },
+                  "currency": {
+                    "enum": [
+                      "BYN",
+                      "USD"
+                    ]
+                  },
+                  "date": {
+                    "type": "string",
+                    "description": "ISO or supported relative Minsk date"
+                  },
+                  "accountId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "main",
+                      "reserve",
+                      "usd",
+                      null
+                    ],
+                    "description": "Target open account in the promise currency. Null explicitly leaves the promise unassigned."
+                  },
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing record updated or request replayed"
+          },
+          "201": {
+            "description": "Promise created"
+          },
+          "400": {
+            "description": "Invalid terms or incompatible account"
+          },
+          "409": {
+            "description": "Record or matching transaction has changed"
           }
         }
       }
@@ -675,6 +1098,19 @@
                       "date": {
                         "type": "string",
                         "format": "date"
+                      },
+                      "accountId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "main",
+                          "reserve",
+                          "usd",
+                          null
+                        ],
+                        "description": "Target open account in the promise currency. Null explicitly leaves the promise unassigned."
                       }
                     }
                   },
@@ -771,6 +1207,19 @@
                       "date": {
                         "type": "string",
                         "format": "date"
+                      },
+                      "accountId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "main",
+                          "reserve",
+                          "usd",
+                          null
+                        ],
+                        "description": "Target open account in the promise currency. Null explicitly leaves the promise unassigned."
                       }
                     }
                   },
@@ -806,6 +1255,193 @@
             "description": "Another decision was already recorded"
           }
         }
+      }
+    },
+    "/v1/promises/{id}/edit": {
+      "post": {
+        "summary": "Edit terms; omitted accountId preserves the previous assignment",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "payer",
+                  "amountMinor",
+                  "currency",
+                  "date",
+                  "version"
+                ],
+                "properties": {
+                  "payer": {
+                    "type": "string"
+                  },
+                  "amountMinor": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  },
+                  "currency": {
+                    "enum": [
+                      "BYN",
+                      "USD"
+                    ]
+                  },
+                  "date": {
+                    "type": "string",
+                    "description": "ISO or supported relative Minsk date"
+                  },
+                  "accountId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "main",
+                      "reserve",
+                      "usd",
+                      null
+                    ],
+                    "description": "Target open account in the promise currency. Null explicitly leaves the promise unassigned."
+                  },
+                  "version": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing record updated or request replayed"
+          },
+          "400": {
+            "description": "Invalid terms or incompatible account"
+          },
+          "409": {
+            "description": "Record or matching transaction has changed"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/promises/{id}/match": {
+      "post": {
+        "summary": "Match one booked income with the same currency, amount and any explicit account",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version",
+                  "transactionId"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "integer"
+                  },
+                  "transactionId": {
+                    "type": "string"
+                  },
+                  "accountId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "main",
+                      "reserve",
+                      "usd",
+                      null
+                    ],
+                    "description": "Target open account in the promise currency. Null explicitly leaves the promise unassigned."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing record updated or request replayed"
+          },
+          "400": {
+            "description": "Invalid terms or incompatible account"
+          },
+          "409": {
+            "description": "Record or matching transaction has changed"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/promises/{id}/cancel": {
+      "post": {
+        "summary": "Cancel an outstanding promise",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing record updated or request replayed"
+          },
+          "400": {
+            "description": "Invalid terms or incompatible account"
+          },
+          "409": {
+            "description": "Record or matching transaction has changed"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
       }
     },
     "/v1/balance-floors": {
@@ -1057,121 +1693,6 @@
           },
           "409": {
             "description": "Version or signature conflict"
-          }
-        }
-      }
-    },
-    "/v1/taxes": {
-      "get": {
-        "summary": "Read Belarus sole-proprietor tax estimate, personal register, deadlines, sources and assumptions",
-        "responses": {
-          "200": {
-            "description": "Calculation in BYN minor units. Unsupported tax regimes or years return supported=false and null tax amounts."
-          }
-        }
-      },
-      "post": {
-        "summary": "Save the tax register for this bank session using the proposal credential",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "version",
-                  "inputs"
-                ],
-                "properties": {
-                  "version": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "inputs": {
-                    "type": "object",
-                    "required": [
-                      "regime",
-                      "year",
-                      "quarter",
-                      "incomeMinor",
-                      "thresholdIncomeMinor",
-                      "expensesMinor",
-                      "deductionsMinor",
-                      "paidMinor",
-                      "priorAccruedMinor"
-                    ],
-                    "properties": {
-                      "regime": {
-                        "enum": [
-                          "income-tax",
-                          "single-tax",
-                          "other"
-                        ]
-                      },
-                      "year": {
-                        "type": "integer",
-                        "minimum": 2000,
-                        "maximum": 2100
-                      },
-                      "quarter": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 4
-                      },
-                      "incomeMinor": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 1000000000000,
-                        "description": "Cumulative for the selected tax year, in BYN minor units"
-                      },
-                      "thresholdIncomeMinor": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 1000000000000,
-                        "description": "Cumulative for the selected tax year, in BYN minor units"
-                      },
-                      "expensesMinor": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 1000000000000,
-                        "description": "Cumulative for the selected tax year, in BYN minor units"
-                      },
-                      "deductionsMinor": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 1000000000000,
-                        "description": "Cumulative for the selected tax year, in BYN minor units"
-                      },
-                      "paidMinor": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 1000000000000,
-                        "description": "Cumulative for the selected tax year, in BYN minor units"
-                      },
-                      "priorAccruedMinor": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 1000000000000,
-                        "description": "Cumulative for the selected tax year, in BYN minor units"
-                      }
-                    },
-                    "additionalProperties": false
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Saved register and updated estimate"
-          },
-          "400": {
-            "description": "Invalid tax inputs"
-          },
-          "409": {
-            "description": "A newer version of the register exists"
           }
         }
       }

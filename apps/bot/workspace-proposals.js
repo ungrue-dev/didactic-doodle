@@ -1,3 +1,4 @@
+import {kinds} from './workspace-review-kinds.js';
 import {reviewLabels,decisionLabels} from './public/workspace-review-labels.js';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
@@ -20,10 +21,6 @@ for(const [tools,validate,prepare] of groups){
 }
 export const isWorkspaceProposal=name=>handlers.has(name);
 export function validateWorkspaceProposal(name,args){handlers.get(name).validate(name,args)}
-const kinds={
-  prepareBalanceFloor:['balanceFloor'],prepareTaxUpdate:['taxUpdate'],preparePromiseReview:['reviewPromise'],
-  reviewDestination:['document','receipt','draft','incoming','cashflow']
-};
 export function requestedWorkspaceReview(text){
   const kind=requestedDestinationKind(text);
   if(kind)return {name:'reviewDestination',kind};
@@ -43,7 +40,7 @@ export function reviewPresentation(preview){
     ...(kind==='incoming'?{amountKnown:false,detailsShownBeforeCredit:false}:{})};
 }
 
-export const proposalInstructions='По явной просьбе пользователя изменить порог используй prepareBalanceFloor, изменить налоговые данные — prepareTaxUpdate, изменить, отменить или сверить обещание — preparePromiseReview. По явной просьбе перейти к конкретному документу, квитанции, черновику, графику или форме демопоступления вызывай reviewDestination. Для вопросов о состоянии используй инструменты чтения. При status=review карточка подготовлена, экран ещё не открыт. Назови настоящую кнопку из presentation.buttonLabel и объясни своими словами, что пользователь может нажать её. Кнопка карточки только открывает экран и никогда не сохраняет изменение. Если объясняешь, как применить предложение, раздельно назови первую кнопку и точное имя finalButton.label внутри открытой формы. Если указан nextButton, он открывает отдельное подтверждение перед finalButton. Для finalButton=null описывай доступный просмотр, не предлагай подпись или проведение. Фразы «я открыл», «открываю» и «форма уже открыта» неверны. В форме демопоступления нет заранее указанных суммы и реквизитов. Подготовка карточки ничего не меняет. Не утверждай, что режим изменён, документ подписан, обещание отменено или деньги переведены. Если status иной, объясни результат и уточни недостающие данные; не заявляй о карточке.';
+export const proposalInstructions='По явной просьбе пользователя изменить порог используй prepareBalanceFloor, изменить, отменить или сверить обещание — preparePromiseReview. По явной просьбе перейти к конкретному документу, квитанции, черновику, графику или форме демопоступления вызывай reviewDestination. Для вопросов о состоянии используй инструменты чтения. При status=review карточка подготовлена, экран ещё не открыт. Назови настоящую кнопку из presentation.buttonLabel и объясни своими словами, что пользователь может нажать её. Кнопка карточки только открывает экран и никогда не сохраняет изменение. Если объясняешь, как применить предложение, раздельно назови первую кнопку и точное имя finalButton.label внутри открытой формы. Если указан nextButton, он открывает отдельное подтверждение перед finalButton. Для finalButton=null описывай доступный просмотр, не предлагай подпись или проведение. Фразы «я открыл», «открываю» и «форма уже открыта» неверны. В форме демопоступления нет заранее указанных суммы и реквизитов. Подготовка карточки ничего не меняет. Не утверждай, что документ подписан, обещание отменено или деньги переведены. Если status иной, объясни результат и уточни недостающие данные; не заявляй о карточке.';
 
 // When the reply attributes a bank change to a button, ground the instruction
 // in the actual final control of that form. Opening a card alone has no effect.
@@ -73,9 +70,9 @@ export function claimsWorkspaceExecution(text,preview){
     if(/(?:форм[ауы]|экран|график|карточк[ауи]|документ)\s+(?:уже\s+)?открыт[аы]?/u.test(clause) && !/(?:не |будет |после )/u.test(clause))return true;
     if(preview.kind==='incoming' && /(?:провер|ввести|введи|укаж|указа|покажа|показан).{0,55}(?:сумм|реквизит)/u.test(clause) && !/(?:не |после )/u.test(clause))return true;
     if(/(?:не|будет|будут|буду|после|когда|если|можно|чтобы)\s/u.test(clause))return false;
-    if(/(?:^|\s)(?:я\s+)?(?:установил|изменил|поменял|записал|отменил|сверил|зачислил|перевел|подписал)[аи]?\s+(?:новый\s+|ваш[аиуе]?\s+)?(?:порог|режим|налоговы[ей]|обещание|поступление|деньги|документ|акт)/u.test(clause))return true;
-    if(['balanceFloor','taxUpdate','reviewPromise','incoming'].includes(preview.kind)){
-      return /(?:порог|режим|обещание|поступление|изменения)\s+(?:уже\s+|успешно\s+)?(?:установлен|изменен|отменен|сверен|зачислен|сохранен|применен)/u.test(clause);
+    if(/(?:^|\s)(?:я\s+)?(?:установил|изменил|поменял|записал|отменил|сверил|зачислил|перевел|подписал)[аи]?\s+(?:новый\s+|ваш[аиуе]?\s+)?(?:порог|обещание|поступление|деньги|документ|акт)/u.test(clause))return true;
+    if(['balanceFloor','reviewPromise','incoming'].includes(preview.kind)){
+      return /(?:порог|обещание|поступление|изменения)\s+(?:уже\s+|успешно\s+)?(?:установлен|изменен|отменен|сверен|зачислен|сохранен|применен)/u.test(clause);
     }
     return false;
   });
@@ -85,8 +82,8 @@ function problem(status,code,message){return Object.assign(Error(message),{statu
 const stale=()=>problem(409,'review_stale','Данные изменились или предложение уже использовано. Проверьте раздел и при необходимости подготовьте новое предложение.');
 const missing=()=>problem(404,'review_unavailable','Предложение недоступно в текущей сессии. Попросите помощника подготовить его снова.');
 
-export function workspaceProposals(env,request,owner,chatId,bankSessionId,until,bankGet){
-  const {command}=redisTransport(env,request);
+export function workspaceProposals(env,request,owner,chatId,bankSessionId,until,bankGet,timing){
+  const {command}=redisTransport(env,request,timing);
   const base=namespace(env)+':workspace-review:v1:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+owner+':'+chatId+':';
   function lifetime(){const seconds=Math.floor((until-Date.now())/1000);if(seconds<1)throw missing();return Math.min(86400,seconds)}
   async function load(id){
@@ -115,16 +112,24 @@ export function workspaceProposals(env,request,owner,chatId,bankSessionId,until,
   async function open(id,apply,writeBank,issueIncoming){
     const saved=await load(id);
     const {name,args,userMessage,preview}=saved;
+    if(!handlers.has(name) || !kinds[name].includes(preview?.kind))throw missing();
     if(await command(['GET',base+id+':used']))throw stale();
     const result=await handlers.get(name).prepare(name,args,userMessage,bankGet,saved.priorChoice);
-    if(result.status!=='review' || !isDeepStrictEqual(result.preview,preview) || !isDeepStrictEqual(result.proof,saved.proof))throw stale();
-    if(!apply)return preview.kind==='incoming'?{preview,actionTicket:issueIncoming(saved.decisionKey)}:{preview};
-    if(!['taxUpdate','balanceFloor'].includes(preview.kind))throw problem(400,'human_action_required','Используйте действие в соответствующем разделе.');
+    if(result.status!=='review' || !isDeepStrictEqual(result.proof,saved.proof))throw stale();
+    let comparable=result.preview;
+    // The old chart action stored a currency/date. Preparing it again can bind it
+    // to an account only if the original request still selects a unique chart.
+    if(preview.kind==='cashflow' && !preview.accountId && result.preview.accountId){
+      const {accountId,accountName,...legacy}=result.preview;
+      comparable=legacy;
+    }
+    if(!isDeepStrictEqual(comparable,preview))throw stale();
+    if(!apply)return preview.kind==='incoming'?{preview,actionTicket:issueIncoming(saved.decisionKey)}:{preview:result.preview};
+    if(preview.kind!=='balanceFloor')throw problem(400,'human_action_required','Используйте действие в соответствующем разделе.');
     // One claim per proposal, even if a response was lost or the user later restores the old values.
     if(await command(['SET',base+id+':used','1','EX',lifetime(),'NX'])!=='OK')throw stale();
     try{
-      if(preview.kind==='taxUpdate')await writeBank('taxes',{version:preview.version,inputs:preview.inputs});
-      else await writeBank('balance-floors',{accountId:preview.accountId,currency:preview.currency,floorMinor:preview.floorMinor,expectedFloorMinor:preview.previousMinor});
+      await writeBank('balance-floors',{accountId:preview.accountId,currency:preview.currency,floorMinor:preview.floorMinor,expectedFloorMinor:preview.previousMinor});
     }catch(error){
       if(error.bankStatus===409)throw stale();
       throw problem(503,'review_outcome_unknown','Не удалось подтвердить результат изменения. Проверьте текущие настройки перед новой попыткой.');

@@ -1,4 +1,4 @@
-import {taxSnapshot,cashFlowTax} from './taxes.mjs';
+import {accountCatalog, resolvePromiseAccount} from './forecast-accounts.mjs';
 import {randomUUID} from 'node:crypto';
 const formatter=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Minsk',year:'numeric',month:'2-digit',day:'2-digit'});
 const day=86400000;
@@ -19,54 +19,72 @@ export function dueDate(input,now){
   const m=/^через (\d{1,3}) (день|дня|дней|неделю|недели|недель)$/.exec(value);
   return m?dateOf(today+Number(m[1])*(m[2].startsWith('нед')?7:1)*day):null;
 }
-export function promiseSnapshot(state,now){
+export function promiseSnapshot(state,now,accounts=accountCatalog){
   const today=formatter.format(now),mid=epoch(today),d=new Date(mid);
   const monday=mid-((d.getUTCDay()+6)%7)*day;
-  const records=Object.values(state.promises||{}).map(row=>({id:row.id,payer:row.payer,dueDate:row.dueDate,amountMinor:row.amountMinor,currency:row.currency,version:row.version,transactionId:row.transactionId,status:row.status==='open'&&row.dueDate<today?'overdue':row.status})).sort((a,b)=>a.dueDate.localeCompare(b.dueDate));
-  const tax=taxSnapshot(state,now);
+  const open=accounts.filter(account=>account.status==='open');
+  const posted=state.tx.filter(t=>t.direction==='incoming' && Date.parse(t.at)<=Number(now));
+  const bankCredits=new Map(posted.map(tx=>[tx.id,tx]));
+  const records=Object.values(state.promises||{}).map(row=>({id:row.id,payer:row.payer,dueDate:row.dueDate,amountMinor:row.amountMinor,
+    currency:row.currency,accountId:bankCredits.get(row.transactionId)?.accountId ?? resolvePromiseAccount(row,open),
+    version:row.version,transactionId:row.transactionId,status:row.status==='open'&&row.dueDate<today?'overdue':row.status})).sort((a,b)=>a.dueDate.localeCompare(b.dueDate));
+  const currencyCodes=[...new Set(open.map(account=>account.currency))];
   const periods=[['week',dateOf(monday),dateOf(monday+7*day)],['month',today.slice(0,7)+'-01',dateOf(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1))]].map(([kind,start,end])=>{
-    const currencies=['BYN','USD'].map(currency=>{
-      const inside=date=>date>=start&&date<end;
-      const actualMinor=state.tx.filter(t=>t.direction==='incoming'&&t.currency===currency&&inside(formatter.format(new Date(t.at)))).reduce((sum,t)=>sum+t.amountMinor,0);
-      const promisedMinor=records.filter(r=>r.status==='open'&&r.currency===currency&&inside(r.dueDate)).reduce((sum,r)=>sum+r.amountMinor,0);
-      const totalMinor=actualMinor+promisedMinor, taxDueMinor=cashFlowTax(tax,currency,start,end);
-      return {currency,actualMinor,promisedMinor,totalMinor,taxDueMinor,netMinor:taxDueMinor===null?null:totalMinor-taxDueMinor};
-    });
-    return {kind,start,endInclusive:dateOf(epoch(end)-day),currencies};
+    const inside=date=>date>=start && date<end;
+    const actual=posted.filter(tx=>inside(formatter.format(new Date(tx.at))));
+    const expected=records.filter(row=>row.status==='open' && !row.transactionId && inside(row.dueDate));
+    const sum=rows=>rows.reduce((total,row)=>total+row.amountMinor,0);
+    function totals(currency,accountId){
+      const includes=row=>row.currency===currency && (accountId===undefined || row.accountId===accountId);
+      const actualMinor=sum(actual.filter(includes)), promisedMinor=sum(expected.filter(includes));
+      const totalMinor=actualMinor+promisedMinor;
+      return {currency,actualMinor,promisedMinor,totalMinor};
+    }
+    const accountLines=open.map(account=>({accountId:account.id,accountName:account.name??account.id,...totals(account.currency,account.id)}));
+    const unassigned=new Map();
+    for(const row of expected) if(row.accountId===null) unassigned.set(row.currency,(unassigned.get(row.currency)??0)+row.amountMinor);
+    return {kind,start,endInclusive:dateOf(epoch(end)-day),accounts:accountLines,
+      unassigned:[...unassigned].map(([currency,promisedMinor])=>({currency,promisedMinor})),currencies:currencyCodes.map(currency=>totals(currency))};
   });
   const linked=new Set(records.map(r=>r.transactionId));
-  const incoming=state.tx.filter(t=>t.direction==='incoming'&&!linked.has(t.id)).map(({id,at,currency,amountMinor})=>({id,at,currency,amountMinor}));
+  const incoming=posted.filter(t=>!linked.has(t.id)).map(({id,at,accountId,currency,amountMinor})=>({id,at,accountId:accountId??null,currency,amountMinor}));
   return {today,zone:'Europe/Minsk',records,periods,incoming};
 }
-export function promiseRoute(state,method,id,action,b,now){
+export function promiseRoute(state,method,id,action,b,now,accounts=[]){
   const rows=state.promises??={};
-  if(method==='GET'&&!id&&!action)return {status:200,result:promiseSnapshot(state,now)};
+  if(method==='GET'&&!id&&!action)return {status:200,result:promiseSnapshot(state,now,accounts)};
   requireValue(method==='POST',405,'promise_method');
   const fields=(...names)=>Object.keys(b).length===names.length&&names.every(n=>Object.hasOwn(b,n));
   requireValue(!id&&!action||Object.hasOwn(rows,id),404,'promise_missing');
   const old=rows[id];
   if(old)requireValue(old.status==='open'&&old.version===b.version,409,'promise_changed');
   if(action==='match'){
-    requireValue(fields('version','transactionId'),400,'promise_fields');
+    const hasAccount=Object.hasOwn(b,'accountId');
+    requireValue(fields('version','transactionId',...(hasAccount?['accountId']:[])),400,'promise_fields');
+    if(hasAccount && b.accountId!==null)requireValue(accounts.some(a=>a.id===b.accountId && a.currency===old.currency && a.status==='open'),400,'invalid_promise_account');
     const tx=state.tx.find(t=>t.id===b.transactionId&&t.direction==='incoming'&&t.currency===old.currency&&t.amountMinor===old.amountMinor);
-    requireValue(tx&&!Object.values(rows).some(r=>r.transactionId===tx.id),409,'promise_changed');
-    old.transactionId=tx.id;old.status='matched';old.version++;
+    requireValue(tx && (!old.accountId || old.accountId===tx.accountId) && (!b.accountId || b.accountId===tx.accountId) && !Object.values(rows).some(r=>r.transactionId===tx.id),409,'promise_changed');
+    old.transactionId=tx.id;old.accountId=tx.accountId;old.status='matched';old.version++;
   }else if(action==='cancel'){
     requireValue(fields('version'),400,'promise_fields');old.status='cancelled';old.version++;
   }else{
-    requireValue(id?action==='edit'&&fields('version','payer','amountMinor','currency','date'):fields('requestId','payer','amountMinor','currency','date'),400,'promise_fields');
+    const hasAccount=Object.hasOwn(b,'accountId');
+    const required=[id?'version':'requestId','payer','amountMinor','currency','date'];
+    requireValue((!id || action==='edit') && fields(...required,...(hasAccount?['accountId']:[])),400,'promise_fields');
+    const accountId=hasAccount?b.accountId:old?.accountId;
+    requireValue(accountId===undefined || accountId===null || accounts.some(a=>a.id===accountId && a.currency===b.currency && a.status==='open'),400,'invalid_promise_account');
     const date=dueDate(b.date,now);
     requireValue(date && typeof b.payer==='string'&&b.payer.trim()===b.payer&&b.payer.length>=1&&b.payer.length<=80&&!/[\u0000-\u001f]/u.test(b.payer)&&
       Number.isSafeInteger(b.amountMinor)&&b.amountMinor>0&&b.amountMinor<=1e9&&['BYN','USD'].includes(b.currency),400,'promise_fields');
-    const terms={payer:b.payer,amountMinor:b.amountMinor,currency:b.currency,dueDate:date};
+    const terms={payer:b.payer,amountMinor:b.amountMinor,currency:b.currency,dueDate:date,...(hasAccount?{accountId}: {})};
     if(old){Object.assign(old,terms);old.version++}
     else{
       requireValue(typeof b.requestId==='string'&&/^[a-f\d-]{36}$/i.test(b.requestId),400,'promise_fields');
       const previous=Object.values(rows).find(r=>r.requestId===b.requestId);
-      const intent=JSON.stringify([b.payer,b.amountMinor,b.currency,b.date]);
+      const intent=JSON.stringify([b.payer,b.amountMinor,b.currency,b.date,...(hasAccount?[accountId]:[])]);
       if(previous){requireValue(previous.intent===intent,409,'promise_changed');return {status:200,result:{id:previous.id}}}
       requireValue(Object.keys(rows).length<100,409,'promise_limit');
-      const row={...terms,id:randomUUID(),status:'open',version:1,requestId:b.requestId,intent};rows[row.id]=row;
+      const row={accountId:null,...terms,id:randomUUID(),status:'open',version:1,requestId:b.requestId,intent};rows[row.id]=row;
       return {status:201,result:{id:row.id}};
     }
   }

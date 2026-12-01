@@ -1,3 +1,5 @@
+import {chatTiming} from '../chat-timing.js';
+import {requestCompletion} from '../model-transport.js';
 import {isDestinationChoiceReply,refersToReadDocument,documentReferenceTool} from '../review-destinations.js';
 import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
 import {workspaceReadTools,isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
@@ -21,9 +23,9 @@ const deepseek = 'deepseek/deepseek-v4-flash-0731';
 const id = {type:'string', pattern:'^[a-zA-Z0-9_-]{1,80}$'};
 const accountId={type:'string',enum:['main','reserve','usd','archive']};
 const proposal = {accountId,payeeId:id,amountMinor:{type:'integer',minimum:1,maximum:1000000000},currency:{type:'string',enum:['BYN','USD']}};
-const specs = {transactionReference:{accountId,transactionId:id,mode:{type:'string',enum:['inspect','repeat']}},collect:{mode:{type:"string",enum:["start","update","clear","resume"]}},accounts:{},transactions:{accountId,payeeId:id,direction:{type:'string',enum:['incoming','outgoing']},order:{type:'string',enum:['newest','oldest']}},payees:{offerSelection:{type:"boolean"}},status:{draftId:id},propose:proposal,promises:{},incomeForecast:{},registerPromise:{payer:{type:"string",maxLength:80},amountMinor:proposal.amountMinor,currency:proposal.currency,date:{type:"string",maxLength:80}}};
-const descriptions={promises:'Прочитать обещанные поступления, плательщиков, сроки и статусы из банка.',incomeForecast:'Прогноз на календарные неделю и месяц с налогом ИП, резервом, сроками и источниками. Банк считает по каждой валюте фактические/обещанные поступления и сумму после налога.',registerPromise:'Только по сообщению о конкретном обещании: подготовить карточку для проверки человеком. Запись обещания этим инструментом невозможна. Если не хватает имени, даты или суммы с валютой, спроси. Передай дату так, как её написал пользователь; сумму — в сотых долях.',transactionReference:'Проверить исходящую операцию по ID из истории и доступные средства. inspect сохраняет ссылку, repeat перепроверяет условия для явно запрошенного повторения.',collect:'Проверить поля текущего поручения по словам пользователя. start начинает новое поручение, update дополняет активное. Не создаёт черновик.',accounts:'Прочитать счета, валюты и остатки.',transactions:'Прочитать выписку с фильтрами по счёту, получателю и направлению; для самых ранних операций укажи order=oldest.',payees:'Прочитать справочник доступных получателей.',status:'Проверить фактическое состояние указанного черновика.',propose:'Только по просьбе подготовить новый перевод. Указать проверяемые условия и сумму в сотых долях валюты. Создаёт черновик для проверки человеком.'};
-const tools = Object.entries(specs).map(([name,properties])=>({type:'function',function:{name,description:descriptions[name],parameters:{type:'object',properties,required:['transactions','payees'].includes(name)?[]:Object.keys(properties),additionalProperties:false}}}));
+const specs = {transactionReference:{accountId,transactionId:id,mode:{type:'string',enum:['inspect','repeat']}},collect:{mode:{type:"string",enum:["start","update","clear","resume"]}},accounts:{},transactions:{accountId,payeeId:id,direction:{type:'string',enum:['incoming','outgoing']},order:{type:'string',enum:['newest','oldest']}},payees:{offerSelection:{type:"boolean"}},status:{draftId:id},propose:proposal,promises:{},incomeForecast:{},registerPromise:{accountId:{type:'string',enum:['main','reserve','usd'],description:'Счёт зачисления только при явном указании пользователя. Иначе опусти поле.'},payer:{type:"string",maxLength:80},amountMinor:proposal.amountMinor,currency:proposal.currency,date:{type:"string",maxLength:80}}};
+const descriptions={promises:'Прочитать обещанные поступления, плательщиков, сроки и статусы из банка.',incomeForecast:'Прогноз поступлений на календарные неделю и месяц. Банк считает фактические и обещанные поступления по каждому открытому счёту; неназначенные обещания показаны отдельно.',registerPromise:'Только по сообщению о конкретном обещании: подготовить карточку для проверки человеком. Запись обещания этим инструментом невозможна. Если не хватает имени, даты или суммы с валютой, спроси. Передай дату так, как её написал пользователь; сумму — в сотых долях.',transactionReference:'Проверить исходящую операцию по ID из истории и доступные средства. inspect сохраняет ссылку, repeat перепроверяет условия для явно запрошенного повторения.',collect:'Проверить поля текущего поручения по словам пользователя. start начинает новое поручение, update дополняет активное. Не создаёт черновик.',accounts:'Прочитать счета, валюты и остатки.',transactions:'Прочитать выписку с фильтрами по счёту, получателю и направлению; для самых ранних операций укажи order=oldest.',payees:'Прочитать справочник доступных получателей.',status:'Проверить фактическое состояние указанного черновика.',propose:'Только по просьбе подготовить новый перевод. Указать проверяемые условия и сумму в сотых долях валюты. Создаёт черновик для проверки человеком.'};
+const tools = Object.entries(specs).map(([name,properties])=>({type:'function',function:{name,description:descriptions[name],parameters:{type:'object',properties,required:['transactions','payees'].includes(name)?[]:Object.keys(properties).filter(k=>name!=='registerPromise'||k!=='accountId'),additionalProperties:false}}}));
 tools.push(batchTool(proposal),...workspaceReadTools,...proposalTools);
 function check(ok){if(!ok)throw Error('invalid')}
 function validate(name,args,partial=false){
@@ -41,7 +43,7 @@ function validate(name,args,partial=false){
  if(name==='payees'){check(!Object.keys(args).length || (exactFields(args,['offerSelection']) && typeof args.offerSelection==='boolean'));return}
  const fields=specs[name];
  const keys=Object.keys(args);
- check(keys.every(k=>Object.hasOwn(fields,k)) && (partial || name==='transactions' || keys.length===Object.keys(fields).length));
+ check(keys.every(k=>Object.hasOwn(fields,k)) && (partial || name==='transactions' || Object.keys(fields).every(k=>(name==='registerPromise' && k==='accountId') || Object.hasOwn(args,k))));
  for(const k of keys){const r=fields[k],x=args[k];check(r.pattern?typeof x==='string'&&new RegExp(r.pattern).test(x):r.enum?r.enum.includes(x):r.type==='string'?typeof x==='string' && x.length>0 && x.length<=r.maxLength:Number.isSafeInteger(x)&&x>=r.minimum&&x<=r.maximum)}
 }
 const completionErrors={
@@ -56,6 +58,7 @@ const completionErrors={
  rejected:'OpenRouter отклонил запрос к модели.'
 };
 function completionCategory(status){
+ if(status===408 || status===504)return 'timeout';
  if(status>=500)return 'upstream';
  return ({401:'auth',403:'auth',402:'credits',404:'route',429:'rate'})[status]||'rejected';
 }
@@ -223,6 +226,8 @@ function transactionPage(records){
 export function makeHandler(env=process.env, request=fetch){
  let store;
  return async function handler(req,res){
+ const timingStarted=performance.now();
+ let timing;
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
  let record,archiveOwner,reviewChat,workspaceReview;
  let conversation=[],promiseInputs=[],paymentTrail=[],lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
@@ -230,7 +235,7 @@ export function makeHandler(env=process.env, request=fetch){
  const send=async(status,data)=>{
    if(data.error)data={...data,source:'system'};
    if(actions.events.length)data={...data,...actionLogFields(actions.events)};
-   if(record && (status===200 || data.actionLog)){
+   if(record){
      try{
        const saved=await record(data);
        if(!saved)data={...data,historySaved:false,historyError:'archive_limit'};
@@ -242,33 +247,38 @@ export function makeHandler(env=process.env, request=fetch){
      data={...rest,source:'system',code:'review_archive_unavailable',error:'Не удалось сохранить предложение в чате. Подготовьте его ещё раз.'};
      status=503;
    }
-   res.statusCode=status;res.end(JSON.stringify(data));
+   const payload=JSON.stringify(data);
+   if(timing)res.setHeader('Server-Timing',timing.header());
+   res.statusCode=status;res.end(payload);
  };
  try{
  const origin=new URL(env.APP_ORIGIN);check(origin.protocol==='https:'||origin.hostname==='127.0.0.1');
  const acceptedOrigins=[origin.origin,...exactHttpsOrigins(env.APP_ORIGIN_ALIASES)];
  if(req.method!=='POST'||!acceptedOrigins.includes(req.headers.origin)||!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return send(403,{error:'Запрос отклонён.'});
- if(!(env.SESSION_SECRET?.length>=32))return send(503,{code:'session_key_missing',error:'Сервис сессий отключён. Настройте серверный ключ подписи сессий.'});
- const tokens=codec(env.SESSION_SECRET);
  let raw=req.body;if(raw===undefined){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;check(size<=8192);chunks.push(chunk)}raw=Buffer.concat(chunks).toString()}
  const body=typeof raw==='string'?JSON.parse(raw):raw;check(body&&Buffer.byteLength(JSON.stringify(body))<=8192);
  const isChat=body.action==='chat',prepare=body.action==='prepareIncoming';
+ if(isChat)timing=chatTiming(timingStarted);
+ if(!(env.SESSION_SECRET?.length>=32))return send(503,{code:'session_key_missing',error:'Сервис сессий отключён. Настройте серверный ключ подписи сессий.'});
+ const tokens=codec(env.SESSION_SECRET);
  const openReview=body.action==='openWorkspaceReview',applyReview=body.action==='applyWorkspaceReview';
  const started=performance.now();
- const signal=AbortSignal.timeout(isChat?30000:18000);
- // Archive, conversation memory, model and bank share the request deadline.
- const scopedRequest=(url,options={})=>request(url,{...options,signal:options.signal?AbortSignal.any([signal,options.signal]):signal});
+ // The browser may disconnect, but a long completion never expires our bank or archive access.
+ const client=new AbortController();
+ if(isChat)res.once?.('close',()=>{if(!res.writableEnded)client.abort()});
+ const actionDeadline=isChat?undefined:AbortSignal.timeout(18000);
+ const scopedRequest=(url,options={})=>{
+   const limit=actionDeadline ?? AbortSignal.timeout(18000);
+   return request(url,{...options,signal:options.signal?AbortSignal.any([limit,options.signal]):limit});
+ };
  const overview=body.action==='getOverview';
- const taxRead=body.action==='getTaxes',taxWrite=body.action==='setTaxes';
  const promiseDecision=['acceptPromise','declinePromise'].includes(body.action);
  const floorAction=body.action==='getFloors'||body.action==='setFloor';
  const historyAction=['listChats','newChat','getChat','openArchive'].includes(body.action);
  if(isChat)check(Object.keys(body).every(k=>['action','message','requestId','chatId','selection'].includes(k)) && (!Object.hasOwn(body,'selection') || (threadId(body.chatId) && body.selection && exactFields(body.selection,['listId','id']) && threadId(body.selection.listId) && typeof body.selection.id==='string' && new RegExp(id.pattern).test(body.selection.id))) && (!Object.hasOwn(body,'chatId') || threadId(body.chatId)) && (!Object.hasOwn(body,'requestId') || (typeof body.requestId==='string' && /^[a-f0-9-]{36}$/i.test(body.requestId)))&&typeof body.message==='string'&&body.message.trim()&&body.message.length<=1200);
  else if(openReview||applyReview)check(exactFields(body,applyReview?['action','chatId','reviewId','confirmed']:['action','chatId','reviewId']) &&
    threadId(body.chatId) && threadId(body.reviewId) && (!applyReview||body.confirmed===true));
- else if(overview||taxRead)check(exactFields(body,['action']));
- else if(taxWrite)check(exactFields(body,['action','version','inputs']) && Number.isSafeInteger(body.version)
-   && exactFields(body.inputs,['regime','year','quarter','incomeMinor','thresholdIncomeMinor','expensesMinor','deductionsMinor','paidMinor','priorAccruedMinor']));
+ else if(overview)check(exactFields(body,['action']));
  else if(historyAction){
    const withThread=body.action==='getChat'||(body.action==='openArchive' && Object.hasOwn(body,'chatId'));
    const fields=withThread?['action','chatId']:['action'];
@@ -307,7 +317,7 @@ export function makeHandler(env=process.env, request=fetch){
    if(!owner && body.action==='newChat')owner=randomUUID();
    if(!owner)return body.action==='listChats'||(body.action==='openArchive'&&!body.chatId)?send(200,{chats:[]}):send(404,{error:'Чат не найден.'});
    issue('varchive',tokens.seal({sid:owner,kind:'archive',until:Date.now()+31536000000}),31536000);
-   const history=chatHistory(env,scopedRequest,owner);archiveOwner=owner;
+   const history=chatHistory(env,scopedRequest,owner,timing);archiveOwner=owner;
    if(openReview || applyReview){
      if(!await history.hasWorkspaceReview(body.chatId,body.reviewId))return send(404,{code:'review_unavailable',error:'Предложение не найдено в этом чате.'});
    }
@@ -326,12 +336,16 @@ export function makeHandler(env=process.env, request=fetch){
      return result?send(200,result):send(404,{error:'Чат не найден.'});
    }
    if(isChat){
-     const window=await history.conversation(body.chatId,body.requestId,body.message);
+     const requestId=body.requestId || randomUUID();
+     const accepted=await history.accept(body.chatId,requestId,body.message);
+     if(accepted===-1)return send(404,{error:'Чат не найден.'});
+     if(accepted===-2)return send(409,{code:'request_changed',error:'С этим идентификатором уже принято другое сообщение.'});
+     if(accepted===0)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
+     record=response=>history.append(body.chatId,requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide);
+     const window=await history.conversation(body.chatId,requestId,body.message);
      if(!window)return send(404,{error:'Чат не найден.'});
      conversation=window.messages;promiseInputs=window.promiseInputs;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;lastReview=window.lastReview;lastReviewGuide=window.lastReviewGuide;reference=window.reference;
 
-     if(!window.remaining)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
-     record=response=>history.append(body.chatId,body.requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide);
    }
  }
  const cookie=getCookie('vsession');
@@ -339,9 +353,8 @@ export function makeHandler(env=process.env, request=fetch){
  if(cookie)try{identity=tokens.open(cookie,'session')}catch(error){if(!(isChat && body.chatId) && !openReview && !applyReview)throw error}
  if((openReview||applyReview) && !identity)return send(404,{code:'review_unavailable',error:'Исходная банковская сессия недоступна.'});
  let sid=identity?.sid,until=identity?.until??Date.now()+86400000;
- const card=openReview||applyReview||documentAction(body.action)||isChat||prepare||historyAction||overview||taxRead||taxWrite||floorAction||promiseAction(body.action)?undefined:tokens.open(body.ticket,promiseDecision?'promise':body.action==='incoming'?'incoming':'draft');
+ const card=openReview||applyReview||documentAction(body.action)||isChat||prepare||historyAction||overview||floorAction||promiseAction(body.action)?undefined:tokens.open(body.ticket,promiseDecision?'promise':body.action==='incoming'?'incoming':'draft');
  if(card)check(card.sid===sid);
- function upstream(url,headers,body,deadline=signal){return request(url,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:deadline,redirect:'error'})}
  const base=new URL(env.BANK_URL);check(base.protocol==='https:'||(base.protocol==='http:'&&base.hostname==='127.0.0.1'));
  const key=env.OPENROUTER_API_KEY?.trim() || env.OPEN_ROUTER_API_KEY?.trim();
  if(isChat&&!key?.trim())return send(503,{code:'model_key_missing',error:'Модель отключена. Настройте серверный ключ OpenRouter.'});
@@ -355,7 +368,7 @@ export function makeHandler(env=process.env, request=fetch){
    store=undefined;
    return send(503,{code:'session_store_unavailable',error:'Хранилище банковских сессий недоступно. Проверьте подключение к хранилищу.'});
  }
- const bankRequest=async(path,token,payload,extra={})=>{
+ const readBankResponse=async(path,token,payload,extra={})=>{
    const url=new URL('/v1/'+path,base);
    const headers={Authorization:'Bearer '+token,...extra};
    if(env.VERCEL_ENV==='preview' || env.VERCEL_ENV==='production'){
@@ -365,8 +378,9 @@ export function makeHandler(env=process.env, request=fetch){
      headers['x-vercel-trusted-oidc-idp-token']=identity;
    }
    // The dashboard can still display its other cards if the optional chart stalls.
-   const deadline=path==='monthly-cashflow'?AbortSignal.any([signal,AbortSignal.timeout(6000)]):signal;
-   const response=await upstream(url,headers,payload,deadline);
+   const response=await scopedRequest(url,{method:payload===undefined?'GET':'POST',
+     headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(payload),redirect:'error',
+     ...(path==='monthly-cashflow'?{signal:AbortSignal.timeout(6000)}:{})});
    if(path==='drafts' && extra['X-Check-Draft-Funds']==='1' && response.status===409){
      const {error}=await boundedJson(new Response(response.body),2048);
      throw Object.assign(new Error(),{draftCode:['insufficient_funds','draft_expired','key_conflict','session_draft_limit'].includes(error)?error:'draft_unavailable'});
@@ -385,14 +399,17 @@ export function makeHandler(env=process.env, request=fetch){
      if(detail.error==='insufficient_funds')throw new InsufficientFunds();
      throw Error();
    }
-   if(taxWrite && [400,409,422].includes(response.status))throw Object.assign(new Error(),{taxStatus:response.status});
    if(!response.ok){await response.body?.cancel();throw Object.assign(Error('Bank request failed'),{bankStatus:response.status})}
    return boundedJson(response,(path==='transactions'||path.startsWith('transactions?'))?512000:path==='promises'?256000:64000);
  };
+ async function bankRequest(...args){
+   const finish=timing?.begin('bank');
+   try{return await readBankResponse(...args)}finally{finish?.()}
+ }
  if(!session){
    if(openReview||applyReview)return send(404,{code:'review_unavailable',error:'Исходная банковская сессия недоступна.'});
    until=Date.now()+86400000;
-   check(['listDocuments','chat','prepareIncoming','newChat','getFloors','getOverview','getTaxes','listPromises','addPromise'].includes(body.action));
+   check(['listDocuments','chat','prepareIncoming','newChat','getFloors','getOverview','listPromises','addPromise'].includes(body.action));
    if(!(env.BANK_SERVICE_KEY?.length>=32))return send(503,bankKeyMissing);
    sid=randomUUID();await db.reserve?.(sid);
    session=await bankRequest('sessions',env.BANK_SERVICE_KEY,{});
@@ -401,7 +418,7 @@ export function makeHandler(env=process.env, request=fetch){
    issue('vsession',tokens.seal({sid,kind:'session',until}),86400);
  }
  const bank=(path,payload,extra)=>bankRequest(path,payload===undefined?session.sessionToken:session.proposalToken,payload,extra);
- if(archiveOwner && body.chatId)reviewChat=workspaceProposals(env,scopedRequest,archiveOwner,body.chatId,session.sessionId,until,path=>bank(path));
+ if(archiveOwner && body.chatId)reviewChat=workspaceProposals(env,scopedRequest,archiveOwner,body.chatId,session.sessionId,until,path=>bank(path),timing);
  if(openReview||applyReview){
    try{
      const issueIncoming=key=>tokens.seal({sid,kind:'incoming',key,until:Math.min(until,Date.now()+300000)});
@@ -412,31 +429,23 @@ export function makeHandler(env=process.env, request=fetch){
    try{return send(200,await humanDocumentAction({body,bank,tokens,sid,bankSessionId:session.sessionId,approvalKey:env.BANK_APPROVAL_KEY}))}
    catch{return send(409,{error:'Не удалось получить или подтвердить эту версию документа. Откройте документ заново, чтобы проверить статус.'})}
  }
- if(taxRead||taxWrite){
-   try{return send(200,await bank('taxes',taxWrite?{version:body.version,inputs:body.inputs}:undefined))}
-   catch(error){
-     const status=error.taxStatus||503;
-     const message=status===409?'Данные изменились. Откройте расчёт снова.':status===503?'Налоговый сервис временно недоступен.':'Проверьте режим, период и суммы.';
-     return send(status,{error:message});
-   }
- }
  if(overview){
-   const [accountData,promises,ledger,directory,taxes,monthlyCashflow]=await Promise.all([
+   const [accountData,promises,ledger,directory,monthlyCashflow]=await Promise.all([
      bank('accounts'),bank('promises'),bank('transactions'),bank('payees'),
-     bank('taxes').catch(()=>null),bank('monthly-cashflow').catch(()=>null)
+     bank('monthly-cashflow').catch(()=>null)
    ]);
    const names=new Map(directory.payees.map(p=>[p.id,p.name]));
    const transactions=[...ledger.transactions].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,4)
      .map(tx=>({...tx,payeeName:names.get(tx.payeeId)||tx.payeeId}));
    const month=promises.periods.find(p=>p.kind==='month');
-   return send(200,{customer:accountData.customer,taxes,monthlyCashflow,accounts:accountData.accounts.filter(a=>a.status==='open'),
+   return send(200,{customer:accountData.customer,monthlyCashflow,accounts:accountData.accounts.filter(a=>a.status==='open'),
      transactions,today:promises.today,zone:promises.zone,through:month.endInclusive,
      expected:promises.records.filter(r=>r.status==='open' && r.dueDate>=promises.today && r.dueDate<=month.endInclusive)});
  }
  if(promiseDecision){
    const decision=body.action==='acceptPromise'?'accept':'decline';
    const terms=card.terms;
-   const fingerprint=createHash('sha256').update(JSON.stringify([terms.payer,terms.amountMinor,terms.currency,terms.date])).digest('hex');
+   const fingerprint=createHash('sha256').update(JSON.stringify([terms.payer,terms.amountMinor,terms.currency,terms.date,...(Object.hasOwn(terms,'accountId')?[terms.accountId]:[])])).digest('hex');
    const target='promise-review:'+decision+':'+card.key+':'+fingerprint;
    const expires=Math.min(card.until,Date.now()+60000);
    check(env.BANK_APPROVAL_KEY?.length>=32);
@@ -453,7 +462,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  const command=isChat && /^\/повтор(?:\s+([\s\S]*))?$/iu.exec(body.message.trim());
  const memoryScope=body.chatId?sid+':'+body.chatId:sid;
- const saveMemory=isChat?await chatMemory(env,scopedRequest,memoryScope,session):null;
+ const saveMemory=isChat?await chatMemory(env,scopedRequest,memoryScope,session,timing):null;
  async function remember(data){
    await saveMemory(data);
    session=data;
@@ -565,7 +574,7 @@ export function makeHandler(env=process.env, request=fetch){
    ]);
    return {result:repeatSelection(transactions,payees,selector,choice,body.message),payees};
  }
- const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. При просьбе об оплате без получателя вызови payees с offerSelection:true и попроси выбрать из показанного справочника. После выбора используй точный ID. Используй только справочник и не запрашивай реквизиты. Для одного платежа с полными условиями используй propose. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики. Для списка обещанных поступлений вызови promises. Для прогноза поступлений за неделю или месяц вызови incomeForecast. Объясняй налоговые суммы как оценку по профилю; если данных нет, укажи это. Различай резерв и сумму к сроку. По заявлению об обещании поступления уточни отсутствующие сведения, после чего вызови registerPromise для подготовки карточки. Обещание регистрирует только человек отдельным нажатием «Записать обещание». Даже после слова «да» в чате не заявляй о регистрации и не записывай обещание. Дата регистрации берётся из слов пользователя. При вопросах о данных не изменяй их. Формулируй итог по фактическим результатам своими словами. Коды validation и статусы объясняй по-русски. draft_status_unknown означает, что результат не удалось проверить; not_submitted означает, что запрос не отправлялся.'},...conversation,{role:'system',content:JSON.stringify({selectedPayee:selectedPayee?{id:selectedPayee.id,name:selectedPayee.name}:undefined,ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
+ const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. При просьбе об оплате без получателя вызови payees с offerSelection:true и попроси выбрать из показанного справочника. После выбора используй точный ID. Используй только справочник и не запрашивай реквизиты. Для одного платежа с полными условиями используй propose. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики. Для списка обещанных поступлений вызови promises. Для прогноза поступлений за неделю или месяц вызови incomeForecast. По заявлению об обещании поступления уточни отсутствующие сведения, после чего вызови registerPromise для подготовки карточки. Обещание регистрирует только человек отдельным нажатием «Записать обещание». Даже после слова «да» в чате не заявляй о регистрации и не записывай обещание. Дата регистрации берётся из слов пользователя. При вопросах о данных не изменяй их. Формулируй итог по фактическим результатам своими словами. Коды validation и статусы объясняй по-русски. draft_status_unknown означает, что результат не удалось проверить; not_submitted означает, что запрос не отправлялся.'},...conversation,{role:'system',content:JSON.stringify({selectedPayee:selectedPayee?{id:selectedPayee.id,name:selectedPayee.name}:undefined,ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
  const unresolvedBatch=session.batchEvidence;
  const savedBatch=unresolvedBatch && (!unresolvedBatch.answered || unresolvedBatch.answered===body.requestId)?unresolvedBatch:null;
  if(savedBatch)messages.splice(-1,0,{role:'system',content:JSON.stringify({batchAwaitingDetails:{item:savedBatch.item,quotes:savedBatch.spans.map(([start,length])=>savedBatch.text.slice(start,start+length))}})});
@@ -591,7 +600,7 @@ export function makeHandler(env=process.env, request=fetch){
    ?{kind:'document',lastReadId:previousDocument.id,readRevision:previousDocument.revision}:undefined;
  const offeredDestination=session.destinationChoice;
  const destinationChoice=offeredDestination?.until>Date.now() && isDestinationChoiceReply(body.message,offeredDestination)
-   ?{kind:offeredDestination.kind,ids:offeredDestination.ids}:undefined;
+   ?{kind:offeredDestination.kind,ids:offeredDestination.ids,...(offeredDestination.kind==='cashflow'?{date:offeredDestination.date}:{})}:undefined;
  if(offeredDestination || (previousDocument && !readReference))await remember({...session,destinationChoice:undefined,lastReadDocument:readReference?previousDocument:undefined});
  const reviewRoute=referringToDocument?{name:'reviewDestination',kind:'document'}:destinationChoice?{name:'reviewDestination',kind:destinationChoice.kind}:requestedWorkspaceReview(body.message);
  if(reviewRoute)messages.splice(-1,0,{role:'system',content:JSON.stringify({
@@ -656,6 +665,7 @@ export function makeHandler(env=process.env, request=fetch){
  const toolChoice=requestedTool?{type:'function',function:{name:requestedTool}}:(sealed || round===4 || repeating)?'none':undefined;
  const facts=actionFacts({directory,selectedPayee,promiseReview,cards,decision,active,accountChoices});
  const roundStarted=performance.now();
+ let finishModel;
  try{
    const finalContext=toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards):messages;
    const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать получателя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')}:m):messages;
@@ -663,7 +673,8 @@ export function makeHandler(env=process.env, request=fetch){
    const grounded=facts?requestMessages.map((m,i)=>i===0?{...m,content:m.content+' '+rules+' '+JSON.stringify(facts)}:m):requestMessages;
    const availableTools=referringToDocument && requestedTool==='reviewDestination'?[documentReferenceTool(readReference?.lastReadId)]:
      reviewRoute && requestedTool===reviewRoute.name?tools.filter(t=>t.function.name===requestedTool):tools;
-   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages:grounded,...(toolChoice==='none'?{}:{tools:availableTools}),tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
+   finishModel=timing.begin('model');
+   const response=await requestCompletion(request,key,{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages:grounded,...(toolChoice==='none'?{}:{tools:availableTools}),tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}},client.signal);
    if(!response.ok){
      category=completionCategory(response.status);
      if(response.status===429){
@@ -672,6 +683,7 @@ export function makeHandler(env=process.env, request=fetch){
        const error=/^[1-9]\d{0,3}$/.test(delay) && Number(delay)<=3600
          ? 'OpenRouter ограничил частоту запросов. Повторите через '+Number(delay)+' сек.'
          : completionErrors.rate;
+       finishModel();
        return providerFailure('model_rate',error);
      }
      await response.body?.cancel();
@@ -679,12 +691,14 @@ export function makeHandler(env=process.env, request=fetch){
    }
    category='malformed';
    const r=await boundedJson(response,64000);
+   finishModel(r?.usage);
    m=r?.choices?.[0]?.message;
    check(m && (typeof m.content==='string'||m.tool_calls?.length) &&
      (m.tool_calls==null || (Array.isArray(m.tool_calls) && m.tool_calls.every(c=>
        typeof c?.function?.name==='string' && typeof c.function.arguments==='string'))));
  }catch(error){
-   if(signal.aborted || error?.name==='TimeoutError'){
+   finishModel?.();
+   if(error?.name==='TimeoutError'){
      category='timeout';
      const now=performance.now();
      console.warn('chat_timeout',{stage:'model',round:round+1,elapsedMs:Math.round(now-started),stageMs:Math.round(now-roundStarted)});
@@ -791,7 +805,7 @@ export function makeHandler(env=process.env, request=fetch){
        await reviewChat.prepare(c.name,c.args,body.message,body.requestId,readReference||destinationChoice);
      if(c.name==='reviewDestination' && outcome.result.status==='clarify' && Array.isArray(outcome.result.choices)){
        const ids=outcome.result.choices.slice(0,8).map(row=>row.id);
-       if(ids.length)await remember({...session,destinationChoice:{kind:c.args.kind,ids,until:Date.now()+120000}});
+       if(ids.length)await remember({...session,destinationChoice:{kind:c.args.kind,ids,...(c.args.kind==='cashflow' && outcome.result.date?{date:outcome.result.date}:{}),until:Date.now()+120000}});
      }
      workspaceReview=outcome.review;finish(workspaceReview?'workspace_review_ready':'workspace_review_unavailable');
      const result=workspaceReview?{...outcome.result,presentation:reviewPresentation(workspaceReview.preview)}:outcome.result;
@@ -830,7 +844,7 @@ export function makeHandler(env=process.env, request=fetch){
        if(item.closed){outcomes.push(item.closed);continue}
        cards.push(item);outcomes.push({id:item.draft.id,status:item.draft.status});
      }catch(error){
-       outcomes.push({index:index+1,status:error.draftCode||'bank_unavailable'});if(signal.aborted)break;
+       outcomes.push({index:index+1,status:error.draftCode||'bank_unavailable'});if(error.name==='TimeoutError')break;
      }
    }
    feedback(calls,{transfers:outcomes,requested:result.rows.length,requiresIndividualHumanConfirmation:true});
@@ -844,14 +858,16 @@ export function makeHandler(env=process.env, request=fetch){
    const terms=verifiedPromise(c.args,promiseEvidence);
    if(!terms){result={registered:false,validation:'promise_terms_unverified',requiredFields:['payer','amountMinor','currency','date']}}
    else{
-     const {date}=await bank('promise-reviews?date='+encodeURIComponent(terms.date));
-     if(!date){result={registered:false,validation:'invalid_calendar_date',field:'date'}}
+     const [{date},directory]=await Promise.all([bank('promise-reviews?date='+encodeURIComponent(terms.date)),terms.accountId?bank('accounts'):null]);
+     const account=directory?.accounts.find(a=>a.id===terms.accountId && a.status==='open' && a.currency===terms.currency);
+     if(terms.accountId && !account){result={registered:false,validation:'promise_account_unavailable',field:'accountId'}}
+     else if(!date){result={registered:false,validation:'invalid_calendar_date',field:'date'}}
      else{
        const reviewed={...terms,date};
        const ticket=tokens.seal({kind:'promise',sid,key:body.requestId||randomUUID(),terms:reviewed,until:Date.now()+300000});
-       promiseReview={terms:reviewed,ticket};sealed=true;
+       promiseReview={terms:reviewed,ticket,...(account?{accountName:account.name}:{})};sealed=true;
        actions.events.push('promise_preview');
-       result={status:'awaiting_human_decision',registered:false,payer:terms.payer,amount:(terms.amountMinor/100).toFixed(2)+' '+terms.currency,date,credited:false};
+       result={status:'awaiting_human_decision',registered:false,payer:terms.payer,amount:(terms.amountMinor/100).toFixed(2)+' '+terms.currency,date,credited:false,...(account?{accountId:account.id,accountName:account.name}:{})};
      }
    }
    feedback(calls,result);continue;
@@ -1083,8 +1099,7 @@ export function makeHandler(env=process.env, request=fetch){
    const finish=actions.begin('promises_unknown');
    try{
      const snapshot=await bank('promises');
-     const withTax=name==='incomeForecast' && snapshot.periods.some(p=>p.currencies.some(v=>Object.hasOwn(v,'taxDueMinor')));
-     const result=promiseRead(snapshot,name,withTax?await bank('taxes'):null);
+     const result=promiseRead(snapshot,name);
      messages.push({role:'tool',tool_call_id:callId,content:JSON.stringify(result)});
      finish(name==='incomeForecast'?'forecast_read':'promises_read');
    }catch{return unavailableRead()}

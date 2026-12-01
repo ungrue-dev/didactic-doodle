@@ -118,3 +118,38 @@ test('list retains a pre-expiry-schema pending draft without inventing its creat
     assert.equal(refreshAfterMs,86400000-1000)
   } finally { sqlite.close() }
 })
+
+test('cold workers open legacy SQLite sessions without exposing the retired resource or reducing forecasts',async()=>{
+  const {default:contract}=await import('./openapi.json',{with:{type:'json'}});
+  assert.equal(Object.hasOwn(contract.paths,'/v1/taxes'),false);
+  const blobs=fakeBlob(), first=worker(blobs);
+  const [,session]=await first(serviceKey,'sessions',{});
+  const hash=createHash('sha256').update(session.proposalToken).digest('hex');
+  const before=await first(session.sessionToken,'transactions');
+  await blobSqliteStore(blobs).access(hash,now,true,row=>{
+    assert.equal(Object.hasOwn(row.state,'taxRegister'),false);
+    // Historical July snapshot with an unpaid liability on the 22nd of this month.
+    row.state.taxRegister={version:2,source:'user',inputs:{regime:'income-tax',year:2026,quarter:2,
+      incomeMinor:200000,thresholdIncomeMinor:200000,expensesMinor:0,deductionsMinor:0,priorAccruedMinor:0,paidMinor:0}};
+  },session.sessionId);
+  const [stored]=blobs.objects.values();
+  const cold=worker(blobs);
+  assert.deepEqual(await cold(session.sessionToken,'transactions'),before);
+  assert.deepEqual(await cold(session.sessionToken,'taxes'),[404,{error:'route_missing'}]);
+  assert.deepEqual(await cold(session.proposalToken,'taxes',{version:2,inputs:{}}),[404,{error:'route_missing'}]);
+  const [chartStatus,chart]=await cold(session.sessionToken,'monthly-cashflow');
+  const [periodStatus,snapshot]=await cold(session.sessionToken,'promises');
+  assert.deepEqual([chartStatus,periodStatus],[200,200]);
+  assert.doesNotMatch(JSON.stringify([chart,snapshot]),/"(?:taxAccountId|taxDueMinor|taxKnown|taxRegister|netMinor)"/);
+  for(const series of [...chart.accounts,...chart.currencies]){
+    let close=series.currentBalanceMinor;
+    for(const day of series.days.filter(row=>row.date>=chart.today)){
+      close+=day.expectedIncomingMinor-day.estimatedOutgoingMinor;
+      assert.equal(day.projectedCloseMinor,close,day.date);
+    }
+  }
+  for(const period of snapshot.periods){
+    for(const line of [...period.accounts,...period.currencies]) assert.equal(line.totalMinor,line.actualMinor+line.promisedMinor);
+  }
+  assert.equal([...blobs.objects.values()][0].etag,stored.etag);
+});

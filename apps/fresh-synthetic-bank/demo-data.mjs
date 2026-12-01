@@ -65,7 +65,7 @@ export function businessData(seed, now, number) {
     const settled=status==='matched'?tx.find(t=>t.direction==='incoming' && t.currency===currency):null;
     const payer=settled?payees.find(p=>p.id===settled.payeeId):payees[18+(i+rand(12)%9)%9];
     promises[id]={id,payer:payer.name,amountMinor:settled?.amountMinor??(8000+rand(3500+i)%82000),
-      currency,dueDate:due,status,version:status==='open'?1:2,
+      currency,accountId:settled?.accountId??(currency==='USD'?'usd':i===2||i===5?'reserve':'main'),dueDate:due,status,version:status==='open'?1:2,
       ...(settled?{transactionId:settled.id}:{})};
   }
   return {seed,customer:'ИП Демо-'+(1000+rand(6)%9000),payees,tx,balance,otherBalances,

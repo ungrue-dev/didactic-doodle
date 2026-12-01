@@ -30,7 +30,7 @@ async function allChats(post){
   return ids;
 }
 
-test('Concurrent dashboard chat creation retains every chat and scopes searches, retries and action logs to each owner',async t=>{
+test('Concurrent empty chats stay private until first use and scope retries and action logs to their owner',async t=>{
   const demo=await start(0,{model:fixtureModel,seed:()=>42});t.after(demo.close);
   const people=await Promise.all([0,1].map(async()=>{
     const post=client(demo.url),ids=[(await post({action:'newChat'})).chat.id];
@@ -46,7 +46,8 @@ test('Concurrent dashboard chat creation retains every chat and scopes searches,
   assert.equal(new Set(people.flatMap(p=>p.ids)).size,50);
   const requestId=randomUUID();
   await Promise.all(people.map(async({post,ids},n)=>{
-    assert.deepEqual(new Set(await allChats(post)),new Set(ids));
+    assert.deepEqual(await allChats(post),[]);
+    assert.deepEqual((await post({action:'getChat',chatId:ids.at(-1)})).messages,[]);
     const message=n?'Показать баланс':'баланс';
     const request={action:'chat',chatId:ids[0],message,requestId};
     const responses=await Promise.all(Array.from({length:3},()=>post(request)));
@@ -56,7 +57,8 @@ test('Concurrent dashboard chat creation retains every chat and scopes searches,
     assert.equal(archive.messages[0].text,message);
     assert.deepEqual(archive.messages[1].actionLog,['accounts_read']);
     assert.equal(archive.chat.title,message);
-    assert.equal(archive.chats[0].id,ids[0]);
+    assert.deepEqual(await allChats(post),[ids[0]]);
+    assert.deepEqual(archive.chats.map(chat=>chat.id),[ids[0]]);
     const other=people[1-n].ids[0];
     for(const action of ['getChat','openArchive'])assert.equal((await post({action,chatId:other},404)).error,'Чат не найден.');
     assert.equal((await post({...request,chatId:other},404)).error,'Чат не найден.');

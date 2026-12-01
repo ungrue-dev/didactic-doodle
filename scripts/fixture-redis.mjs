@@ -22,24 +22,33 @@ export function fixtureRedis(){
      const hash=cache.get(key)||new Map();
      if(args[0]==='HGET')return Response.json({result:hash.get(args[2])??null});
      if(args[0]==='HEXISTS')return Response.json({result:Number(hash.has(args[2]))});
-     const index=JSON.parse(hash.get('index')||'[]'),id=args[4];
-     if(args[1].includes('local meta=cjson.decode(ARGV[1])')){
-       const chat=JSON.parse(id);index.unshift(chat);hash.set(chat.id,'[]');
-     }else if(args[1].includes('table.insert(turns')){
-       if(!hash.has(id))return Response.json({result:0});
-       const turns=JSON.parse(hash.get(id)),turn=JSON.parse(args[5]);
-       const previous=turns.find(x=>x.id===turn.id);
-       if(previous && turn.workspaceReview && previous.workspaceReview?.id!==turn.workspaceReview.id)return Response.json({result:0});
-       if(!previous){
-         if(turns.length>=100)return Response.json({result:0});
-         turns.push(turn);hash.set(id,JSON.stringify(turns));
-         const chat=index.splice(index.findIndex(x=>x.id===id),1)[0];
-         if(turns.length===1)chat.title=args[6];chat.updatedAt=args[7];index.unshift(chat);
+     if(args[0]==='HSET'){
+       for(let i=2;i<args.length;i+=2)hash.set(args[i],args[i+1]);cache.set(key,hash);return Response.json({result:1});
+     }
+     const index=JSON.parse(hash.get('index')||'[]'),reservation=args[4],id=args[5];
+     if(args[1].includes('table.insert(turns')){
+       if(!hash.has(id) && !cache.has(reservation))return Response.json({result:-1});
+       const turns=JSON.parse(hash.get(id)||'[]'),turn=JSON.parse(args[6]);
+       const position=turns.findIndex(x=>x.id===turn.id);
+       if(position>=0){
+         const previous=turns[position];
+         if(previous.user!==turn.user)return Response.json({result:-2});
+         if(!turn.pending && previous.pending){turns[position]=turn;hash.set(id,JSON.stringify(turns))}
+         else if(!turn.pending && turn.workspaceReview && previous.workspaceReview?.id!==turn.workspaceReview.id)return Response.json({result:0});
+         return Response.json({result:1});
        }
-      }else {
-       const offset=Number(args[5]), size=Number(args[6]), page=index.slice(offset,offset+size);
-       const meta=index.find(row=>row.id===id);
-       return Response.json({result:[JSON.stringify(page),offset+size<index.length?offset+size:-1,meta?JSON.stringify(meta):'',hash.get(id)||'']});
+       if(turns.length>=100)return Response.json({result:0});
+       turns.push(turn);hash.set(id,JSON.stringify(turns));
+       const old=index.findIndex(x=>x.id===id);
+       const chat=old>=0?index.splice(old,1)[0]:{id};
+       if(turns.length===1)chat.title=args[7];chat.updatedAt=args[8];index.unshift(chat);
+       cache.delete(reservation);
+     }else {
+       const offset=Number(args[6]), size=Number(args[7]);
+       const visible=index.filter(row=>(hash.get(row.id)||'').length>2);
+       const page=visible.slice(offset,offset+size),meta=index.find(row=>row.id===id);
+       return Response.json({result:[JSON.stringify(page),size && offset+size<visible.length?offset+size:-1,
+         meta?JSON.stringify(meta):cache.get(reservation)||'',hash.get(id)||(cache.has(reservation)?'[]':'')]});
      }
      hash.set('index',JSON.stringify(index));cache.set(key,hash);
      return Response.json({result:1});
