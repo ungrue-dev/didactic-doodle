@@ -1,6 +1,7 @@
 import test from 'node:test';
+import {start} from '../../scripts/loopback.mjs';
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {randomUUID,randomBytes} from 'node:crypto';
 import {bank} from '../fresh-synthetic-bank/bank.mjs';
 import {prepareDestinationProposal as prepare, validateDestinationTool as validate,isDestinationChoiceReply} from './review-destinations.js';
 
@@ -101,4 +102,49 @@ test('proposed screens resolve against the exact session without bank decisions'
   assert.throws(()=>validate('reviewDestination',{kind:'receipt',id:'../documents/act/sign'}));
   assert.throws(()=>validate('reviewDestination',{kind:'document',id:'act',confirm:true}));
   assert.deepEqual(await read('transactions'),initial);
+});
+
+test('HTTP dialogue restores the chosen document from accountable options and leaves signatures and deposits untouched',async()=>{
+  const observed=[];
+  const model=(url,options)=>{
+   const {messages,tools,tool_choice}=JSON.parse(options.body),msg=messages.findLast(m=>m.role==='user').content,last=messages.at(-1);
+   assert(!messages.some(m=>typeof m.content==='string' && /"(?:revision|proof|ticket|sessionToken|eventKey)"/u.test(m.content)));
+   if(last.role==='tool' || !tools || msg==='да'){
+     if(last.role==='tool')observed.push(JSON.parse(last.content));
+     return Response.json({choices:[{message:{role:'assistant',content:'Если предложено несколько записей, укажите документ. Карточка открывает просмотр отдельной кнопкой.'}}]});
+   }
+   if(msg==='смету')assert.equal(tool_choice?.function?.name,'reviewDestination');
+   let kind='document';if(msg.includes('демо'))kind='incoming';
+   return Response.json({choices:[{message:{role:'assistant',tool_calls:[{id:'destination',type:'function',function:{name:'reviewDestination',arguments:JSON.stringify(msg==='смету'?{kind,id:'estimate'}:{kind})}}]}}]});
+  };
+  const demo=await start(0,{model,seed:()=>42});
+  try{
+   const cookies=new Map();
+   async function http(payload,status=200){
+    const res=await fetch(demo.url+'/api/chat',{method:'POST',headers:{Origin:demo.url,'Content-Type':'application/json',Cookie:[...cookies.values()].join('; ')},body:JSON.stringify(payload)});
+    for(const entry of res.headers.getSetCookie()){const pair=entry.split(';')[0];cookies.set(pair.split('=')[0],pair)}
+    const out=await res.json();assert.equal(res.status,status,JSON.stringify({code:out.code,source:out.source,log:out.actionLog}));return out;
+   }
+   const thread=(await http({action:'newChat'})).chat.id;
+   const readDoc=id=>http({action:'readDocument',id}).then(r=>r.document);
+   const ask=message=>http({action:'chat',chatId:thread,message,requestId:randomUUID()});
+   const initial=await http({action:'getOverview'});
+   const opening=await ask('Открой документ');
+   assert(!opening.workspaceReview);assert(observed.at(-1).choices.length>=2);
+   const selected=await ask('смету');
+   assert.equal(selected.workspaceReview.preview.id,'estimate');
+   const {id:reviewId}=selected.workspaceReview;
+   const stored=await http({action:'getChat',chatId:thread});
+   assert(stored.messages.some(m=>m.workspaceReview?.id===reviewId));
+   const opened=await http({action:'openWorkspaceReview',chatId:thread,reviewId});
+   assert.equal(opened.preview.id,'estimate');
+   assert.equal((await readDoc(opened.preview.id)).status,'pending');
+   const yes=await ask('да');assert(!yes.workspaceReview);assert.equal((await readDoc('estimate')).status,'pending');
+   const income=await ask('Открой диалог демо-поступления');
+   assert.equal(income.workspaceReview.preview.kind,'incoming');
+   assert.equal((await http({action:'openWorkspaceReview',chatId:thread,reviewId:income.workspaceReview.id})).preview.kind,'incoming');
+   const next=await http({action:'getOverview'});
+   assert.deepEqual(next.accounts,initial.accounts);assert.deepEqual(next.transactions,initial.transactions);
+
+  }finally{await demo.close()}
 });
