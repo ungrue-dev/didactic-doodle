@@ -91,7 +91,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     assert.ok(fonts.some(font=>font.isCustomFont && /Onest/i.test(font.familyName) && font.glyphCount>0),selector)
   }
   await assertOnest('header strong')
-  await assertOnest('#intro h1')
+  await assertOnest('.overview h1')
   const fontRequests=await evaluate(`performance.getEntriesByType('resource').filter(e=>/\\.woff2$/.test(e.name)).map(e=>[new URL(e.name).origin===location.origin,new URL(e.name).pathname,e.responseStatus]).sort((a,b)=>a[1].localeCompare(b[1]))`)
   assert.deepEqual(fontRequests,[[true,'/fonts/onest-cyrillic.woff2',200],[true,'/fonts/onest-latin.woff2',200]])
   await waitFor('!document.querySelector("#new-chat").disabled')
@@ -186,6 +186,12 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await openThreads();
   await evaluate('document.querySelector("#new-chat").click()');
   await waitFor('!document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer") && !document.querySelector("#log article")');
+  const geometry=await evaluate(`(()=>{
+    const a=document.querySelector('.overview').getBoundingClientRect(),b=document.querySelector('.assistant-pane').getBoundingClientRect();
+    return {side:b.left>=a.right,stack:b.top>=a.bottom,hero:getComputedStyle(document.querySelector('.overview-hero')).backgroundColor};
+  })()`);
+  assert.equal(kind==='desktop'?geometry.side:geometry.stack,true);
+  assert.equal(geometry.hero,'rgb(18, 58, 54)');
   await capture('start')
   await evaluate(`window.responses=[];
     const originalFetch=window.fetch.bind(window);

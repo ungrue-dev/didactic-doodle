@@ -150,3 +150,31 @@ header nav button:is([data-view=transactions],[data-view=receipts]),#activity .a
 header nav button:is([data-view=transactions],[data-view=receipts])[aria-current],header nav button:is([data-view=transactions],[data-view=receipts]):hover,#activity .activity-text:hover{text-decoration:underline}
 #activity .activity-text{display:block;min-height:36px;padding:4px 0;font:inherit;font-weight:550;text-align:start;color:#292631;text-decoration:underline;text-decoration-color:#b5a8ad}
 @media(max-width:640px){#activity .activity-text{min-height:44px}}
+
+/* Business workspace */
+body{--line:#dce5df;--deep:#123a36;--green:#187653;--muted:#587068;color:#172f29;background:#f5f7f6}
+#rail-slot,dialog.thread-drawer{background:#fafcfb;border-color:var(--line)}
+.rail-brand{display:flex;align-items:center;gap:10px;margin:0 0 24px;font-size:20px;font-weight:720;letter-spacing:-.8px}
+.rail-brand span{display:grid;place-items:center;background:var(--deep);color:#d3fa87;width:36px;height:36px;border-radius:10px}
+header{background:white;border-bottom:1px solid var(--line)}
+header nav button[aria-current=page],#thread-list button[aria-current=page]{background:#e4efe6;color:#145a42}
+header #incoming,#new-chat{color:#145a42;border-color:var(--line);background:white}
+main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(320px,1fr);gap:20px;padding:clamp(16px,2.4vw,40px);align-items:start;min-height:0}
+.overview h1{font-size:clamp(27px,2.8vw,42px);font-weight:650;letter-spacing:-.055em;margin:0 0 20px}
+.overview-hero{background:var(--deep);color:#fff;border-radius:18px;padding:clamp(20px,3vw,42px)}
+.overview-hero small{color:#d3fa87;letter-spacing:.09em;font-size:11px;font-weight:650}
+.overview-hero h2{font-size:clamp(28px,3vw,44px);line-height:1.1;letter-spacing:-.055em;margin:24px 0 12px}
+.overview-hero p{max-width:32ch;color:#dfede4;margin:0}
+.assistant-pane,#activity{min-width:0;border:1px solid var(--line);border-radius:17px;background:white;padding:18px}
+.assistant-pane{display:flex;flex-direction:column;max-height:100%;min-height:min(360px,100%)}
+.assistant-title{font-size:18px;letter-spacing:-.035em;margin:0;padding:0 0 14px;border-bottom:1px solid var(--line)}
+#intro{margin:0}#intro h3{font-size:18px;margin:24px 0 12px}
+#intro button{padding:8px 12px;border-color:var(--line);border-radius:9px;font-size:14px}
+#log{min-height:0;overflow:auto}.mine{background:#e8f3e9}
+.assistant-pane footer{width:100%;margin:auto 0 0;padding:15px 0 0;background:white}
+.assistant-pane form{border-color:var(--line);border-radius:12px}
+footer form button,aside button[data-action=confirm],#income-prompt [data-action=generate]{background:var(--green);color:white}
+main:has(#activity:not([hidden])){display:block}main:has(#activity:not([hidden])) :is(.overview,.assistant-pane){display:none}
+#activity{max-width:960px;margin:auto}
+@media(max-width:1000px){main{grid-template-columns:minmax(0,1fr) minmax(300px,1.1fr)}}
+@media(max-width:800px){main{display:flex;flex-direction:column;align-items:stretch;gap:14px;padding:14px}.overview h1{font-size:25px;margin-bottom:12px}.overview-hero{padding:16px 20px}.overview-hero h2{margin:8px 0;font-size:27px}.assistant-pane{flex:1;min-height:0}main:has(#intro[hidden]) .overview{display:none}}
