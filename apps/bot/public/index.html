@@ -4,7 +4,18 @@
 <h2 id="threads-heading">История чатов</h2>
 <div id="thread-list"></div>
 <p id="thread-status" role="status"></p><button type="button" id="thread-retry" hidden>Повторить</button>
-</nav></div><header><button type="button" id="drawer-open" aria-haspopup="dialog" aria-expanded="false">Чаты</button><div class="header-brand"><strong>VADAROD</strong><span> / Учебный банк</span></div><nav aria-label="Разделы"><button data-view="chat" aria-current="page">Чат</button><button data-view="receipts">Квитанции</button><button data-view="transactions">История операций</button></nav><button id="incoming" type="button">Демо-поступление</button></header><main><section class="overview"><h1>Рабочее пространство</h1><div class="overview-hero"><small>УЧЕБНЫЙ БАНК</small><h2>Финансы бизнеса</h2><p>Посмотрите баланс или подготовьте учебный перевод.</p></div></section><section class="assistant-pane" aria-label="Банковский помощник"><h2 class="assistant-title">Помощник VADAROD</h2><section id="intro"><h3>Чем помочь?</h3><nav><button>Показать баланс</button><button>Список получателей</button></nav></section><section id="log" aria-live="polite"></section><footer><form><label for="msg">Сообщение помощнику</label><div><input autocomplete="off" maxlength="1200" required id="msg" placeholder="Спросите о демосчёте…"><button aria-label="Отправить">↑</button></div></form><small>Только вымышленные данные. Перевод подтверждаете вы.</small></footer></section><section id="activity" hidden></section></main><section id="income-notice" aria-label="Уведомление о поступлении" hidden>
+</nav></div><header><button type="button" id="drawer-open" aria-haspopup="dialog" aria-expanded="false">Чаты</button><div class="header-brand"><strong>VADAROD</strong><span> / Учебный банк</span></div><nav aria-label="Разделы"><button data-view="chat" aria-current="page">Чат</button><button data-view="receipts">Квитанции</button><button data-view="transactions">История операций</button></nav><button id="incoming" type="button">Демо-поступление</button></header><main><section class="overview"><h1>Рабочее пространство</h1><div class="overview-hero"><small>УЧЕБНЫЙ БАНК</small><h2>Финансы бизнеса</h2><p>Посмотрите баланс или подготовьте учебный перевод.</p></div></section><section class="assistant-pane" aria-label="Банковский помощник"><h2 class="assistant-title">Помощник VADAROD</h2><section id="intro" aria-labelledby="intro-title">
+<h3 id="intro-title">Чем помочь?</h3>
+<p>Выберите вопрос или напишите свой.</p>
+<nav aria-label="Примеры запросов">
+<button type="button">Показать баланс</button>
+<button type="button">Покажи последние операции</button>
+<button type="button">Найди получателя по названию</button>
+<button type="button">Подготовь перевод для моего подтверждения</button>
+<button type="button">Когда остаток упадёт ниже 1 000 BYN?</button>
+<button type="button">Какие поступления мне обещали?</button>
+<button type="button">Дай прогноз остатка на неделю и месяц</button>
+</nav></section><section id="log" aria-live="polite"></section><footer><form><label for="msg">Сообщение помощнику</label><div><input autocomplete="off" maxlength="1200" required id="msg" placeholder="Спросите о демосчёте…"><button aria-label="Отправить">↑</button></div></form><small>Только вымышленные данные. Перевод подтверждаете вы.</small></footer></section><section id="activity" hidden></section></main><section id="income-notice" aria-label="Уведомление о поступлении" hidden>
 <svg class="income-mark" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 <circle cx="17" cy="17" r="14" pathLength="1" transform="rotate(-90 17 17)"/>
 <path d="m10.5 17 4.5 4.5 8.5-9" pathLength="1"/>

@@ -186,3 +186,10 @@ main:has(#activity:not([hidden])){display:block}main:has(#activity:not([hidden])
 .payee-directory button { text-align:left; overflow-wrap:anywhere; cursor:pointer; }
 .payee-directory :focus-visible { outline:2px solid currentColor; outline-offset:-3px; }
 .payee-directory p:empty { display:none; }
+
+#intro{min-height:0;overflow:auto}
+#intro h3{margin:16px 0 2px}
+#intro p{margin:0 0 10px;font-size:14px;color:var(--muted)}
+#intro nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:4px 8px}
+#intro button{text-align:start;line-height:1.3;padding:6px 8px;background:#fafcfb;color:#145a42;min-height:44px}
+#intro button:hover{background:#e4efe6}
