@@ -471,5 +471,28 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelectorAll("#log article").length===24 && !document.querySelector("form button").disabled');
   await evaluate('document.querySelector("#msg").value='+JSON.stringify("Дай итог по двум коробкам: сколько деталей всего?")+';document.querySelector("form").requestSubmit()');
   await waitFor('document.querySelector("#log article:last-child")?.textContent==="Контекст проверен."');
+  // Assert model-transport behavior against independent bank reads in the same browser session.
+  const transactions=()=>evaluate('fetch("/api/activity?view=transactions").then(r=>r.json()).then(d=>d.transactions)');
+  const mainBalance=async()=>(await api({action:'chat',message:'баланс'})).accounts.find(a=>a.id==='main');
+  const beforeTransactions=await transactions(),account=await mainBalance();
+  const payeeName='Мастерская «Демо-'+number+'»';
+  const match=beforeTransactions.filter(t=>t.direction==='outgoing' && t.accountId==='main' && t.payeeName===payeeName).sort((a,b)=>a.at.localeCompare(b.at))[0];
+  assert(match?.currency===account.currency && account.status==='open');
+  const chainChat=(await api({action:'newChat'})).chat;
+  await evaluate('localStorage.setItem("vadarod.activeChat",'+JSON.stringify(chainChat.id)+')');
+  await command('Page.reload',{});
+  await waitFor('document.querySelector("#thread-list [aria-current]") && !document.querySelector("form button").disabled && document.querySelectorAll("#log article").length===0');
+  async function chainTurn(message,expected){
+    await evaluate('document.querySelector("#msg").value='+JSON.stringify(message)+';document.querySelector("form").requestSubmit()');
+    await waitFor('document.querySelector("#log article:last-child")?.textContent==='+JSON.stringify(expected));
+    await waitFor('!document.querySelector("form button").disabled');
+  }
+  const amount=(match.amountMinor/100).toFixed(2)+' '+match.currency;
+  await chainTurn('Найди самое раннее списание с основного счёта в пользу '+payeeName+'.','Найдено списание: '+payeeName+', '+amount+'.');
+  await chainTurn('На основном счёте хватит средств на такую же сумму?',account.name+': '+(account.balanceMinor/100).toFixed(2)+' '+account.currency+'. На '+amount+(account.balanceMinor>=match.amountMinor?' хватает.':' не хватает.'));
+  await chainTurn('Подготовь такой же перевод, но на другую сумму.','Какую новую сумму в '+match.currency+' подготовить для '+payeeName+'?');
+  assert.equal(await evaluate('document.querySelectorAll("#log button[data-action=confirm]").length'),0);
+  assert.deepEqual(await transactions(),beforeTransactions);
+  assert.equal((await mainBalance()).balanceMinor,account.balanceMinor);
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
 })

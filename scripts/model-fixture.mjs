@@ -5,6 +5,29 @@ export function fixtureModel(url, options) {
   if (!path.endsWith('/chat/completions')) throw Error('Unexpected model request')
   const {messages}=JSON.parse(options.body);
   const last=messages.at(-1);
+  const current=messages.findLast(m=>m.role==='user').content;
+  const named=/^Найди самое раннее списание с основного счёта в пользу (.+)\.$/u;
+  const chainPayee=messages.filter(m=>m.role==='user').map(m=>named.exec(m.content)?.[1]).filter(Boolean).at(-1);
+  const funds='На основном счёте хватит средств на такую же сумму?';
+  const changed='Подготовь такой же перевод, но на другую сумму.';
+  if(chainPayee && (named.test(current)||current===funds||current===changed)){
+    const say=content=>Response.json({choices:[{message:{content}}]});
+    if(last.role==='user'){
+      const names=current===funds?['payees','transactions','accounts']:['payees','transactions'];
+      const tool_calls=names.map(name=>({id:'lookup-'+name,type:'function',function:{name,arguments:JSON.stringify(name==='transactions'?{accountId:'main'}:{})}}));
+      return Response.json({choices:[{message:{tool_calls}}]});
+    }
+    const results=Object.assign({},...messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content)));
+    const payee=results.payees.find(p=>p.name===chainPayee);
+    const tx=results.transactions.filter(t=>t.payeeId===payee?.id && t.direction==='outgoing' && t.accountId==='main').sort((a,b)=>a.at.localeCompare(b.at))[0];
+    if(!tx)return say('Операция не найдена.');
+    const money=(tx.amountMinor/100).toFixed(2)+' '+tx.currency;
+    if(named.test(current))return say('Найдено списание: '+chainPayee+', '+money+'.');
+    if(current===changed)return say('Какую новую сумму в '+tx.currency+' подготовить для '+chainPayee+'?');
+    const source=results.accounts.find(a=>a.id===tx.accountId && a.currency===tx.currency && a.status==='open');
+    if(!source)return say('Доступный счёт не найден.');
+    return say(source.name+': '+(source.balanceMinor/100).toFixed(2)+' '+source.currency+'. На '+money+(source.balanceMinor>=tx.amountMinor?' хватает.':' не хватает.'));
+  }
   const boxNotes=["В первой коробке 17 деталей.","Во второй коробке 26 деталей.","Начинай итог с префикса СВОДКА:"];
   if(boxNotes.includes(last.content))return Response.json({choices:[{message:{content:'Записано.'}}]});
   if(last.content==="Дай итог по двум коробкам: сколько деталей всего?"){
