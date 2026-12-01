@@ -114,10 +114,17 @@ export async function checkAssistantActions({evaluate,waitFor,view,press,api,key
   await waitFor('!('+cancelPromise+')');
   assert.equal((await records()).find(row=>row.id===promise.id).status,'cancelled');
 
-  await view('chat');
+  await view('overview');
   const chart=(await api({action:'getOverview'})).monthlyCashflow;
+  const mainChart='#dashboard .account-forecast[data-account-id="main"] [role=slider]';
+  await waitFor(element(mainChart));
+  await evaluate(element(mainChart)+'.focus()');
+  await key('End','End');
+
   const readDates=()=>evaluate("Object.fromEntries(Array.from(document.querySelectorAll('#dashboard .account-forecast'),card=>[card.dataset.accountId,card.querySelector('time').dateTime]))");
   const priorDates=await readDates();
+  assert.equal(priorDates.main,chart.endInclusive);
+  await view('chat');
   const target=chart.today===chart.endInclusive?chart.start:chart.endInclusive;
   last=await ask('Открой график резервного счёта на '+target+'.');
   await openReview(last);
