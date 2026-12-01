@@ -8,6 +8,7 @@ const paths={}
 for(const [method,path,summary,input] of [
  ['post','sessions','Create session with service bearer'],
  ['get','accounts','Read separate balances by account and currency'],['get','transactions','Read newest-first history'],['get','payees','Read synthetic counterparties'],
+ ['get','pending-drafts','List active unexpired drafts for the authenticated bank session'],
  ['post','drafts','Create immutable payment terms',payment],['get','drafts/{id}','Read draft'],
  ['post','drafts/{id}/replace','Replace a pending draft using the session proposal bearer',replacement],
  ['post','drafts/{id}/confirm','Confirm and return receipt',approval],['post','drafts/{id}/cancel','Cancel pending draft'],

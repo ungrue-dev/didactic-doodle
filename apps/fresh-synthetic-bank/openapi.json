@@ -99,6 +99,20 @@
         }
       }
     },
+    "/v1/pending-drafts": {
+      "get": {
+        "summary": "List active unexpired drafts for the authenticated bank session",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "List active unexpired drafts for the authenticated bank session"
+          },
+          "default": {
+            "description": "JSON error code"
+          }
+        }
+      }
+    },
     "/v1/drafts": {
       "post": {
         "summary": "Create immutable payment terms",

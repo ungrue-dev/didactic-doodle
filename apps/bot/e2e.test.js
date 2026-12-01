@@ -844,3 +844,40 @@ test('a slow second completion can finish past 18s; the 30s deadline keeps the v
  }
  await Promise.all([scenario('нет, лучше 6к',200),scenario('нет, пусть будет 6к',503)]);
 });
+
+test('pending transfers use the bank session and only link chats in the signed archive',async t=>{
+ const {start}=await import('../../scripts/loopback.mjs');
+ const {fixtureModel}=await import('../../scripts/model-fixture.mjs');
+ const demo=await start(0,{model:fixtureModel,seed:()=>42});t.after(demo.close);
+ const a={},b={};
+ async function chat(jar,body){
+   const res=await fetch(demo.url+'/api/chat',{method:'POST',headers:{origin:demo.url,'Content-Type':'application/json',cookie:Object.values(jar).join('; ')},body:JSON.stringify(body)});
+   for(const line of res.headers.getSetCookie()){
+     const cookie=line.split(';')[0];jar[cookie.split('=')[0]]=cookie;
+   }
+   assert.equal(res.status,200);return res.json();
+ }
+ async function list(jar){
+   const res=await fetch(demo.url+'/api/activity?view=pending',{headers:{cookie:Object.values(jar).join('; ')}});
+   assert.match(res.headers.get('cache-control'),/no-store/);assert.equal(res.status,200);
+   return (await res.json()).pending;
+ }
+ async function prepare(jar){
+   const {chat:source}=await chat(jar,{action:'newChat'});
+   const card=await chat(jar,{action:'chat',chatId:source.id,message:'Перевод 75 BYN с основного получателю p0',requestId:crypto.randomUUID()});
+   return {...card,chatId:source.id};
+ }
+ const first=await prepare(a),second=await prepare(a),other=await prepare(b);
+ const revised=await chat(a,{action:'replaceDraft',ticket:second.ticket,terms:{payeeId:'p1',accountId:'usd',currency:'USD',amountMinor:150}});
+ await chat(a,{action:'chat',chatId:first.chatId,message:'Подтверди перевод из списка',requestId:crypto.randomUUID()});
+ const owned=await list(a);
+ assert.deepEqual(owned.map(r=>[r.id,r.chatId]),[[revised.draft.id,second.chatId],[first.draft.id,first.chatId]]);
+ assert.deepEqual(Object.keys(owned[0]).sort(),['id','payeeName','amountMinor','currency','accountName','at','chatId'].sort());
+ assert.deepEqual((await list(b)).map(r=>r.id),[other.draft.id]);
+ assert.deepEqual(await list({varchive:a.varchive}),[]);
+ assert.deepEqual((await list({varchive:b.varchive,vsession:a.vsession})),owned.map(({chatId,...row})=>row));
+ await chat(a,{action:'cancel',ticket:revised.ticket});
+ await chat(a,{action:'confirm',ticket:first.ticket});
+ assert.deepEqual(await list(a),[]);
+ assert.deepEqual((await list(b)).map(r=>r.id),[other.draft.id]);
+});

@@ -37,9 +37,10 @@ function validateTerms(state,accounts,terms) {
   check(state.payees.some(p=>p.id===terms.payeeId) && Number.isSafeInteger(terms.amountMinor) &&
     terms.amountMinor>0 && terms.amountMinor<=1000000000,400,'invalid_payment')
 }
+const draftLifetimeMs=300000
 function createDraft(state,{accountId,payeeId,currency,amountMinor},now) {
   check(Object.keys(state.drafts).length<100,409,'session_draft_limit')
-  const draft={id:randomUUID(),accountId,payeeId,currency,amountMinor,status:'pending',expiresAt:now+300000}
+  const draft={id:randomUUID(),accountId,payeeId,currency,amountMinor,status:'pending',expiresAt:now+draftLifetimeMs}
   state.drafts[draft.id]=draft
   return draft
 }
@@ -100,6 +101,19 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           const accountId=q.get('accountId')
           check(accountId===null || accounts.some(a=>a.id===accountId),400,'invalid_account')
           result={transactions:s.tx.filter(t=>(accountId===null || t.accountId===accountId) && (!direction || t.direction===direction) && (!q.has('payeeId') || t.payeeId===q.get('payeeId')))}
+        } else if(method==='GET' && pathname==='/v1/pending-drafts'){
+          const now=clock()
+          const pending=Object.values(s.drafts)
+            .filter(d=>d.status==='pending' && !d.replacedBy && Number.isSafeInteger(d.expiresAt) && d.expiresAt>now)
+            .reverse().sort((a,b)=>b.expiresAt-a.expiresAt)
+            .map(d=>({
+              id:d.id,amountMinor:d.amountMinor,currency:d.currency,
+              accountName:accounts.find(a=>a.id===d.accountId)?.name || d.accountId,
+              payeeName:s.payees.find(p=>p.id===d.payeeId)?.name || d.payeeId,
+              at:new Date(d.expiresAt-draftLifetimeMs).toISOString(),
+              ...(s.draftChats?.[d.id] ? {chatId:s.draftChats[d.id]} : {})
+            }))
+          result={pending,refreshAfterMs:pending.length ? s.drafts[pending.at(-1).id].expiresAt-now : null}
         } else if(method==='POST' && resource==='drafts' && !id){
           validateTerms(s,accounts,b)
           if(key!==null){
@@ -110,7 +124,10 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
               return {status:200,result:existing}
             }
           }
+          const chatId=headers.get('x-source-chat')
+          check(chatId===null || /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(chatId),400,'invalid_source_chat')
           const draft=createDraft(s,b,clock())
+          if(chatId){s.draftChats??={};s.draftChats[draft.id]=chatId}
           if(key!==null){
             s.draftKeys??={}
             s.draftKeys['k:'+key]=draft.id
@@ -133,6 +150,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
             check(d.status==='pending',409,'draft_cancelled')
             validateTerms(s,accounts,b)
             result=createDraft(s,b,now)
+            if(s.draftChats?.[id])s.draftChats[result.id]=s.draftChats[id]
             d.status='cancelled'
             d.replacedBy=result.id
             status=201

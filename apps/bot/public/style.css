@@ -146,8 +146,8 @@ dialog.thread-drawer[open]{animation:rail-entry var(--motion-panel) var(--motion
 
 #income-prompt[open]{position:fixed;inset:0;margin:auto;height:fit-content;width:min(355px,calc(100% - 32px));padding:16px 18px;background:white;border:1px solid #d9dadf;border-inline-start:3px solid #d80957;border-radius:12px;box-shadow:0 6px 24px #12131d16;animation:message-arrival var(--motion-quick) var(--motion-ease)}
 #income-prompt [data-action=generate]{background:#ba104a;color:white}
-header nav button:is([data-view=transactions],[data-view=receipts]),#activity .activity-text{background:transparent;border:0;border-radius:0;text-underline-offset:4px}
-header nav button:is([data-view=transactions],[data-view=receipts])[aria-current],header nav button:is([data-view=transactions],[data-view=receipts]):hover,#activity .activity-text:hover{text-decoration:underline}
+header nav button:is([data-view=transactions],[data-view=receipts],[data-view=pending]),#activity .activity-text{background:transparent;border:0;border-radius:0;text-underline-offset:4px}
+header nav button:is([data-view=transactions],[data-view=receipts],[data-view=pending])[aria-current],header nav button:is([data-view=transactions],[data-view=receipts],[data-view=pending]):hover,#activity .activity-text:hover{text-decoration:underline}
 #activity .activity-text{display:block;min-height:36px;padding:4px 0;font:inherit;font-weight:550;text-align:start;color:#292631;text-decoration:underline;text-decoration-color:#b5a8ad}
 @media(max-width:640px){#activity .activity-text{min-height:44px}}
 
@@ -178,3 +178,7 @@ main:has(#activity:not([hidden])){display:block}main:has(#activity:not([hidden])
 #activity{max-width:960px;margin:auto}
 @media(max-width:1000px){main{grid-template-columns:minmax(0,1fr) minmax(300px,1.1fr)}}
 @media(max-width:800px){main{display:flex;flex-direction:column;align-items:stretch;gap:14px;padding:14px}.overview h1{font-size:25px;margin-bottom:12px}.overview-hero{padding:16px 20px}.overview-hero h2{margin:8px 0;font-size:27px}.assistant-pane{flex:1;min-height:0}main:has(#intro[hidden]) .overview{display:none}}
+
+@media(max-width:640px){header nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:801px) and (max-width:1170px){header{flex-wrap:wrap}}
+#activity .pending-source{color:var(--green)}
