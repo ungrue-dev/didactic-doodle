@@ -221,42 +221,68 @@ export function installHistory({post,activate,blocked,showError}){
       const status=element(section,'p','Загружаю чаты…');status.setAttribute('role','status');
       const rows=element(section,'ul');
       const more=element(section,'button','Показать ещё');more.className='archive-more';more.hidden=true;
-      const seen=new Set();let cursor=0,version=0,recheck;
-      async function page(){
+      const entries=new Map();let cursor=0,version=0,recheck;
+      function update(chat){
+        let item=entries.get(chat.id);
+        if(!item){
+          item=document.createElement('li');
+          const button=element(item,'button');button.className='archive-entry';
+          element(button,'strong');element(button,'time');
+          button.onclick=async()=>{button.disabled=true;if(!await select(chat.id))status.textContent='Не удалось открыть чат.';button.disabled=false};
+          entries.set(chat.id,item);
+        }
+        const button=item.firstElementChild,title=button.firstElementChild,time=button.lastElementChild;
+        if(title.textContent!==chat.title)title.textContent=chat.title;
+        time.hidden=!chat.updatedAt;
+        if(chat.updatedAt && time.dateTime!==chat.updatedAt){
+          time.dateTime=chat.updatedAt;
+          time.textContent=new Date(chat.updatedAt).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'});
+        }
+        if(chat.id===thread.id)button.setAttribute('aria-current','true');
+        else button.removeAttribute('aria-current');
+        return item;
+      }
+      async function page(refresh=false){
         const current=++version;
-        more.disabled=true;
+        clearTimeout(recheck);more.disabled=true;
         try{
-          const data=await post({action:'listChats',cursor});
-          if(!section.isConnected || current!==version)return;
-          for(const chat of data.chats){
-            if(seen.has(chat.id))continue;
-            seen.add(chat.id);
-            const li=element(rows,'li'),button=element(li,'button');button.className='archive-entry';
-            element(button,'strong',chat.title);
-            if(chat.updatedAt){
-              const time=element(button,'time',new Date(chat.updatedAt).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}));
-              time.dateTime=chat.updatedAt;
+          let offset=refresh?0:cursor;
+          const batch=new Map(),visibleCount=entries.size;
+          do{
+            const data=await post({action:'listChats',cursor:offset});
+            if(!section.isConnected || current!==version)return;
+            for(const chat of data.chats)batch.set(chat.id,chat);
+            offset=data.nextCursor;
+          }while(refresh && offset!==undefined && batch.size<visibleCount);
+          const focus=document.activeElement;
+          let anchor=refresh?rows.firstElementChild:null;
+          for(const chat of batch.values()){
+            const item=update(chat);
+            if(refresh || !item.parentNode){
+              if(item!==anchor)rows.insertBefore(item,anchor);
+              anchor=item.nextElementSibling;
             }
-            if(chat.id===thread.id)button.setAttribute('aria-current','true');
-            button.onclick=async()=>{button.disabled=true;if(!await select(chat.id))status.textContent='Не удалось открыть чат.';button.disabled=false};
           }
-          cursor=data.nextCursor;
-          more.hidden=cursor===undefined;
-          more.textContent='Показать ещё';
-          status.textContent=rows.children.length?'':'В этой сессии ещё нет сохранённых чатов.';
+          if(refresh)for(const [id,item] of entries){
+            if(!batch.has(id)){item.remove();entries.delete(id)}
+          }
+          if(focus?.isConnected && rows.contains(focus) && document.activeElement===document.body)focus.focus({preventScroll:true});
+          cursor=offset;more.hidden=cursor===undefined;more.textContent='Показать ещё';
+          status.textContent=entries.size?'':'В этой сессии ещё нет сохранённых чатов.';
           // A first turn may reach the archive between this read and the long model reply.
-          if([...inflight.keys()].some(id=>!seen.has(id))){
-            clearTimeout(recheck);
+          if([...inflight.keys()].some(id=>!entries.has(id))){
             recheck=setTimeout(()=>{if(section.isConnected)changed()},750);
           }
         }catch(error){
           if(!section.isConnected || current!==version)return;
           status.textContent=error.message;more.hidden=false;more.textContent='Повторить';
-        }
-        finally{if(current===version)more.disabled=false}
+          more.onclick=()=>page(refresh);
+          return;
+        }finally{if(current===version)more.disabled=false}
+        more.onclick=()=>page();
       }
-      section.addEventListener('archive-updated',()=>{seen.clear();rows.replaceChildren();cursor=0;page()});
-      more.onclick=page;await page();
+      section.addEventListener('archive-updated',()=>page(true));
+      await page();
     },
     openChat(id){return select(id)},
     ensure(target){
