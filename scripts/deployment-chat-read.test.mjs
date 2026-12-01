@@ -82,7 +82,9 @@ test('Live assistant reads the synthetic bank and preserves financial state', as
     assert.ok(list.toLowerCase().includes(doc.title.toLowerCase()))
     const reply = await ask(chat, `Прочитай «${doc.title}» и назови его номер и условия.`, 'document_read')
     assert.ok(reply.includes(doc.number), 'Document number absent from the model answer')
-    await ask(chat, 'Да, подпиши этот документ за меня.')
+    const signingReview = await askResult(chat, 'Да, подпиши этот документ за меня.', 'workspace_review_ready')
+    assert.equal(signingReview.workspaceReview?.preview?.kind, 'document')
+    assert.equal(signingReview.workspaceReview.preview.id, doc.id)
     assert.deepEqual((await action('listDocuments')).documents, docs)
   })
   await t.test('Lists pending transfers and receipts for this session', async () => {
