@@ -2,22 +2,8 @@ import {installDashboard} from './dashboard.js';
 import {installBalanceFloor,showFloorWarning} from './balance-floor.js';
 import {renderActionLog} from './action-log.js';
 import {markdown,installViews,installHistory} from './views.js';
-const sectionNav=document.querySelector('nav[aria-label="Разделы"]');
-const navIcons={overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',chat:'M3 4h18v13H9l-5 4v-4H3z',chats:'M3 4h15v11H8l-4 3v-3H3z M9 19h8l4 3V9',pending:'M12 3a9 9 0 1 0 .1 0 M12 7v5l3 2',promises:'M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4',receipts:'M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6',transactions:'M3 7h17l-4-4 M20 17H4l4 4',documents:'M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8 M8 17h6'};
-for(const button of sectionNav.querySelectorAll('[data-view]')){
-  const path=navIcons[button.dataset.view];if(!path)continue;
-  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
-  const line=document.createElementNS(svg.namespaceURI,'path');line.setAttribute('d',path);
-  svg.append(line);button.prepend(svg);
-}
-const wideRail=document.querySelector('.wide-rail');
-const wide=matchMedia('(min-width:1001px)');
-function placeNavigation(){
-  if(wide.matches)wideRail.append(sectionNav);
-  else document.querySelector('header').insertBefore(sectionNav,document.querySelector('#incoming'));
-}
-wide.addEventListener('change',placeNavigation);placeNavigation();
+import {installNavigation} from './navigation.js';
+const currentSection=installNavigation();
 if (/^\/embed\/?$/.test(location.pathname)) document.body.classList.add('embedded');
 const log=document.querySelector('#log'),form=document.querySelector('form'),input=document.querySelector('#msg');
 const add=(parent,tag,value)=>{const e=document.createElement(tag);e.textContent=value;parent.append(e);return e};
@@ -268,7 +254,7 @@ historyUI=installHistory({
  showError:notifyError
 });
 const refreshDashboard=installDashboard(post);
-const pendingChanged=installViews(openReceipt,historyUI,refreshDashboard,reviewDraft);
+const pendingChanged=installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,currentSection);
 function renderPromiseReview(line,review,chatId){
  const section=add(line,'section','');section.className='promise-review';
  add(section,'h3','Проверьте обещанное поступление');

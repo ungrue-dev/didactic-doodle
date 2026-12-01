@@ -44,7 +44,7 @@ function emphasizeText(button){
   for(const animation of button.getAnimations())if(animation.id==='text-activation')animation.cancel();
   button.animate([{color:'#187653',offset:0},{color:'#187653',offset:.35},{color:getComputedStyle(button).color}],{id:'text-activation',duration:260,easing:'ease-out'});
 }
-export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft){
+export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,currentSection){
   const panel=document.querySelector('#activity'),intro=document.querySelector('#intro'),log=document.querySelector('#log');
   const tabs=[...document.querySelectorAll('[data-view]')];
   let version=0,entrance,expiryTimer,activeView=null;
@@ -57,9 +57,12 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft)
   window.addEventListener('pageshow',event=>{if(event.persisted)refreshPending()});
   async function select(view,focus=true){
     clearTimeout(expiryTimer);
-    const newVisit = view === 'overview' && view !== activeView;
+    const changed = view !== activeView;
+    const newVisit = view === 'overview' && changed;
     activeView = view;
     document.body.dataset.page = view;
+    currentSection(view);
+    if(changed)document.querySelector('main').scrollTop=0;
     const hash = '#' + view;
     if (location.hash !== hash && (view !== 'overview' || location.hash)) {
       history.pushState(null,'',location.pathname+location.search+hash);
@@ -78,12 +81,20 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft)
     if(chat){
       if(newVisit){refreshDashboard();await historyUI.newDashboard();}
       else if(view==='chat')await historyUI.restoreChat();
-      if(focus && current===version)document.querySelector('#msg').focus();
+      if(focus && current===version){
+        if(matchMedia('(max-width:800px)').matches){
+          const title=document.querySelector(view==='overview'?'#overview-title':'.assistant-title');
+          title.tabIndex=-1;title.focus({preventScroll:true});
+        }else document.querySelector('#msg').focus();
+      }
       return;
     }
     if(view==='chats'){await historyUI.showArchive(panel);return}
     if(view==='documents'){await renderDocuments(panel);return}
-    if(view==='promises'){await renderPromises(panel);return}
+    if(view==='promises'){
+      if(focus){panel.tabIndex=-1;panel.focus({preventScroll:true})}
+      await renderPromises(panel);return;
+    }
     const title=element(panel,'h1',tabs.find(b=>b.dataset.view===view).textContent);
     title.tabIndex=-1;if(focus)title.focus();
     const status=element(panel,'p','Загружаю…');status.setAttribute('role','status');

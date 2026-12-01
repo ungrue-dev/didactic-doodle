@@ -1,0 +1,42 @@
+.header-brand .mobile-section-name { display: none }
+
+@media (max-width: 800px) {
+  body { height: var(--visible-page-height, 100dvh) }
+  header { grid-template-columns: minmax(0, 1fr) auto; padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)) }
+  header .header-brand { min-width: 0 }
+  header .header-brand span { display: none }
+  header .header-brand .mobile-section-name { display: block; color: var(--muted); font-size: 12px }
+  header #incoming { grid-column: 2; min-height: 44px }
+  body > nav.bottom-navigation {
+    flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
+    padding: 4px max(6px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+    border-top: 1px solid var(--line); background: white;
+  }
+  .bottom-navigation button {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    min-height: 48px; min-width: 0; border: 0; border-radius: 10px; padding: 4px 2px;
+    background: transparent; color: #536c60; font-size: 12px; font-weight: 500; line-height: 1.25;
+  }
+  .bottom-navigation button[aria-current] { color: #145a42; background: #e4efe6; font-weight: 650 }
+  nav.bottom-navigation button svg, #section-sheet svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round }
+  #more-sections svg { stroke-width: 3.5 }
+  body.screen-keyboard > nav.bottom-navigation { display: none }
+  body[data-page=chat] .assistant-pane footer { flex: none }
+  #section-sheet {
+    box-sizing: border-box; position: fixed; inset: auto 0 0; width: min(100%, 36rem); height: auto; max-height: 90dvh; margin: 0 auto;
+    overflow-y: auto; overscroll-behavior: contain; border-radius: 20px 20px 0 0; padding: 16px max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    background: white; color: #172f29; box-shadow: 0 -12px 48px #123a361f;
+  }
+  #section-sheet::backdrop { background: rgb(15 38 32 / 42%) }
+  .section-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-left: 8px }
+  .section-sheet-head h2 { margin: 0; font-size: 22px; line-height: 1.25; letter-spacing: -.035em }
+  #close-sections { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: #f0f5f2; color: #365447; font-size: 23px; line-height: 1 }
+  #section-sheet nav { display: grid; gap: 2px; margin-top: 8px }
+  #section-sheet nav button { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 10px 12px; text-align: left; background: transparent; color: #234136; border: 0; border-radius: 10px; font-size: 16px }
+  #section-sheet nav button[aria-current] { background: #e4efe6; color: #145a42; font-weight: 650 }
+  @media (prefers-reduced-motion: no-preference) {
+    #section-sheet[open] { animation: section-sheet-entry 160ms ease-out }
+    @keyframes section-sheet-entry { from { opacity: .8; transform: translateY(14px) } }
+  }
+  @media (prefers-reduced-motion: reduce) { #section-sheet[open] { animation: none } }
+}
