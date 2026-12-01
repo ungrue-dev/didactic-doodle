@@ -11,6 +11,7 @@ export function app(api=handler,readActivity=activity){return http.createServer(
  if(req.url==='/api/chat')return api(req,res);
  if(req.url.split('?')[0]==='/api/activity')return readActivity(req,res);
  const pages={
+   '/dashboard.js':['dashboard.js','text/javascript'],
    '/mark.svg':['mark.svg','image/svg+xml'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'],
    '/fonts/onest-cyrillic.woff2':['fonts/onest-cyrillic.woff2','font/woff2'],
    '/fonts/onest-latin.woff2':['fonts/onest-latin.woff2','font/woff2'],

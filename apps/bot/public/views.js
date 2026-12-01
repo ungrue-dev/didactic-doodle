@@ -43,7 +43,7 @@ function emphasizeText(button){
   for(const animation of button.getAnimations())if(animation.id==='text-activation')animation.cancel();
   button.animate([{color:'#187653',offset:0},{color:'#187653',offset:.35},{color:getComputedStyle(button).color}],{id:'text-activation',duration:260,easing:'ease-out'});
 }
-export function installViews(openReceipt,historyUI){
+export function installViews(openReceipt,historyUI,refreshDashboard){
   const panel=document.querySelector('#activity'),intro=document.querySelector('#intro'),log=document.querySelector('#log');
   const tabs=[...document.querySelectorAll('[data-view]')];
   let version=0,entrance,expiryTimer,activeView=null;
@@ -74,7 +74,7 @@ export function installViews(openReceipt,historyUI){
     const surface=chat?(intro.hidden?log:intro):panel;
     entrance=surface.animate([{opacity:.65},{opacity:1}],{duration:180,easing:'ease-out'});
     if(chat){
-      if(newVisit)await historyUI.newDashboard();
+      if(newVisit){refreshDashboard();await historyUI.newDashboard();}
       if(focus && current===version)document.querySelector('#msg').focus();
       return;
     }

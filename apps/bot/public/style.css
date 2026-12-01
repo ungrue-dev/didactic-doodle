@@ -223,3 +223,73 @@ body[data-page=chat] .assistant-pane { max-width:790px; height:100%; margin:auto
 
 .business-document{max-inline-size:min(34rem,90vw);max-block-size:85vh;overflow:auto}.document-actions{display:flex;flex-wrap:wrap;gap:.6rem}.document-receipt{overflow-wrap:anywhere}.document-stamp{display:inline-block;padding:.35rem .7rem;border:2px solid currentColor;border-radius:.4rem;color:#176346;font-weight:650;transform:rotate(-3deg)}
 @media(prefers-reduced-motion:no-preference){.document-stamp{animation:document-stamp .32s ease-out both}@keyframes document-stamp{from{opacity:0;transform:scale(1.3) rotate(-8deg)}}}
+#business-caption { margin:-12px 0 18px; color:var(--muted); font-size:14px }
+#dashboard { display:grid; gap:13px }
+#dashboard article { margin:0 }
+.dashboard-head,.axis,.projection { display:flex; align-items:center; justify-content:space-between; gap:12px }
+#dashboard .overview-hero { padding:21px 23px 15px }
+.dashboard-head h2,#dashboard .overview-hero h2 { font-size:17px; font-weight:600; letter-spacing:-.03em; margin:0 }
+.dashboard-head small { letter-spacing:0; color:#d5e6db; border:1px solid #507365; padding:3px 8px; border-radius:12px; font-weight:500; white-space:nowrap }
+.projection { margin:17px 0 14px; align-items:center }
+.large-value,.summary-metrics strong { display:block; font-size:clamp(29px,3.8vw,54px); font-weight:530; line-height:1.15; letter-spacing:-.06em; font-variant-numeric:tabular-nums }
+.large-value small,.summary-metrics strong small { font-size:.39em; font-weight:500; letter-spacing:0;color:inherit }
+.projection p { font-size:12px }
+.projection-chart { width:43%; min-width:85px; flex:none }
+.projection-chart svg { display:block; width:100%; height:86px }
+.projection-line { stroke-dasharray:1; animation:draw-projection .8s ease-out both }
+@keyframes draw-projection { from { stroke-dashoffset:1 } }
+.axis { font-size:10px; color:#c0d8c8 }
+.projection-note { border-top:1px solid #557467; color:#d8e6db; padding-top:11px; font-size:12px; white-space:normal }
+.summary-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px }
+.summary-metrics>div,.ledger-preview { background:white; border:1px solid var(--line); border-radius:14px; padding:15px 18px }
+.summary-metrics small,.ledger-row small { color:var(--muted);font-size:12px }
+.summary-metrics strong { margin-top:5px; font-size:clamp(21px,2.1vw,30px) }
+.currency-options { display:flex; gap:6px; justify-content:flex-start }
+.currency-options button,.dashboard-head button { font-size:12px; padding:5px 9px; border:1px solid var(--line); border-radius:8px; color:#235a43 }
+.currency-options button[aria-pressed=true] { background:#e4efe6; border-color:#a9c5b0 }
+.ledger-preview h2 { font-size:17px }
+.ledger-row { display:flex;align-items:center;gap:11px; border-top:1px solid #e8eee9; padding:12px 0 }
+.ledger-row:first-of-type { margin-top:9px }
+.ledger-row:last-child { padding-bottom:0 }
+.ledger-avatar { display:grid; place-items:center; width:33px; height:33px; border-radius:10px; background:#e4f0e5; color:#357453; flex:none }
+.ledger-row strong,.ledger-row b,.ledger-row small { display:block; line-height:1.4 }
+.ledger-row strong,.ledger-row b { font-size:13px; font-weight:610 }
+.ledger-row b { margin-left:auto; text-align:end; font-variant-numeric:tabular-nums }
+.ledger-row .credit { color:#197044 }
+.assistant-title { display:flex; align-items:center; gap:10px }
+.assistant-title::before { content:"✧"; display:grid; place-items:center; background:var(--deep); color:#d3fa87; width:33px;height:33px;border-radius:10px;font-size:23px }
+#intro h3 { letter-spacing:-.04em }
+.wide-rail { display:none }
+body[data-page=overview] main { grid-template-columns:minmax(0,1fr) minmax(292px,32%) }
+@media(min-width:1001px){
+ body { --rail:210px }
+ #rail-slot { display:flex; flex-direction:column; overflow:auto }
+ .wide-rail { display:block; padding:19px 13px 10px }
+ .wide-rail .rail-brand { margin:0 6px 17px }
+ .wide-rail nav { display:flex; flex-direction:column; gap:2px }
+ .wide-rail nav button { display:block; text-align:left; font-size:14px; padding:8px 11px; border:none; background:transparent; color:#445f52; line-height:1.4; border-radius:8px }
+ .wide-rail nav button:hover,.wide-rail nav button[aria-current] { color:#145a42; background:#e4efe6; font-weight:600 }
+ #threads { height:auto; overflow:visible; border-top:1px solid var(--line); padding-top:14px }
+ #threads .rail-brand {display:none}
+ header { min-height:66px; padding-inline:clamp(18px,2.4vw,36px) }
+ .header-brand { display:flex; align-items:center; gap:12px }
+ .header-brand strong { font-size:15px }
+ .header-brand span { border-left:1px solid var(--line);padding-left:12px }
+ body[data-page=overview] .assistant-pane { min-height:min(630px,calc(100dvh - 128px));max-height:calc(100dvh - 104px);position:sticky;top:0 }
+ #intro nav { grid-template-columns:1fr }
+}
+@media(min-width:801px) and (max-width:1000px){header{flex-wrap:wrap;gap:6px 15px}header nav{order:3;flex:1 0 100%;gap:3px}}
+@media(max-width:800px){
+ header {display:grid;grid-template-columns:auto 1fr auto;gap:5px 8px;padding:8px 12px 5px}
+ header nav {grid-column:1/-1;grid-row:2;display:flex;flex-wrap:nowrap;overflow-x:auto;gap:3px;white-space:nowrap;max-width:100%}
+ header nav button {flex:none;font-size:12px;padding:6px 8px;min-height:38px}
+ body[data-page=overview] .assistant-pane {min-height:460px;flex:none}
+ body[data-page=overview] main:has(#intro[hidden]) .overview {display:none}
+ .projection-chart svg {height:61px}
+}
+@media(max-width:400px){#dashboard .overview-hero,.ledger-preview{padding:14px}.summary-metrics>div{padding:11px}.overview-hero .large-value{font-size:30px}.header-brand span{font-size:10px}}
+@media(prefers-reduced-motion:reduce){.projection-line{animation:none}}
+.wide-rail nav :is([data-view=transactions],[data-view=receipts],[data-view=pending])[aria-current] { background:transparent; color:#145a42; text-decoration:underline; text-underline-offset:4px }
+nav[aria-label=Разделы] button svg,.ledger-avatar svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+.wide-rail nav button{display:flex;align-items:center;gap:10px}
+header nav svg{display:none}

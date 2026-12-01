@@ -1,6 +1,25 @@
+import {installDashboard} from './dashboard.js';
 import {installBalanceFloor,showFloorWarning} from './balance-floor.js';
 import {renderActionLog} from './action-log.js';
 import {markdown,installViews,installHistory} from './views.js';
+const sectionNav=document.querySelector('nav[aria-label="Разделы"]');
+const navIcons={overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',chat:'M3 4h18v13H9l-5 4v-4H3z',chats:'M3 4h15v11H8l-4 3v-3H3z M9 19h8l4 3V9',pending:'M12 3a9 9 0 1 0 .1 0 M12 7v5l3 2',promises:'M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4',receipts:'M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6',transactions:'M3 7h17l-4-4 M20 17H4l4 4',documents:'M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8 M8 17h6'};
+for(const button of sectionNav.querySelectorAll('[data-view]')){
+  const path=navIcons[button.dataset.view];if(!path)continue;
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+  const line=document.createElementNS(svg.namespaceURI,'path');line.setAttribute('d',path);
+  svg.append(line);button.prepend(svg);
+}
+const wideRail=document.createElement('div');wideRail.className='wide-rail';
+wideRail.append(document.querySelector('.rail-brand').cloneNode(true));
+document.querySelector('#rail-slot').prepend(wideRail);
+const wide=matchMedia('(min-width:1001px)');
+function placeNavigation(){
+  if(wide.matches)wideRail.append(sectionNav);
+  else document.querySelector('header').insertBefore(sectionNav,document.querySelector('#incoming'));
+}
+wide.addEventListener('change',placeNavigation);placeNavigation();
 if (/^\/embed\/?$/.test(location.pathname)) document.body.classList.add('embedded');
 const log=document.querySelector('#log'),form=document.querySelector('form'),input=document.querySelector('#msg');
 const add=(parent,tag,value)=>{const e=document.createElement(tag);e.textContent=value;parent.append(e);return e};
@@ -10,7 +29,7 @@ const scroll=()=>log.lastElementChild?.scrollIntoView({block:'end'});
 let sessionRequest=Promise.resolve();
 function post(body){
  if(body.action==='newChat' && historyUI?.id)return sendRequest(body);
- if(!['chat','prepareIncoming','newChat','getFloors'].includes(body.action))return sendRequest(body);
+ if(!['chat','prepareIncoming','newChat','getFloors','getOverview'].includes(body.action))return sendRequest(body);
  const result=sessionRequest.then(()=>sendRequest(body));
  sessionRequest=result.catch(()=>{});
  return result;
@@ -131,7 +150,7 @@ function editDraft(el,d,edit,options){
 }
 function card(d,el=add(log,'aside',''),heading='Учебный перевод'){el.id='draft-'+d.draft.id;el.tabIndex=-1;add(el,'strong',heading);const {balanceWarning,...terms}=d.draft;show(el,terms);showFloorWarning(el,balanceWarning);
  const edit=add(el,'button','Изменить');
- for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){const b=add(el,'button',label);b.dataset.action=action;b.onclick=async()=>{const buttons=[...el.querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);try{const r=await post({action,ticket:d.ticket});pendingChanged();add(el,'strong',action==='confirm'?'Квитанция':'Отмена');if(action==='confirm'){el.replaceChildren();add(el,'strong','Перевод выполнен');add(el,'p','После подтверждения изменить платёж нельзя.');if(el.isConnected)openReceipt(r.receipt,d.draft)}else show(el,r.receipt)}catch(e){add(el,'p',e.message);buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x.dataset.action==='confirm');if(e.code==='insufficient_funds')input.focus()}scroll()} }
+ for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){const b=add(el,'button',label);b.dataset.action=action;b.onclick=async()=>{const buttons=[...el.querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);try{const r=await post({action,ticket:d.ticket});pendingChanged();refreshDashboard();add(el,'strong',action==='confirm'?'Квитанция':'Отмена');if(action==='confirm'){el.replaceChildren();add(el,'strong','Перевод выполнен');add(el,'p','После подтверждения изменить платёж нельзя.');if(el.isConnected)openReceipt(r.receipt,d.draft)}else show(el,r.receipt)}catch(e){add(el,'p',e.message);buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x.dataset.action==='confirm');if(e.code==='insufficient_funds')input.focus()}scroll()} }
  edit.onclick=async()=>{
    const buttons=[...el.querySelectorAll('button')],prior=buttons.map(b=>b.disabled);
    buttons.forEach(b=>b.disabled=true);
@@ -172,7 +191,8 @@ historyUI=installHistory({
  },
  showError:notifyError
 });
-const pendingChanged=installViews(openReceipt,historyUI);
+const refreshDashboard=installDashboard(post);
+const pendingChanged=installViews(openReceipt,historyUI,refreshDashboard);
 function renderPayeeDirectory(line,directory,chatId){
  const section=add(line,'section','');section.className='payee-directory';
  const label=add(section,'label','Поиск получателя');
@@ -274,7 +294,7 @@ document.querySelector('#incoming').onclick=event=>{
    yes.disabled=no.disabled=true;box.setAttribute('aria-busy','true');
    try{
      const result=await post({action:'incoming',ticket});
-     close();notifyIncome(result.receipt);
+     close();notifyIncome(result.receipt);refreshDashboard();
    }catch(error){
      status.textContent=error.message;
      yes.textContent='Повторить зачисление';yes.disabled=no.disabled=false;yes.focus();
