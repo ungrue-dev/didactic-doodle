@@ -35,13 +35,14 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
       card.getBoundingClientRect().width,card.querySelector('[role=slider]').getClientRects().length])`)
     assert.deepEqual(hidden,ids.filter((_,i)=>i!==index).map(()=>[0,0]))
   }
-  async function swipe(dx,dy){
+  async function swipe(dx,dy,returnToStart=false){
     const point=await evaluate(`(()=>{const stage=document.querySelector('${active} .cashflow-plot');stage.scrollIntoView({block:'center',behavior:'instant'});
       const r=stage.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
     await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})
     try{
       await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
-      for(let i=1;i<=5;i++)await command('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:point.x+dx*i/5,y:point.y+dy*i/5}]})
+      const positions=returnToStart?[1,2,3,4,5,4,3,2,1,0]:[1,2,3,4,5]
+      for(const i of positions)await command('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:point.x+dx*i/5,y:point.y+dy*i/5}]})
       await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
     }finally{await command('Emulation.setTouchEmulationEnabled',{enabled:false})}
   }
@@ -162,6 +163,7 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
   await press(element(previousButton));await showing(1)
   assert.deepEqual(await dates(),selectedDates)
   if(kind!=='desktop'){
+    await swipe(75,0,true);await showing(1);assert.deepEqual(await dates(),selectedDates)
     await swipe(0,55);await showing(1);assert.deepEqual(await dates(),selectedDates)
     await swipe(74,0);await showing(0);assert.deepEqual(await dates(),selectedDates)
     await swipe(-74,0);await showing(1);assert.deepEqual(await dates(),selectedDates)
