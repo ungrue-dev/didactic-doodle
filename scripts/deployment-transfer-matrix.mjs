@@ -51,7 +51,9 @@ function session() {
       if (!response.ok) {
         const problem = await response.json().catch(() => ({}))
         const code = typeof problem.code === 'string' && /^[a-z_]{1,60}$/u.test(problem.code) ? ' ('+problem.code+')' : ''
-        throw new Error('HTTP '+response.status+code+' for '+(data?.action || path))
+        const failure = new Error('HTTP '+response.status+code+' for '+(data?.action || path))
+        failure.diagnostics = {request:response.headers.get('x-vercel-id'),timing:response.headers.get('server-timing')}
+        throw failure
       }
       return {data: await response.json(), timing: response.headers.get('server-timing') || ''}
     }
@@ -173,6 +175,7 @@ async function worker() {
       await spec.run(ctx)
     } catch (error) {
       output.error = error.message.split('\n')[0]
+      if (error.diagnostics) output.diagnostics = error.diagnostics
     }
     if (ctx) {
       try { await ctx.unchanged() } catch (error) { output.stateError = error.message.split('\n')[0] }

@@ -23,7 +23,7 @@ end
 for i,old in ipairs(turns) do
  if old.id==turn.id then
   if old.user~=turn.user then return -2 end
-  if turn.pending then return 1 end
+  if turn.pending then return ARGV[8]=='snapshot' and raw or 1 end
   if old.pending then
    turns[i]=turn
    redis.call('HSET',KEYS[1],ARGV[1],cjson.encode(turns))
@@ -48,9 +48,10 @@ for i,entry in ipairs(index) do
 end
 meta.updatedAt=ARGV[4]
 table.insert(index,1,meta)
-redis.call('HSET',KEYS[1],'index',cjson.encode(index),ARGV[1],cjson.encode(turns))
+local saved=cjson.encode(turns)
+redis.call('HSET',KEYS[1],'index',cjson.encode(index),ARGV[1],saved)
 redis.call('DEL',KEYS[2])
-return 1`;
+return ARGV[8]=='snapshot' and saved or 1`;
 // Old indexes may contain many empty conversations. Count only nonempty turn
 // arrays before applying a cursor. HSTRLEN avoids loading whole conversations.
 const readPage=`
@@ -89,8 +90,8 @@ export function chatHistory(env,request,sid,timing){
  const key=namespace(env)+':history:v2:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+sid;
  // The hash tag puts the reservation in the existing archive's Redis Cluster slot.
  const reservation=id=>'{'+key+'}:empty:'+id;
- async function save(id,turn,questionId='',binding='',payeeQuestion=''){
-   return command(['EVAL',saveTurn,2,key,reservation(id),id,JSON.stringify(turn),turn.user.slice(0,60)||'Новый чат',new Date().toISOString(),questionId,binding,payeeQuestion]);
+ async function save(id,turn,questionId='',binding='',payeeQuestion='',snapshot=false){
+   return command(['EVAL',saveTurn,2,key,reservation(id),id,JSON.stringify(turn),turn.user.slice(0,60)||'Новый чат',new Date().toISOString(),questionId,binding,payeeQuestion,snapshot?'snapshot':''],snapshot?4*1024*1024:8192);
  }
  async function page(id,cursor,size){
    const [encoded,next,meta,turns]=await command(['EVAL',readPage,2,key,reservation(id),id,cursor,size],4*1024*1024);
@@ -104,9 +105,9 @@ export function chatHistory(env,request,sid,timing){
      if(await command(['SET',reservation(chat.id),JSON.stringify(chat),'EX',86400,'NX'])!=='OK')return null;
      return chat;
    },
-   async accept(id,requestId,message,questionId,binding,payeeQuestion){return save(id,{id:requestId,user:archiveText(message,'user'),pending:true},questionId,binding,payeeQuestion)},
-   async conversation(id,requestId,query){
-     const raw=await command(['HGET',key,id],4*1024*1024);
+   async accept(id,requestId,message,questionId,binding,payeeQuestion,snapshot=false){return save(id,{id:requestId,user:archiveText(message,'user'),pending:true},questionId,binding,payeeQuestion,snapshot)},
+   async conversation(id,requestId,query,snapshot){
+     const raw=snapshot??await command(['HGET',key,id],4*1024*1024);
      if(!raw)return null;
      const turns=JSON.parse(raw);
      const messages=conversationMessages(turns.map(t=>t.pending?{...t,source:'system'}:t),requestId,query);

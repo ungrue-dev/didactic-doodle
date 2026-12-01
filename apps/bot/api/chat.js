@@ -477,7 +477,8 @@ export function makeHandler(env=process.env, request=fetch){
        const offer=snapshot.payeeOffer;
        payeeQuestion=offer?.listId===body.selection.listId && offer.until>Date.now()?offer.questionId:'expired';
      }
-     const accepted=await history.accept(body.chatId,requestId,body.message,body.payerQuestionId,currentBinding,payeeQuestion);
+     // Use the turn accepted by the atomic write. A replica read immediately afterwards can lag.
+     const accepted=await history.accept(body.chatId,requestId,body.message,body.payerQuestionId,currentBinding,payeeQuestion,true);
      if(accepted===-4)return send(409,{code:'choice_unavailable',error:'Список устарел. Откройте список получателей заново.'});
      if(accepted===-3)return send(409,{code:'payer_question_changed',error:'В этом чате уже другой вопрос. Откройте актуальный список плательщиков.'});
      if(accepted===-1)return send(404,{error:'Чат не найден.'});
@@ -487,8 +488,8 @@ export function makeHandler(env=process.env, request=fetch){
        body.selection?.listId??null,body.selection?.id??null,body.payerQuestionId??null])).digest('hex');
      record=response=>history.append(body.chatId,requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide,promiseBinding,counterpartyTurn,
        reviewedKeys.length?{binding:originalBinding,requestProof,keys:reviewedKeys}:undefined);
-     const window=await history.conversation(body.chatId,requestId,body.message);
-     if(!window)return send(404,{error:'Чат не найден.'});
+     if(typeof accepted!=='string')throw new MemoryUnavailable();
+     const window=await history.conversation(body.chatId,requestId,body.message,accepted);
      replay=window.replay;
      if(replay){
        record=undefined;
@@ -1022,6 +1023,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  const providerFailure=(code,error)=>{
    if(code.startsWith('model_')){
+     if(decision?.bankStatus)return send(200,{source:'bank',message:decision.bankStatus});
      if(promiseReview)return sendPromiseStatus();
      if(counterparty)return sendCounterpartyResult({code:'counterparty_form_status',error:counterpartyStatus(counterpartyForm)});
      if(collection && !collection.complete)return sendPromiseQuestion();
@@ -1056,16 +1058,25 @@ export function makeHandler(env=process.env, request=fetch){
  let correctedDraftAmounts=false, rejectedPaymentNarration;
  let needsDirectory=Boolean(!collection && barePayment && body.chatId);
  let decision, retriedNarration=false, retriedPromise=false;
- if(lastReview && !collection && !repeating && /^(?:да|(?:да[, ]+)?(?:подтверди(?:те)?|подтверждаю)(?:\s+(?:(?:этот|это)\s+)?(?:плат[её]ж|перевод|(?:обещание|план-поступление)))?)[.!]?$/iu.test(body.message.trim())){
+ const reviewedCurrency=lastReview==='payment' && !active && fragment && Object.keys(fragment).length===1 && fragment.currency;
+ if(lastReview && !collection && !repeating && (reviewedCurrency || /^(?:да|(?:да[, ]+)?(?:подтверди(?:те)?|подтверждаю)(?:\s+(?:(?:этот|это)\s+)?(?:плат[её]ж|перевод|(?:обещание|план-поступление)))?)[.!]?$/iu.test(body.message.trim()))){
    reviewReminder=lastReview;
    if(lastReview==='payment'){
      const finish=actions.begin('status_unknown');
      const {pending}=await bank('pending-drafts');
      check(Array.isArray(pending));
-     const count=pending.filter(d=>d.chatId===body.chatId).length;
+     const inChat=pending.filter(d=>d.chatId===body.chatId);
+     const count=inChat.length;
      finish('status_read');
      decision={kind:'paymentDecision',pendingInThisChat:count,recordedByText:false,
        actions:count?draftActions:[],location:'На подтверждении'};
+     if(reviewedCurrency){
+       const currencies=[...new Set(inChat.map(d=>d.currency))];
+       const status=count?'Валюта '+(count===1?'черновика':'черновиков')+' в разделе «На подтверждении» — '+currencies.join(', ')+'.':
+         'В этом чате сейчас нет переводов на подтверждении.';
+       decision.bankStatus=status+(count && !currencies.includes(reviewedCurrency)?' Чтобы поменять валюту, выберите «Изменить» и совместимый счёт.':'');
+       decision.requestedCurrency=reviewedCurrency;
+     }
    }else if(lastReview.startsWith('workspace:')){
      const guide=lastReviewGuide||{kind:lastReview.slice('workspace:'.length)};
      decision={kind:'workspaceDecision',reviewKind:guide.kind,recordedByText:false,presentation:reviewPresentation(guide),
