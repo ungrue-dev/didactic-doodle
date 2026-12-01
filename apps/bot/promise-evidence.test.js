@@ -143,13 +143,27 @@ test('payer identifiers in the menu and chat never change the quoted amount',()=
 
 
 test('the official plan terminology works in isolation, fully specified declarations and read-only questions',()=>{
-  const base=promiseEvidence(['Новое план-поступление']);
+  const base=evidence(['Новое план-поступление']);
   assert(base && !base.complete && base.missing.includes('payer'));
   for(const cmd of ['Добавь план-поступление','Создай план-поступление','Новое план-поступление']){
-    const result=promiseEvidence([cmd+' от клиента Мост: 18 BYN завтра'],'2026-12-01');
+    const result=evidence([cmd+' от клиента Мост: 18 BYN завтра'],'2026-12-01');
     assert(result.complete);
     assert.deepEqual(result.terms,{payer:'Мост',amountMinor:1800,currency:'BYN',date:'завтра'});
   }
-  assert.equal(promiseEvidence(['Покажи список план-поступлений']),null);
-  assert.equal(promiseEvidence(['Не добавляй план-поступление']),null);
+  assert.equal(evidence(['Покажи список план-поступлений']),null);
+  assert.equal(evidence(['Не добавляй план-поступление']),null);
+});
+
+test('historic assistant wording migrates for display while preserving a user’s quotes and company names',async()=>{
+  const {displayPlanTerms}=await import('./plan-terminology.js');
+  const {conversationMessages}=await import('./conversation-text.js');
+  const text='Обещание от ООО «Обещание», ИП Обещание. Нажмите «Записать обещание». В письме сказано: «Обещание принято».';
+  const display='План-поступление от ООО «Обещание», ИП Обещание. Нажмите «Записать план-поступление». В письме сказано: «Обещание принято».';
+  assert.equal(displayPlanTerms(text),display);
+  assert.equal(displayPlanTerms(display),display);
+  assert.equal(displayPlanTerms('Мне обещали оплатить.'),'Мне обещали оплатить.');
+  const turns=[{id:'one',user:text,assistant:text}];
+  const result=conversationMessages(turns,'two','');
+  assert.equal(result[0].content,text);assert.equal(result[1].content,display);
+  assert.equal(turns[0].assistant,text);
 });
