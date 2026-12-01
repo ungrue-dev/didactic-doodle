@@ -1,5 +1,8 @@
 // Each wire value names one observed outcome. Free-form payloads never enter the log.
 const labels = Object.freeze({
+  workspace_review_ready:'Подготовил предложение для вашей проверки',
+  workspace_review_unavailable:'Уточнил условия — предложение не подготовлено',
+  workspace_review_unknown:'Подготовка предложения — результат не подтверждён',
   monthly_cashflow_read:'Проверил месячный прогноз остатка',
   monthly_cashflow_unknown:'Месячный прогноз — результат не получен',
   tax_estimate_read:'Проверил налоговый расчёт и режим',

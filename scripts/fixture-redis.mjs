@@ -42,6 +42,10 @@ export function fixtureRedis(){
      hash.set('index',JSON.stringify(index));cache.set(key,hash);
      return Response.json({result:1});
    }
+   if(args[0]==='SET' && args[3]==='EX' && args[5]==='NX'){
+     if(cache.has(key))return Response.json({result:null});
+     cache.set(key,args[2]);return Response.json({result:'OK'});
+   }
    if(args[0]==='GET')return Response.json({result:cache.get(key)??null});
    if(args[0]!=='EVAL' || (cache.get(key)||'')!==args[4])return Response.json({result:0});
    cache.set(key,args[5]);return Response.json({result:1});

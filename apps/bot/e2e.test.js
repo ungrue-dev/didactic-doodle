@@ -53,7 +53,8 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
    if(body.tool_choice==='none')assert.equal(Object.hasOwn(body,'tools'),false);else assert.deepEqual(body.tools.map(x=>x.function.name).sort(),[
      'transactionReference','collect','accounts','transactions','payees','status','propose','promises','incomeForecast','registerPromise','proposeBatch',
-     'monthlyCashflow','taxEstimate','balanceFloors','documents','documentDetail','receipts','receiptDetail','pendingDrafts'
+     'monthlyCashflow','taxEstimate','balanceFloors','documents','documentDetail','receipts','receiptDetail','pendingDrafts',
+     'prepareBalanceFloor','prepareTaxUpdate','preparePromiseReview','reviewDestination'
    ].sort());
    const user=body.messages.findLast(m=>m.role==='user').content;
    assert.deepEqual(body.reasoning,{effort:'low'});
