@@ -12,7 +12,6 @@ export async function checkArchiveRefresh({command,evaluate,waitFor,width,chatId
   })()`);
   const point={x:before.x,y:before.y};
   if(width<=800){
-    await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
     await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
   }else await command('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
   try{
@@ -24,7 +23,6 @@ export async function checkArchiveRefresh({command,evaluate,waitFor,width,chatId
   }finally{
     if(width<=800){
       await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-      await command('Emulation.setTouchEmulationEnabled',{enabled:false});
     }else await command('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point});
     await evaluate('delete window.pressedArchiveEntry');
   }

@@ -11,10 +11,8 @@ export function navigation({command,evaluate,waitFor}){
       if(!r.width || !r.height || !el.contains(document.elementFromPoint(x,y)))throw Error('Control is not reachable: '+el.textContent);
       return {x,y}})()`)
     if(await evaluate("matchMedia('(max-width:800px)').matches")){
-      await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})
       await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
       await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-      await command('Emulation.setTouchEmulationEnabled',{enabled:false})
     }else{
       await command('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point})
       await command('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point})
@@ -22,7 +20,13 @@ export function navigation({command,evaluate,waitFor}){
   }
   async function view(name){
     const target='[data-view="'+name+'"]'
-    if(await evaluate('Boolean('+element(target)+'.closest("dialog:not([open])"))'))await press(element('#more-sections'))
+    if(await evaluate('Boolean('+element(target)+'.closest("dialog:not([open])"))')){
+      await evaluate(`window.sectionTapDelivered=false;document.querySelector('#more-sections').addEventListener('click',()=>{window.sectionTapDelivered=true},{capture:true,once:true});true`)
+      await press(element('#more-sections'))
+      await waitFor('window.sectionTapDelivered')
+      await waitFor('Boolean('+element(target)+'.closest("dialog:modal"))')
+      await evaluate(`Promise.all(document.querySelector('#section-sheet').getAnimations().map(animation=>animation.finished)).then(()=>true)`)
+    }
     await press(element(target))
     await waitFor(element(target)+'.hasAttribute("aria-current") && !document.querySelector("#section-sheet[open]")')
   }
@@ -46,6 +50,7 @@ export async function checkSectionNavigation({command,evaluate,waitFor,view,clic
   }
   async function changeWidth(w,h){
     await command('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:1,mobile:w<=800})
+    await command('Emulation.setTouchEmulationEnabled',w<=800?{enabled:true,maxTouchPoints:1}:{enabled:false})
     await waitFor('innerWidth==='+w)
   }
   async function escape(){
@@ -76,10 +81,8 @@ export async function checkSectionNavigation({command,evaluate,waitFor,view,clic
   await waitFor('document.querySelector("#section-sheet[open]")')
   const bounds=await evaluate('document.querySelector("#section-sheet").getBoundingClientRect().toJSON()')
   assert.ok(bounds.top>2)
-  await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})
   await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:16,y:Math.max(1,Math.floor(bounds.top/2))}]})
   await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-  await command('Emulation.setTouchEmulationEnabled',{enabled:false})
   await waitFor('!document.querySelector("#section-sheet[open]") && document.querySelector("#more-sections").getAttribute("aria-expanded")==="false"')
   await evaluate('document.querySelector("#more-sections").focus()')
   for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:type==='keyDown'?'\r':''})

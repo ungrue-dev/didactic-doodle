@@ -4,10 +4,12 @@ const compact=text=>text.replace(/\s/gu,'')
 const format=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2})
 const money=minor=>compact(format.format(minor/100))
 const cards='#dashboard .account-forecast'
+const active=cards+':not([hidden])'
+const previousButton='[data-account-prev]',nextButton='[data-account-next]'
 const element=selector=>'document.querySelector('+JSON.stringify(selector)+')'
 
 // Compare the rendered accounts, selected dates and money with the bank in this browser session.
-export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,capture}){
+export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,capture,press}){
   const overview=await api({action:'getOverview'})
   const model=overview.monthlyCashflow
   assert(!Object.hasOwn(overview,'taxes'))
@@ -21,11 +23,43 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
   assert.equal(await evaluate("Boolean(document.querySelector('#dashboard .currency-options'))"),false)
 
   const dates=()=>evaluate(`Object.fromEntries(Array.from(document.querySelectorAll('${cards}'),node=>[node.dataset.accountId,node.querySelector('time').dateTime]))`)
+  async function showing(index){
+    await waitFor(`document.querySelector('${active}')?.dataset.accountId===${JSON.stringify(ids[index])}`)
+    assert.equal(await evaluate(`document.querySelectorAll('${active}').length`),1)
+    assert.equal(await evaluate("document.querySelector('.account-carousel-count').textContent.trim()"),(index+1)+' из '+ids.length)
+    for(const [selector,disabled] of [[previousButton,index===0],[nextButton,index===ids.length-1]]){
+      const button=await evaluate(element(selector)+'.getAttribute("aria-disabled")')
+      assert.equal(button==='true',disabled)
+    }
+    const hidden=await evaluate(`[...document.querySelectorAll('${cards}[hidden]')].map(card=>[
+      card.getBoundingClientRect().width,card.querySelector('[role=slider]').getClientRects().length])`)
+    assert.deepEqual(hidden,ids.filter((_,i)=>i!==index).map(()=>[0,0]))
+  }
+  async function swipe(dx,dy,returnToStart=false){
+    const point=await evaluate(`(()=>{const stage=document.querySelector('${active} .cashflow-plot');stage.scrollIntoView({block:'center',behavior:'instant'});
+      const r=stage.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+    await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
+    const positions=returnToStart?[1,2,3,4,5,4,3,2,1,0]:[1,2,3,4,5]
+    for(const i of positions){
+      await command('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:point.x+dx*i/5,y:point.y+dy*i/5}]})
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))')
+    }
+    await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  }
+  async function revisit(){
+    await evaluate("window.previousForecast=document.querySelector('#dashboard').firstElementChild")
+    for(const route of ['chats','overview']){
+      const tab=element('[data-view="'+route+'"]')
+      await evaluate(tab+'.click()')
+      await waitFor(`document.body.dataset.page==='${route}'`)
+    }
+    await waitFor('!window.previousForecast.isConnected')
+  }
   async function checkGeometry(){
     const violations=await evaluate(`(()=>{
       const failures=[],right=document.documentElement.clientWidth;
       if(document.documentElement.scrollWidth>right+1)failures.push('page overflow');
-      for(const card of document.querySelectorAll('${cards}')){
+      for(const card of document.querySelectorAll('${active}')){
         for(const node of [card,...card.querySelectorAll('h2,.large-value,.account-current,.cashflow-scale,.cashflow-dates,.cashflow-day dd,svg')]){
           const rect=node.getBoundingClientRect(),bounds=card.getBoundingClientRect();
           if(!rect.width || rect.left < Math.max(-1,bounds.left-1) || rect.right > Math.min(right+1,bounds.right+1))failures.push(card.dataset.accountId+' '+node.tagName);
@@ -45,6 +79,14 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     await evaluate("Promise.all(Array.from(document.querySelectorAll('.cashflow-plot')).flatMap(plot=>plot.getAnimations().map(animation=>animation.finished))).then(()=>true)")
     await capture(label)
   }
+  await showing(0)
+  assert.equal(await evaluate(element(previousButton)+'.getAttribute("aria-label")'),'Предыдущий счёт')
+  assert.equal(await evaluate(element(nextButton)+'.getAttribute("aria-label")'),'Следующий счёт')
+  await evaluate(element(nextButton)+'.focus()')
+  for(const [key,keyCode,index] of [['End',35,ids.length-1],['ArrowLeft',37,ids.length-2],['Home',36,0]]){
+    for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:keyCode})
+    await showing(index)
+  }
   await checkGeometry()
   await captureAtTop('account-forecasts')
   if(kind==='mobile'){
@@ -52,13 +94,17 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
       await command('Emulation.setDeviceMetricsOverride',{width:320,height:640,deviceScaleFactor:1,mobile:true})
       await checkGeometry()
       await captureAtTop('account-forecasts-320')
+      await swipe(-72,0);await showing(1);await checkGeometry()
+      await swipe(72,0);await showing(0)
     }finally{
       await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
     }
   }
 
-  for(const series of model.accounts){
-    const {accountId,currency,days}=series
+  for(const [i,accountId] of ids.entries()){
+    if(i>0)await press(element(nextButton))
+    await showing(i);await checkGeometry()
+    const {currency,days,currentBalanceMinor}=model.accounts.find(series=>series.accountId===accountId)
     const account=open.find(row=>row.id===accountId)
     const card=cards+'[data-account-id="'+accountId+'"]'
     const node=selector=>element(card+' '+selector)
@@ -101,22 +147,36 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     const point=await evaluate(`(()=>{const el=${node('.cashflow-plot')};el.scrollIntoView({block:'center',behavior:'instant'});const r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
     if(kind==='desktop')await command('Input.dispatchMouseEvent',{type:'mouseMoved',...point})
     else{
-      await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})
       await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
       await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-      await command('Emulation.setTouchEmulationEnabled',{enabled:false})
     }
     const dayShown=(await dates())[accountId]
     const mid=days.findIndex(day=>day.date===dayShown)
     await checkDay(mid)
     assert.ok(Math.abs(mid-last/2)<=0.5)
-    let projected=series.currentBalanceMinor
+    if(i===1){
+      await key('End',35);await checkDay(last)
+    }else if(i===2){
+      await key('Home',36);await checkDay(0)
+    }
+    let projected=currentBalanceMinor
     for(const day of days.filter(row=>row.date>=model.today)){
       assert(!Object.hasOwn(day,'taxDueMinor'))
       projected+=day.expectedIncomingMinor-day.estimatedOutgoingMinor
       assert.equal(day.projectedCloseMinor,projected,account.name+' '+day.date)
     }
   }
+  const selectedDates=await dates()
+  await press(element(previousButton));await showing(1)
+  assert.deepEqual(await dates(),selectedDates)
+  if(kind!=='desktop'){
+    await swipe(75,0,true);await showing(1);assert.deepEqual(await dates(),selectedDates)
+    await swipe(0,55);await showing(1);assert.deepEqual(await dates(),selectedDates)
+    await swipe(74,0);await showing(0);assert.deepEqual(await dates(),selectedDates)
+    await swipe(-74,0);await showing(1);assert.deepEqual(await dates(),selectedDates)
+  }
+  await revisit();await showing(1)
+  assert.deepEqual(await dates(),selectedDates)
   const [main,reserve]=['main','reserve'].map(id=>model.accounts.find(row=>row.accountId===id))
   assert.equal(main.currency,reserve.currency)
   assert.notDeepEqual(main.days.map(day=>day.projectedCloseMinor),reserve.days.map(day=>day.projectedCloseMinor))
@@ -126,5 +186,36 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
   assert.doesNotMatch(await evaluate("document.querySelector('header .header-brand').textContent"),/прототип модуля/iu)
   assert.equal(await evaluate("Boolean(document.querySelector('.tax-panel,.tax-dialog,.forecast-basis'))"),false)
   assert.doesNotMatch(await evaluate("document.querySelector('#dashboard').innerText"),/налог|ожидаемые оплаты — оценка|дисклеймер/iu)
-  await evaluate('window.scrollTo(0,0)')
+  // The seeded bank exposes three open accounts. Limit its real HTTP response to
+  // exercise normal dashboard navigation for customers with one or zero accounts.
+  await evaluate(`window.forecastFetch=window.fetch;window.forecastAccountCount=1;
+    window.fetch=async (url,options)=>{
+      const response=await window.forecastFetch(url,options);
+      if(url!=='/api/chat' || JSON.parse(options.body).action!=='getOverview' || !response.ok)return response;
+      const data=await response.json();
+      data.accounts=data.accounts.filter(a=>a.status==='open').slice(0,window.forecastAccountCount);
+      const ids=new Set(data.accounts.map(a=>a.id));
+      data.monthlyCashflow.accounts=data.monthlyCashflow.accounts.filter(a=>ids.has(a.accountId));
+      return Response.json(data);
+    };`)
+  try{
+    await revisit()
+    await waitFor(`document.querySelectorAll('${cards}').length===1 && document.querySelector('${active} [role=slider]')`)
+    assert.equal(await evaluate(element(active)+'.dataset.accountId'),ids[0])
+    assert.equal(await evaluate("[...document.querySelectorAll('[data-account-prev],[data-account-next]')].filter(el=>el.checkVisibility() && !el.disabled && el.getAttribute('aria-disabled')!=='true').length"),0)
+    await evaluate('window.forecastAccountCount=0')
+    await revisit()
+    await waitFor("document.querySelector('#dashboard')?.textContent.includes('Открытых счетов нет')")
+    assert.equal(await evaluate(`document.querySelectorAll('${cards}').length`),0)
+    assert.equal(await evaluate("document.querySelectorAll('#dashboard [data-account-prev],#dashboard [data-account-next]').length"),0)
+  }finally{
+    await evaluate('window.fetch=window.forecastFetch;delete window.forecastFetch;delete window.forecastAccountCount;true')
+    await revisit()
+    await waitFor(`document.querySelectorAll('${cards}').length===${ids.length}`)
+  }
+  await evaluate(`new Promise(resolve=>{
+    document.documentElement.scrollTo({top:0,behavior:'instant'})
+    document.querySelector('main').scrollTo({top:0,behavior:'instant'})
+    requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))
+  })`)
 }

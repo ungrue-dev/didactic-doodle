@@ -301,7 +301,7 @@ header nav svg{display:none}
 .cashflow-scale,.cashflow-plot {height:clamp(135px,16vw,188px)}
 .cashflow-scale {position:relative;width:max-content;min-width:4.7ch;font-size:10px;font-variant-numeric:tabular-nums;color:#c4dbcf}
 .cashflow-scale span {display:block;position:relative;line-height:0;text-align:right;white-space:nowrap}
-.cashflow-stage {min-width:0;position:relative;border-radius:2px;touch-action:pan-y;cursor:crosshair}
+.cashflow-stage {min-width:0;position:relative;border-radius:2px;touch-action:pan-y pinch-zoom;cursor:crosshair}
 .cashflow-plot {display:block;width:100%;overflow:visible}
 .cashflow-grid {stroke:#5a7d71;stroke-opacity:.55;stroke-width:1;vector-effect:non-scaling-stroke}
 .cashflow-baseline {stroke:#83a496;stroke-width:1;vector-effect:non-scaling-stroke}
@@ -356,7 +356,18 @@ header nav svg{display:none}
   body.viewing-forecast[data-page=overview] main:has(#intro[hidden]) .overview {display:block}
 }
 
-.account-forecasts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:12px;align-items:start}
+.account-forecasts {min-width:0}
+.account-carousel-controls {display:flex;align-items:center;gap:6px;margin:0 0 7px}
+.account-carousel-controls h2 {margin:0 auto 0 0;font-size:15px;line-height:1.2;font-weight:600;letter-spacing:-.025em}
+.account-carousel-count {font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--muted);margin-right:3px}
+.account-carousel-controls button {width:40px;height:40px;flex:none;display:grid;place-items:center;padding:0;border:1px solid #cbd9ce;border-radius:50%;background:#fff;color:#205546}
+.account-carousel-controls button::before {content:'';width:8px;height:8px;border-top:2px solid currentColor;border-right:2px solid currentColor;transform:translateX(-1px) rotate(45deg)}
+.account-carousel-controls [data-account-prev]::before {transform:translateX(1px) rotate(-135deg)}
+.account-carousel-controls button[aria-disabled=true] {opacity:.45;cursor:default}
+.account-carousel-controls button[aria-disabled=false]:hover {background:#e5eee7}
+.account-carousel-viewport {min-width:0;overflow:hidden;border-radius:18px;touch-action:pan-y pinch-zoom}
+.carousel-announcement {position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
 #dashboard .account-forecast {min-width:0;padding:16px 16px 12px;scroll-margin-block:12px}
 .account-forecast .cashflow-head {gap:8px;align-items:start}
 #dashboard .account-forecast h2 {font-size:clamp(16px,1.3vw,20px);line-height:1.26;overflow-wrap:anywhere}
@@ -371,7 +382,7 @@ header nav svg{display:none}
 .account-forecast .cashflow-legend {gap:3px 8px}
 .account-forecast .cashflow-legend span::before {width:11px}
 .account-forecast .cashflow-legend :is(.key-credit,.key-debit)::before {width:5px}
-.account-forecast .cashflow-scale,.account-forecast .cashflow-plot {height:133px}
+.account-forecast .cashflow-scale,.account-forecast .cashflow-plot {height:clamp(150px,13vw,194px)}
 .account-forecast .cashflow-layout {margin:9px 0 2px;column-gap:4px}
 .account-forecast .cashflow-day {padding:6px 0}
 .cashflow-day-title {display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
@@ -385,7 +396,6 @@ header nav svg{display:none}
 .unassigned-values {display:flex;gap:10px;flex-wrap:wrap;font-size:19px;font-variant-numeric:tabular-nums}
 .promise-period [data-account-id] {padding-block:7px;border-top:1px solid var(--line)}
 .promise-period [data-account-id] p {margin:3px 0;font-size:13px}
-@media(max-width:800px){.account-forecasts{grid-template-columns:minmax(0,1fr)}.account-forecast .cashflow-scale,.account-forecast .cashflow-plot{height:143px}}
+@media(max-width:800px){.account-carousel-controls button{width:44px;height:44px}.account-forecast .cashflow-scale,.account-forecast .cashflow-plot{height:143px}}
 
 .unassigned-promises details {margin:8px 0;font-size:13px}.unassigned-promises summary{cursor:pointer}.unassigned-promises ul{padding-inline-start:18px}
-.account-forecasts .account-forecast:last-child:nth-child(odd):not(:only-child){grid-column:1/-1}

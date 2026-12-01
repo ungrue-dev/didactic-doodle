@@ -117,6 +117,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     return result
   }
   await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<=800})
+  await command('Emulation.setTouchEmulationEnabled',width<=800?{enabled:true,maxTouchPoints:1}:{enabled:false})
   await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:motion}]})
   async function evaluate(expression) {
     const result = await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true})
@@ -343,7 +344,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(kind==='desktop'?geometry.side:geometry.stack,true);
   assert.equal(geometry.hero,'rgb(18, 58, 54)');
   await capture('start')
-  await checkMonthlyCashflow({evaluate,waitFor,command,api,kind,capture})
+  await checkMonthlyCashflow({evaluate,waitFor,command,api,kind,capture,press})
   await evaluate(`window.responses=[];
     const originalFetch=window.fetch.bind(window);
     window.fetch=async (...args)=>{
