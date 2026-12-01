@@ -2,10 +2,10 @@ const months=['января','февраля','марта','апреля','ма�
 const boundary='(?<![\\p{L}\\d])';
 const end='(?![\\p{L}\\d])';
 const dateTokens=new RegExp(boundary+'(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\.\\d{1,2}\\.\\d{4}|\\d{1,2}\\s+(?:'+months.join('|')+')(?:\\s+\\d{2,4}(?:\\s+года)?)?|послезавтра|завтра|сегодня|через\\s+(?:(?:две|\\d{1,3})\\s+)?(?:неделю|недели|недель|день|дня|дней))'+end,'giu');
-const declaration=/(?:обеща(?:л[аи]?|ют|ет)(?!\p{L})|(?:добав(?:ь|ить)|запи(?:ши|сать)|зарегистрируй|созда(?:й|ть)|подготовь|внеси|оформи)(?:те)?[^.!?]{0,40}обещани[ея])/iu;
+const declaration=/(?:обеща(?:л[аои]?|ют|ет)(?!\p{L})|(?:добав(?:ь|ить)|запи(?:ши|сать)|зарегистрируй|созда(?:й|ть)|подготовь|внеси|оформи)(?:те)?[^.!?]{0,40}обещани[ея])/iu;
 const normalize=text=>text.normalize('NFKC').toLowerCase().replace(/ё/g,'е').trim();
 const blocked=/(?:^|\s)(?:не|отмени|отмена|если|какие|сколько|покажи|какой|перечисли|прогноз|почему|объясни|оплати|переведи|подпиши|открой|спасибо|подтверждаю|подтверди|отказываюсь|готово|согласен|согласна|окей|привет|приветствую|пока|баланс|документы|операции|платеж|погода|как дела|отчёт|отчет|расскажи|проверь|забудь|помоги)(?=[\s,.!?]|$)|\?/iu;
-const corrections=/^(?:(?:нет|точнее|поправка|исправление)[,:\s]+|(?:исправь|поменяй|замени)\s+(?:(?:сумму|дату|плательщика)\s+)?(?:на\s+)?)/iu;
+const corrections=/^(?:(?:нет|точнее|поправка|исправление)[,:\s]+|(?:исправь|поменяй|замени|смени)\s+(?:(?:сумму|дату|плательщика)\s+)?(?:на\s+)?)/iu;
 const moneyToken=/(?<![\p{L}\d.,+−-])([+−-]?\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)(?!\d|[.,]\d)/gu;
 const currencies=new RegExp('(?<!\\p{L})(?:byn|бун(?:ах|ами|ов|ы|а)?|белорусск(?:их|ие|ий|ого|ими)\\s+рубл(?:ей|ями|я|ь|и)|usd|доллар(?:ов|ами|ах|а|ы)?|eur|евро|rub|рубл(?:ей|и|ях|я|ь))'+end,'giu');
 const required=['payer','amountMinor','currency','date'];
@@ -71,15 +71,15 @@ function payerName(raw){
     .replace(/^(?:(?:мой|наш|этот)\s+)?(?:клиент(?:ка)?|плательщик|партн[её]р|компания|организация)\s*/iu,'').trim();
   if(/^(?:«[^»]+»|"[^"]+"|„[^“”]+[“”]|“[^”]+”)$/u.test(name))name=name.slice(1,-1).trim();
   if(!name || /^(?:ооо|оао|зао|ип)$/iu.test(name) || name.length>80 || !/^[\p{L}][\p{L}\d .&"'«»„“”–-]*$/u.test(name) ||
-     /(?:^|\s)(?:завтра|сегодня|послезавтра|вернуть|перечислят|оплатить|поступят|заплатить|платить|оплатит|перевести|перечислить|и|или|либо|мне|нам|ему|я|мы|он|они|она|кто-то|клиент|контрагент|должник|обещани[ея]|поступлени[ея]|плат[её]ж|создай|добавь|запиши|обещал[аи]?|на|пожалуйста|да|нет|ой|ок|хорошо|хочу|пусть|будет|сумма|дата|деньги)(?=\s|$)/iu.test(name))return;
+     /(?:^|\s)(?:завтра|сегодня|послезавтра|вернуть|перечислят|оплатить|поступят|заплатить|платить|оплатит|перевести|перечислить|и|или|либо|мне|нам|ему|я|мы|он|они|она|кто-то|клиент|контрагент|должник|обещани[ея]|поступлени[ея]|плат[её]ж|создай|добавь|запиши|обещал[аои]?|на|пожалуйста|да|нет|ой|ок|хорошо|хочу|пусть|будет|сумма|дата|деньги)(?=\s|$)/iu.test(name))return;
   return name;
 }
 function party(text,standalone){
   const named=/^(?:\s*плательщик\s*[:—-]?\s*|\s*от\s+)(.+)$/iu.exec(text);
   if(named)return payerName(named[1].split(/(?:\s*[,;]\s*|\s+(?=\d|на сумму|к дате))/iu)[0]);
-  const subject=/^(.+?)\s+обеща(?:л[аи]?|ет|ют)(?=\s|[,.]|$)/iu.exec(text);
+  const subject=/^(.+?)\s+обеща(?:л[аои]?|ет|ют)(?=\s|[,.]|$)/iu.exec(text);
   if(subject && payerName(subject[1]))return payerName(subject[1]);
-  const after=/^(?:мне|нам)\s+обеща(?:л[аи]?|ют|ет)\s+(.+?)(?=\s+(?:\d|оплатить|перечислить|перевести|заплатить|завтра|сегодня)|[,.]|$)/iu.exec(text);
+  const after=/^(?:мне|нам)\s+обеща(?:л[аои]?|ют|ет)\s+(.+?)(?=\s+(?:\d|оплатить|перечислить|перевести|заплатить|завтра|сегодня)|[,.]|$)/iu.exec(text);
   if(after)return payerName(after[1]);
   const source=/(?:^|[\s,:])(?:от|плательщик)\s*[:—-]?\s+(.+?)\s*[,.!]?$/iu.exec(text);
   if(source)return payerName(source[1].split(/(?:\s*[,;]\s*|\s+(?=\d|на сумму|к дате))/iu)[0]);
@@ -106,22 +106,26 @@ export function promiseEvidence(messages,today=minsk.format(Date.now())){
       if(value===undefined){errors.add(key);delete terms[key];}
       else{errors.delete(key);terms[key]=value;}
     }
-    const dates=Array.from(text.matchAll(dateTokens),m=>m[0]);
+    // A name such as ООО «12 декабря» supplies no payment date or numeric amount.
+    const subject=/^(.+?)\s+обеща(?:л[аои]?|ет|ют)(?=\s|[,.]|$)/iu.exec(text);
+    const details=(subject?text.slice(subject[1].length):text).replace(/«[^»]*»|"[^"]*"|„[^“”]*[“”]|“[^”]*”/gu,' ');
+    const dates=Array.from(details.matchAll(dateTokens),m=>m[0]);
     if(dates.length)put('date',dates.length===1 && calendar(dates[0],today)?dates[0]:undefined);
-    let remaining=text.replace(dateTokens,' ');
-    const destination=promisedAccount([remaining]);
+    const unquoted=details.replace(dateTokens,' ');
+    const destination=promisedAccount([unquoted]);
     if(destination.invalid || destination.accountId==='archive')put('accountId',undefined);
     else if(Object.hasOwn(destination,'accountId'))put('accountId',destination.accountId);
-    // Exclude the company name before scanning digits or currency words.
-    const subject=/^(.+?)\s+обеща(?:л[аи]?|ет|ют)(?=\s|[,.]|$)/iu.exec(remaining);
-    if(subject)remaining=remaining.slice(subject[1].length);
-    const unquoted=remaining.replace(/«[^»]*»|"[^"]*"|„[^“”]*[“”]|“[^”]*”/gu,' ');
     const codes=Array.from(unquoted.matchAll(currencies),m=>currencyCode(m[0]));
     const values=Array.from(unquoted.matchAll(moneyToken),m=>amount(m[0]));
     if(codes.length)put('currency',new Set(codes).size===1 && codes[0]?codes[0]:undefined);
     if(values.length)put('amountMinor',values.length===1 && values[0]?values[0]:undefined);
     const bare=!declared && !dates.length && !codes.length && !values.length && !Object.keys(destination).length;
     const name=party(text, bare && (!terms.payer || replacing));
+    if(!declared && !name && !Object.keys(destination).length && (dates.length || values.length || codes.length)){
+      const rest=unquoted.replace(currencies,' ').replace(moneyToken,' ').replace(/[\s,.:;!?—–-]+/gu,' ').trim();
+      const fillers=/^(?:в|к|на|до|за|а|и|или|либо|сумма|сумму|срок|дата|дату|валюта|валюте|составит|будет|пусть|жду|ожидаю|ждем|ждём|тогда|лучше|пожалуйста|го)$/iu;
+      if(rest && !rest.split(' ').every(word=>fillers.test(word))){active=false;continue}
+    }
     if(name)put('payer',name);
     if(!touched)active=false;
   }

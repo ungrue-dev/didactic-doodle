@@ -11,6 +11,8 @@ test('collects separately named payer, Belarusian currency, amount and Minsk cal
     assert.equal(verifiedPromise({...full,date:'2026-11-12'},inputs,today),null);
   }
   assert.deepEqual(evidence(['Мне обещали 100','в бунах','12 декабря','Ромашка'],today).terms,full);
+  assert.deepEqual(evidence(['ООО «12 декабря» обещало 100 BYN'],today).missing,['date']);
+  assert.equal(evidence(['Ромашка обещала 100 BYN завтра','Посоветуй книги к 13 декабря'],today),null);
   const quotes=['Создай обещание на 100 бун 12 декабря','ООО „Лён“'];
   assert.equal(evidence(quotes,today).terms.payer,'ООО „Лён“');
   for(const payer of ['ООО «Лён»','ООО "Лён"','Лён'])assert.equal(verifiedPromise({...full,payer},quotes,today).payer,'ООО „Лён“');
