@@ -903,7 +903,7 @@ test('every fragment reaches the provider and only model-requested reviews can b
  }
 });
 
-test('a slow second completion can finish past 18s; the 30s deadline keeps the verified correction',async t=>{
+test('a slow HTTP completion can finish past 30s and keeps the verified correction',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'chat-deadline-'));t.after(()=>rm(dir,{recursive:true,force:true}));
  const serviceKey='s'.repeat(32),approvalKey='a'.repeat(32);
  const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>2});
@@ -911,13 +911,11 @@ test('a slow second completion can finish past 18s; the 30s deadline keeps the v
  const redis=fixtureRedis(), env={...redis.env,BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'k'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
  const {setTimeout:delay}=await import('node:timers/promises');
  const waits=new Map();
- const transport=async(url,options)=>{
-   if(url===redis.url)return redis.request(options);
-   if(new URL(url).origin===origin){
-     assert(options.method==='GET' || new URL(url).pathname==='/v1/sessions','no bank writes during correction');
-     return fetch(url,options);
-   }
-   const {messages}=JSON.parse(options.body),last=messages.at(-1);
+ const {createServer}=await import('node:http');
+ const provider=createServer(async(req,res)=>{
+   const chunks=[];for await(const chunk of req)chunks.push(chunk);
+   const {messages,tool_choice}=JSON.parse(Buffer.concat(chunks).toString());
+   const last=messages.at(-1);
    const user=messages.findLast(m=>m.role==='user').content;
    let message;
    if(user==='проверка'){
@@ -926,19 +924,29 @@ test('a slow second completion can finish past 18s; the 30s deadline keeps the v
    }else if(last.role==='user'){
      message={tool_calls:[{id:'terms',function:{name:'collect',arguments:JSON.stringify({mode:user==='7к'?'start':'update'})}}]};
    }else{
-     assert.equal(JSON.parse(options.body).tool_choice,'none');
+     assert.equal(tool_choice,'none');
      assert.ok(JSON.parse(last.content).missingFields.includes('получатель'));
      if(user!=='7к'){
        assert.equal(JSON.parse(last.content).verifiedTerms.amountMinor,600000);
        waits.set(user,(waits.get(user)||0)+1);
-       await delay(user==='нет, лучше 6к'?19000:35000,null,{signal:options.signal});
+       await delay(user==='нет, лучше 6к'?19000:35000);
      }
      message={content:'Получено'};
    }
-   return Response.json({choices:[{message}]});
+   res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({choices:[{message}]}));
+ });
+ const modelOrigin=await listen(provider);t.after(()=>provider.close());
+ const transport=async(url,options)=>{
+   if(url===redis.url)return redis.request(options);
+   if(new URL(url).origin===origin){
+     assert(options.method==='GET' || new URL(url).pathname==='/v1/sessions','no bank writes during correction');
+     return fetch(url,options);
+   }
+   assert.equal(new URL(url).origin,'https://openrouter.ai');
+   return fetch(modelOrigin,options);
  };
  const server=app(makeHandler(env,transport));env.APP_ORIGIN=await listen(server);t.after(()=>server.close());
- async function scenario(correction,expectedStatus){
+ async function scenario(correction){
    let cookie='';
    async function post(message){
      const r=await fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{origin:env.APP_ORIGIN,cookie,'content-type':'application/json'},body:JSON.stringify({action:'chat',message})});
@@ -946,13 +954,13 @@ test('a slow second completion can finish past 18s; the 30s deadline keeps the v
      return {status:r.status,data:await r.json()};
    }
    assert.equal((await post('7к')).status,200);
-   const answer=await post(correction);assert.equal(answer.status,expectedStatus);
-   if(expectedStatus===503)assert.equal(answer.data.code,'model_timeout');else assert.equal(answer.data.message,'Получено');
+   const answer=await post(correction);assert.equal(answer.status,200);
+   assert.equal(answer.data.message,'Получено');
    assert.deepEqual(answer.data.actionLog,['terms_incomplete']);
    assert.equal(waits.get(correction),1);
    assert.equal((await post('проверка')).data.message,'Проверено');
  }
- await Promise.all([scenario('нет, лучше 6к',200),scenario('нет, пусть будет 6к',503)]);
+ await Promise.all([scenario('нет, лучше 6к'),scenario('нет, пусть будет 6к')]);
 });
 
 test('model-requested directory resolves same-name IDs only in the issuing chat',async t=>{

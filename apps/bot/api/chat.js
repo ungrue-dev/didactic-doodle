@@ -1,4 +1,5 @@
 import {chatTiming} from '../chat-timing.js';
+import {requestCompletion} from '../model-transport.js';
 import {isDestinationChoiceReply,refersToReadDocument,documentReferenceTool} from '../review-destinations.js';
 import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
 import {workspaceReadTools,isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
@@ -57,6 +58,7 @@ const completionErrors={
  rejected:'OpenRouter отклонил запрос к модели.'
 };
 function completionCategory(status){
+ if(status===408 || status===504)return 'timeout';
  if(status>=500)return 'upstream';
  return ({401:'auth',403:'auth',402:'credits',404:'route',429:'rate'})[status]||'rejected';
 }
@@ -261,9 +263,14 @@ export function makeHandler(env=process.env, request=fetch){
  const tokens=codec(env.SESSION_SECRET);
  const openReview=body.action==='openWorkspaceReview',applyReview=body.action==='applyWorkspaceReview';
  const started=performance.now();
- const signal=AbortSignal.timeout(isChat?30000:18000);
- // Archive, conversation memory, model and bank share the request deadline.
- const scopedRequest=(url,options={})=>request(url,{...options,signal:options.signal?AbortSignal.any([signal,options.signal]):signal});
+ // The browser may disconnect, but a long completion never expires our bank or archive access.
+ const client=new AbortController();
+ if(isChat)res.once?.('close',()=>{if(!res.writableEnded)client.abort()});
+ const actionDeadline=isChat?undefined:AbortSignal.timeout(18000);
+ const scopedRequest=(url,options={})=>{
+   const limit=actionDeadline ?? AbortSignal.timeout(18000);
+   return request(url,{...options,signal:options.signal?AbortSignal.any([limit,options.signal]):limit});
+ };
  const overview=body.action==='getOverview';
  const taxRead=body.action==='getTaxes',taxWrite=body.action==='setTaxes';
  const promiseDecision=['acceptPromise','declinePromise'].includes(body.action);
@@ -347,7 +354,6 @@ export function makeHandler(env=process.env, request=fetch){
  let sid=identity?.sid,until=identity?.until??Date.now()+86400000;
  const card=openReview||applyReview||documentAction(body.action)||isChat||prepare||historyAction||overview||taxRead||taxWrite||floorAction||promiseAction(body.action)?undefined:tokens.open(body.ticket,promiseDecision?'promise':body.action==='incoming'?'incoming':'draft');
  if(card)check(card.sid===sid);
- function upstream(url,headers,body,deadline=signal){return request(url,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:deadline,redirect:'error'})}
  const base=new URL(env.BANK_URL);check(base.protocol==='https:'||(base.protocol==='http:'&&base.hostname==='127.0.0.1'));
  const key=env.OPENROUTER_API_KEY?.trim() || env.OPEN_ROUTER_API_KEY?.trim();
  if(isChat&&!key?.trim())return send(503,{code:'model_key_missing',error:'Модель отключена. Настройте серверный ключ OpenRouter.'});
@@ -371,8 +377,9 @@ export function makeHandler(env=process.env, request=fetch){
      headers['x-vercel-trusted-oidc-idp-token']=identity;
    }
    // The dashboard can still display its other cards if the optional chart stalls.
-   const deadline=path==='monthly-cashflow'?AbortSignal.any([signal,AbortSignal.timeout(6000)]):signal;
-   const response=await upstream(url,headers,payload,deadline);
+   const response=await scopedRequest(url,{method:payload===undefined?'GET':'POST',
+     headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(payload),redirect:'error',
+     ...(path==='monthly-cashflow'?{signal:AbortSignal.timeout(6000)}:{})});
    if(path==='drafts' && extra['X-Check-Draft-Funds']==='1' && response.status===409){
      const {error}=await boundedJson(new Response(response.body),2048);
      throw Object.assign(new Error(),{draftCode:['insufficient_funds','draft_expired','key_conflict','session_draft_limit'].includes(error)?error:'draft_unavailable'});
@@ -675,7 +682,7 @@ export function makeHandler(env=process.env, request=fetch){
    const availableTools=referringToDocument && requestedTool==='reviewDestination'?[documentReferenceTool(readReference?.lastReadId)]:
      reviewRoute && requestedTool===reviewRoute.name?tools.filter(t=>t.function.name===requestedTool):tools;
    finishModel=timing.begin('model');
-   const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages:grounded,...(toolChoice==='none'?{}:{tools:availableTools}),tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
+   const response=await requestCompletion(request,key,{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages:grounded,...(toolChoice==='none'?{}:{tools:availableTools}),tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}},client.signal);
    if(!response.ok){
      category=completionCategory(response.status);
      if(response.status===429){
@@ -699,7 +706,7 @@ export function makeHandler(env=process.env, request=fetch){
        typeof c?.function?.name==='string' && typeof c.function.arguments==='string'))));
  }catch(error){
    finishModel?.();
-   if(signal.aborted || error?.name==='TimeoutError'){
+   if(error?.name==='TimeoutError'){
      category='timeout';
      const now=performance.now();
      console.warn('chat_timeout',{stage:'model',round:round+1,elapsedMs:Math.round(now-started),stageMs:Math.round(now-roundStarted)});
@@ -845,7 +852,7 @@ export function makeHandler(env=process.env, request=fetch){
        if(item.closed){outcomes.push(item.closed);continue}
        cards.push(item);outcomes.push({id:item.draft.id,status:item.draft.status});
      }catch(error){
-       outcomes.push({index:index+1,status:error.draftCode||'bank_unavailable'});if(signal.aborted)break;
+       outcomes.push({index:index+1,status:error.draftCode||'bank_unavailable'});if(error.name==='TimeoutError')break;
      }
    }
    feedback(calls,{transfers:outcomes,requested:result.rows.length,requiresIndividualHumanConfirmation:true});

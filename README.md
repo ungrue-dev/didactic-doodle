@@ -13,6 +13,7 @@
 ```sh
 npm ci
 npm ci --prefix apps/fresh-synthetic-bank
+npm ci --prefix apps/bot
 npm start
 ```
 
