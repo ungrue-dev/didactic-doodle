@@ -142,7 +142,7 @@ test('proposed screens resolve against the exact session without bank decisions'
     const impossible=await a('cashflow','Открой график основного на 32 декабря',{date:'2026-12-31'});
     assert.equal(impossible.status,'clarify');assert.equal(impossible.preview,undefined);
     assert.match(impossible.reason,/2026-12-32 не существует/);
-    assert.match(impossible.reason,/2026-12-01.*2026-12-31/);
+    assert.match(impossible.reason,/2026-12-16.*2026-12-31/);
     assert.equal((await a('cashflow','Открой график в USD на 28-е',{date:'2026-12-28'})).preview.date,'2026-12-28');
     assert.equal((await a('cashflow',text,{date:'2026-12-20'})).status,'clarify');
     assert.equal((await a('cashflow',text,{currency:'BYN'})).status,'clarify');

@@ -1,3 +1,4 @@
+import {matchesTransaction} from './public/transaction-search.js';
 /** Request-local outcomes. An interrupted call retains its unconfirmed outcome. */
 export function agentActions() {
   /** @type {import('./public/action-log.js').ActionEvent[]} */
@@ -17,6 +18,20 @@ const validRows = {
   transactions: row => typeof row?.id === 'string' && Number.isSafeInteger(row.amountMinor)
 };
 
+// Preserve literal search terms when the user supplies a name or calendar boundary.
+export function statementSearch(message){
+  if(!/^(?:пожалуйста[, ]+)?(?:найди(?:те)?|поищи(?:те)?|покажи(?:те)?|посмотри(?:те)?|какие|были ли|есть ли|проверь(?:те)?)\s+(?:мне\s+)?(?:все\s+)?(?:банковские\s+)?(?:операции|выписку|транзакции)(?![а-яё])/iu.test(message.trim()))return;
+  const filters={};
+  const named=/(?:контрагент[а-яё]*|получател[а-яё]*|отправител[а-яё]*|(?:^|\s)(?:с|по))\s+(?:ООО\s+|ИП\s+)?[«„“"]([^»“”"]{1,100})[»“”"]/iu.exec(message);
+  if(named)filters.payeeName=named[1].trim();
+  const datePattern=/(?:^|\s)(с|от|по|до|за|на)\s+(\d{4}-\d{2}-\d{2})(?![\d-])/giu;
+  for(const [,key,date] of message.matchAll(datePattern)){
+    if(/^(?:с|от|за|на)$/iu.test(key))filters.from=date;
+    if(/^(?:по|до|за|на)$/iu.test(key))filters.to=date;
+  }
+  return filters;
+}
+
 export async function readTool(actions, name, args, bank) {
   const finish = actions.begin(name + '_unknown');
   let path = name === 'status' ? 'drafts/' + args.draftId : name;
@@ -28,6 +43,14 @@ export async function readTool(actions, name, args, bank) {
     if (query.size) path += '?' + query;
   }
   const result = await bank(path);
+  if (name === 'transactions' && (args.payeeName || args.from || args.to)) {
+    if(args.payeeName){
+      const {payees}=await bank('payees');
+      const names=new Map(payees.map(row=>[row.id,row.name]));
+      result.transactions=result.transactions.map(tx=>({...tx,payeeName:names.get(tx.payeeId)}));
+    }
+    result.transactions=result.transactions.filter(tx=>matchesTransaction(tx,args));
+  }
   if (name === 'transactions' && args.order === 'oldest' && Array.isArray(result?.transactions)) {
     result.transactions.sort((a,b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
   }

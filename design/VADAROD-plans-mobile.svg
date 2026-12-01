@@ -1,0 +1,243 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="1159" viewBox="0 0 390 1159">
+  <title>VADAROD · План-поступления / mobile</title>
+  <defs>
+    <clipPath id="clip31">
+      <rect x="196.5" y="309.08" width="158" height="44" rx="8" />
+    </clipPath>
+  </defs>
+  <rect x="0" y="0" width="390" height="1159" fill="#f5f7f6" />
+  <g id="VADAROD-План-поступления-mobile-1">
+    <rect x="0" y="0" width="390" height="1159" rx="0" fill="#F5F7F6" fill-opacity="1" />
+    <g id="header-2">
+      <rect x="0" y="0" width="390" height="54.39" rx="0" fill="#ffffff" fill-opacity="1" />
+      <line x1="0" y1="53.89" x2="390" y2="53.89" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+      <g id="header-brand-3">
+        <g id="strong-4">
+          <text id="VADAROD-5" x="12" y="24" fill="#12131d" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="20" font-weight="650" textLength="92.88" lengthAdjust="spacingAndGlyphs">VADAROD</text>
+        </g>
+        <g id="mobile-section-name-6">
+          <text id="План-поступления-7" x="12" y="42" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="108.33" lengthAdjust="spacingAndGlyphs">План-поступления</text>
+        </g>
+      </g>
+    </g>
+    <g id="main-8">
+      <g id="activity-9">
+        <rect x="14.5" y="68.89" width="361.0" height="1017.81" rx="16.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+        <g id="promised-incoming-10">
+          <g id="plan-heading-11">
+            <g id="h1-12">
+              <text id="План-поступления-13" x="31" y="110.39" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="28" font-weight="600" textLength="235.16" lengthAdjust="spacingAndGlyphs">План-поступления</text>
+            </g>
+            <g id="plan-primary-14">
+              <rect x="31.5" y="131.48" width="223.33" height="43.0" rx="8.5" fill="#187653" fill-opacity="1" stroke="#187653" stroke-width="1" />
+              <text id="Добавить-план-поступление-15" x="45" y="157.23" fill="#ffffff" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="600" textLength="196.33" lengthAdjust="spacingAndGlyphs">Добавить план-поступление</text>
+            </g>
+          </g>
+          <g id="Период-прогноза-поступлений-16">
+            <line x1="31" y1="199.48" x2="359" y2="199.48" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+            <g id="h2-17">
+              <text id="Период-18" x="31" y="235.98" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="17" font-weight="700" textLength="61.3" lengthAdjust="spacingAndGlyphs">Период</text>
+            </g>
+            <g id="plan-range-19">
+              <g id="Период-20">
+                <rect x="31" y="254.08" width="251.23" height="45" rx="11" fill="#edf3ef" fill-opacity="1" />
+                <g id="button-21">
+                  <text id="7-дней-22" x="48" y="280.83" fill="#405d50" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="45.81" lengthAdjust="spacingAndGlyphs">7 дней</text>
+                </g>
+                <g id="button-23">
+                  <text id="14-дней-24" x="123.81" y="280.83" fill="#405d50" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="55.22" lengthAdjust="spacingAndGlyphs">14 дней</text>
+                </g>
+                <g id="button-25">
+                  <rect x="195.53" y="257.58" width="83.2" height="38.0" rx="7.5" fill="#ffffff" fill-opacity="1" stroke="#cdded2" stroke-width="1" />
+                  <text id="30-дней-26" x="209.03" y="280.83" fill="#155a40" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="650" textLength="56.2" lengthAdjust="spacingAndGlyphs">30 дней</text>
+                </g>
+              </g>
+              <g id="plan-through-27">
+                <g id="span-28">
+                  <text id="С-1-декабря-2026-г-по-29" x="31" y="335.23" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="157.5" lengthAdjust="spacingAndGlyphs">С 1 декабря 2026 г. по</text>
+                </g>
+                <g id="Конец-периода-включительно-30">
+                  <rect x="197.0" y="309.58" width="157.0" height="43.0" rx="7.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                  <g clip-path="url(#clip31)">
+                    <text id="Конец-периода-32" x="206.5" y="333.09" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="78" lengthAdjust="spacingAndGlyphs">30.12.2026</text>
+                  </g>
+                </g>
+              </g>
+            </g>
+          </g>
+          <g id="Прогноз-поступлений-по-счетам-33">
+            <g id="plan-total-34">
+              <rect x="31.5" y="373.58" width="327.0" height="75.83" rx="12.5" fill="#f5f8f6" fill-opacity="1" stroke="#dfeae3" stroke-width="1" />
+              <g id="h3-35">
+                <text id="Основной-36" x="44" y="398.08" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="15" font-weight="700" textLength="73.33" lengthAdjust="spacingAndGlyphs">Основной</text>
+              </g>
+              <g id="small-37">
+                <text id="Запланировано-38" x="44" y="416.58" fill="#526b60" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="89.91" lengthAdjust="spacingAndGlyphs">Запланировано</text>
+              </g>
+              <g id="strong-39">
+                <text id="853-90-BYN-40" x="243.13" y="408.77" fill="#17563e" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="18" font-weight="650" textLength="102.87" lengthAdjust="spacingAndGlyphs">853,90 BYN</text>
+              </g>
+              <g id="span-41">
+                <text id="Поступило-24-71-BYN-42" x="44" y="433.97" fill="#526b60" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="11" font-weight="400" textLength="118.06" lengthAdjust="spacingAndGlyphs">Поступило 24,71 BYN</text>
+              </g>
+              <g id="span-43">
+                <text id="Итого-878-61-BYN-44" x="246.98" y="433.97" fill="#526b60" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="11" font-weight="400" textLength="99.02" lengthAdjust="spacingAndGlyphs">Итого 878,61 BYN</text>
+              </g>
+            </g>
+            <g id="plan-total-45">
+              <rect x="31.5" y="456.41" width="327.0" height="75.83" rx="12.5" fill="#f5f8f6" fill-opacity="1" stroke="#dfeae3" stroke-width="1" />
+              <g id="h3-46">
+                <text id="Резервный-47" x="44" y="480.91" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="15" font-weight="700" textLength="81.8" lengthAdjust="spacingAndGlyphs">Резервный</text>
+              </g>
+              <g id="small-48">
+                <text id="Запланировано-49" x="44" y="499.41" fill="#526b60" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="89.91" lengthAdjust="spacingAndGlyphs">Запланировано</text>
+              </g>
+              <g id="strong-50">
+                <text id="617-13-BYN-51" x="243.13" y="491.59" fill="#17563e" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="18" font-weight="650" textLength="102.87" lengthAdjust="spacingAndGlyphs">617,13 BYN</text>
+              </g>
+              <g id="span-52">
+                <text id="Поступило-0-00-BYN-53" x="44" y="516.8" fill="#526b60" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="11" font-weight="400" textLength="110.67" lengthAdjust="spacingAndGlyphs">Поступило 0,00 BYN</text>
+              </g>
+              <g id="span-54">
+                <text id="Итого-617-13-BYN-55" x="246.98" y="516.8" fill="#526b60" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="11" font-weight="400" textLength="99.02" lengthAdjust="spacingAndGlyphs">Итого 617,13 BYN</text>
+              </g>
+            </g>
+            <g id="plan-total-56">
+              <rect x="31.5" y="539.23" width="327.0" height="75.83" rx="12.5" fill="#f5f8f6" fill-opacity="1" stroke="#dfeae3" stroke-width="1" />
+              <g id="h3-57">
+                <text id="Валютный-58" x="44" y="563.73" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="15" font-weight="700" textLength="76.25" lengthAdjust="spacingAndGlyphs">Валютный</text>
+              </g>
+              <g id="small-59">
+                <text id="Запланировано-60" x="44" y="582.23" fill="#526b60" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="89.91" lengthAdjust="spacingAndGlyphs">Запланировано</text>
+              </g>
+              <g id="strong-61">
+                <text id="422-17-USD-62" x="242.63" y="574.42" fill="#17563e" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="18" font-weight="650" textLength="103.37" lengthAdjust="spacingAndGlyphs">422,17 USD</text>
+              </g>
+              <g id="span-63">
+                <text id="Поступило-0-00-USD-64" x="44" y="599.63" fill="#526b60" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="11" font-weight="400" textLength="111.75" lengthAdjust="spacingAndGlyphs">Поступило 0,00 USD</text>
+              </g>
+              <g id="span-65">
+                <text id="Итого-422-17-USD-66" x="245.91" y="599.63" fill="#526b60" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="11" font-weight="400" textLength="100.09" lengthAdjust="spacingAndGlyphs">Итого 422,17 USD</text>
+              </g>
+            </g>
+          </g>
+          <g id="plan-ledger-67">
+            <g id="plan-list-heading-68">
+              <g id="h2-69">
+                <text id="Поступления-за-период-70" x="31" y="657.58" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="17" font-weight="700" textLength="191.14" lengthAdjust="spacingAndGlyphs">Поступления за период</text>
+              </g>
+              <g id="span-71">
+                <rect x="230.14" y="641.56" width="24.75" height="22.14" rx="11.0703125" fill="#eff4f1" fill-opacity="1" />
+                <text id="3-72" x="238.14" y="656.56" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="400" textLength="8.75" lengthAdjust="spacingAndGlyphs">3</text>
+              </g>
+            </g>
+            <g id="div-73">
+              <g id="plan-entry-74">
+                <line x1="31" y1="670.2" x2="359" y2="670.2" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+                <g id="strong-75">
+                  <text id="Керамика-Эскиз-76" x="31" y="699.7" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="16" font-weight="620" textLength="146.52" lengthAdjust="spacingAndGlyphs">Керамика «Эскиз»</text>
+                </g>
+                <g id="plan-entry-value-77">
+                  <text id="853-90-BYN-78" x="262.25" y="699.7" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="16" font-weight="620" textLength="96.75" lengthAdjust="spacingAndGlyphs">853,90 BYN</text>
+                </g>
+                <g id="p-79">
+                  <text id="3-декабря-2026-г-Основной-80" x="31" y="722.5" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="400" textLength="187.28" lengthAdjust="spacingAndGlyphs">3 декабря 2026 г. · Основной</text>
+                </g>
+                <g id="plan-state-81">
+                  <text id="Ожидается-82" x="294.3" y="722.5" fill="#587065" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="64.7" lengthAdjust="spacingAndGlyphs">Ожидается</text>
+                </g>
+                <g id="plan-entry-actions-83">
+                  <g id="button-84">
+                    <text id="Изменить-85" x="31" y="756.89" fill="#187653" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="550" textLength="66.53" lengthAdjust="spacingAndGlyphs">Изменить</text>
+                  </g>
+                  <g id="button-86">
+                    <text id="Отменить-план-поступление-87" x="109.53" y="756.89" fill="#187653" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="550" textLength="196.6" lengthAdjust="spacingAndGlyphs">Отменить план-поступление</text>
+                  </g>
+                </g>
+              </g>
+              <g id="plan-entry-88">
+                <line x1="31" y1="788.14" x2="359" y2="788.14" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+                <g id="strong-89">
+                  <text id="Ателье-Лоскут-90" x="31" y="817.64" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="16" font-weight="620" textLength="132.22" lengthAdjust="spacingAndGlyphs">Ателье «Лоскут»</text>
+                </g>
+                <g id="plan-entry-value-91">
+                  <text id="422-17-USD-92" x="261.7" y="817.64" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="16" font-weight="620" textLength="97.3" lengthAdjust="spacingAndGlyphs">422,17 USD</text>
+                </g>
+                <g id="p-93">
+                  <text id="9-декабря-2026-г-Валютный-94" x="31" y="840.44" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="400" textLength="188.33" lengthAdjust="spacingAndGlyphs">9 декабря 2026 г. · Валютный</text>
+                </g>
+                <g id="plan-state-95">
+                  <text id="Ожидается-96" x="294.3" y="840.44" fill="#587065" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="64.7" lengthAdjust="spacingAndGlyphs">Ожидается</text>
+                </g>
+                <g id="plan-entry-actions-97">
+                  <g id="button-98">
+                    <text id="Изменить-99" x="31" y="874.83" fill="#187653" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="550" textLength="66.53" lengthAdjust="spacingAndGlyphs">Изменить</text>
+                  </g>
+                  <g id="button-100">
+                    <text id="Отменить-план-поступление-101" x="109.53" y="874.83" fill="#187653" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="550" textLength="196.6" lengthAdjust="spacingAndGlyphs">Отменить план-поступление</text>
+                  </g>
+                </g>
+              </g>
+              <g id="plan-entry-102">
+                <line x1="31" y1="906.08" x2="359" y2="906.08" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+                <g id="strong-103">
+                  <text id="Бюро-Листок-104" x="31" y="935.58" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="16" font-weight="620" textLength="121.03" lengthAdjust="spacingAndGlyphs">Бюро «Листок»</text>
+                </g>
+                <g id="plan-entry-value-105">
+                  <text id="617-13-BYN-106" x="262.25" y="935.58" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="16" font-weight="620" textLength="96.75" lengthAdjust="spacingAndGlyphs">617,13 BYN</text>
+                </g>
+                <g id="p-107">
+                  <text id="17-декабря-2026-г-Резервный-108" x="31" y="958.38" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="400" textLength="202.28" lengthAdjust="spacingAndGlyphs">17 декабря 2026 г. · Резервный</text>
+                </g>
+                <g id="plan-state-109">
+                  <text id="Ожидается-110" x="294.3" y="958.38" fill="#587065" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="64.7" lengthAdjust="spacingAndGlyphs">Ожидается</text>
+                </g>
+                <g id="plan-entry-actions-111">
+                  <g id="button-112">
+                    <text id="Изменить-113" x="31" y="992.77" fill="#187653" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="550" textLength="66.53" lengthAdjust="spacingAndGlyphs">Изменить</text>
+                  </g>
+                  <g id="button-114">
+                    <text id="Отменить-план-поступление-115" x="109.53" y="992.77" fill="#187653" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="550" textLength="196.6" lengthAdjust="spacingAndGlyphs">Отменить план-поступление</text>
+                  </g>
+                </g>
+              </g>
+            </g>
+          </g>
+          <g id="plan-outside-116">
+            <line x1="31" y1="1024.02" x2="359" y2="1024.02" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+            <g id="summary-117">
+              <svg viewBox="0 0 8 8" x="31" y="1049.365" width="8" height="8" id="Раскрыть-118">
+                <path d="M1 0L7 4L1 8Z" fill="#187653" />
+              </svg>
+              <text id="Вне-периода-3-119" x="45.83" y="1057.52" fill="#187653" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="106.37" lengthAdjust="spacingAndGlyphs">Вне периода · 3</text>
+            </g>
+          </g>
+        </g>
+      </g>
+    </g>
+    <g id="Разделы-120">
+      <rect x="0" y="1102" width="390" height="57" rx="0" fill="#ffffff" fill-opacity="1" />
+      <line x1="0" y1="1102.5" x2="390" y2="1102.5" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+      <g id="button-121">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(83, 108, 96)" stroke-width="1.65px" stroke-opacity="1" stroke-dasharray="none" stroke-dashoffset="0px" stroke-linecap="round" stroke-linejoin="round" vector-effect="none" font-family="Onest, system-ui, sans-serif" font-size="12px" font-weight="500" text-anchor="start" dominant-baseline="auto" letter-spacing="normal" opacity="1" color="rgb(83, 108, 96)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="58.33" y="1112.5" width="20" height="20" id="svg-122">
+          <path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z" fill="none" fill-opacity="1" stroke="rgb(83, 108, 96)" stroke-width="1.65px" stroke-opacity="1" stroke-dasharray="none" stroke-dashoffset="0px" stroke-linecap="round" stroke-linejoin="round" vector-effect="none" font-family="Onest, system-ui, sans-serif" font-size="12px" font-weight="500" text-anchor="start" dominant-baseline="auto" letter-spacing="normal" opacity="1" color="rgb(83, 108, 96)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+        </svg>
+        <text id="Обзор-123" x="49.81" y="1145.5" fill="#536c60" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="500" textLength="37.02" lengthAdjust="spacingAndGlyphs">Обзор</text>
+      </g>
+      <g id="button-124">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(83, 108, 96)" stroke-width="1.65px" stroke-opacity="1" stroke-dasharray="none" stroke-dashoffset="0px" stroke-linecap="round" stroke-linejoin="round" vector-effect="none" font-family="Onest, system-ui, sans-serif" font-size="12px" font-weight="500" text-anchor="start" dominant-baseline="auto" letter-spacing="normal" opacity="1" color="rgb(83, 108, 96)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="184.98" y="1112.5" width="20" height="20" id="svg-125">
+          <path d="M3 4h18v13H9l-5 4v-4H3z" fill="none" fill-opacity="1" stroke="rgb(83, 108, 96)" stroke-width="1.65px" stroke-opacity="1" stroke-dasharray="none" stroke-dashoffset="0px" stroke-linecap="round" stroke-linejoin="round" vector-effect="none" font-family="Onest, system-ui, sans-serif" font-size="12px" font-weight="500" text-anchor="start" dominant-baseline="auto" letter-spacing="normal" opacity="1" color="rgb(83, 108, 96)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+        </svg>
+        <text id="Помощник-126" x="163.95" y="1145.5" fill="#536c60" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="500" textLength="62.08" lengthAdjust="spacingAndGlyphs">Помощник</text>
+      </g>
+      <g id="more-sections-127">
+        <rect x="259.33" y="1107" width="124.66" height="48" rx="10" fill="#e4efe6" fill-opacity="1" />
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" fill-opacity="1" stroke="rgb(20, 90, 66)" stroke-width="3.5px" stroke-opacity="1" stroke-dasharray="none" stroke-dashoffset="0px" stroke-linecap="round" stroke-linejoin="round" vector-effect="none" font-family="Onest, system-ui, sans-serif" font-size="12px" font-weight="650" text-anchor="start" dominant-baseline="auto" letter-spacing="normal" opacity="1" color="rgb(20, 90, 66)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="311.66" y="1112.5" width="20" height="20" id="svg-128">
+          <path d="M5 12h.2 M12 12h.2 M19 12h.2" fill="none" fill-opacity="1" stroke="rgb(20, 90, 66)" stroke-width="3.5px" stroke-opacity="1" stroke-dasharray="none" stroke-dashoffset="0px" stroke-linecap="round" stroke-linejoin="round" vector-effect="none" font-family="Onest, system-ui, sans-serif" font-size="12px" font-weight="650" text-anchor="start" dominant-baseline="auto" letter-spacing="normal" opacity="1" color="rgb(20, 90, 66)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+        </svg>
+        <text id="Ещё-129" x="309.38" y="1145.5" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="650" textLength="24.54" lengthAdjust="spacingAndGlyphs">Ещё</text>
+      </g>
+    </g>
+  </g>
+</svg>

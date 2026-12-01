@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 
 // Called by the desktop and mobile Chromium suite in the current bank session.
-export async function checkDocumentReview({evaluate,waitFor,key,view,api,motion}) {
+export async function checkDocumentReview({evaluate,waitFor,key,view,api,motion,command}) {
   const selector='dialog.business-document[open]'
   const read=id=>api({action:'readDocument',id})
   const buttonExpression=label=>`[...document.querySelectorAll("${selector} button")].find(b=>b.textContent===${JSON.stringify(label)})`
@@ -52,18 +52,22 @@ export async function checkDocumentReview({evaluate,waitFor,key,view,api,motion}
     const visible=await evaluate('document.querySelector("'+selector+'").innerText')
     for(const paragraph of original.body.split('\n\n'))assert(visible.includes(paragraph))
     assert.ok(await evaluate('document.querySelector("'+selector+'").scrollWidth<=document.querySelector("'+selector+'").clientWidth+1'))
-    await press(buttonExpression('Перейти к подписи'))
-    await press(buttonExpression('Закрыть'))
+    assert.equal(await evaluate('('+buttonExpression('Отправить')+').disabled'),true)
+    const inside=await evaluate('document.querySelector("'+selector+' h2").getBoundingClientRect().toJSON()')
+    for(const [x,y] of [[inside.x+4,inside.y+4],[2,2]]){
+      for(const type of ['mousePressed','mouseReleased'])await command('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,x,y})
+      if(x!==2)assert.equal(await evaluate('document.querySelector("'+selector+'").open'),true)
+    }
     await waitFor('!document.querySelector("'+selector+'") && document.activeElement===('+row+')')
     assert.equal((await read(id)).document.status,'pending')
 
     await press(row)
-    await press(buttonExpression('Перейти к подписи'))
+    await waitFor(buttonExpression('Подписать'))
     await evaluate('window.documentFault='+JSON.stringify(index===1?'response-lost':null))
-    await press(buttonExpression('Подписать в демо-среде'))
+    await press(buttonExpression('Подписать'))
     if(index===1){
       await waitFor('document.querySelector("'+selector+' [role=alert]")')
-      assert.equal(await evaluate('Boolean('+buttonExpression('Подписать в демо-среде')+')'),false)
+      assert.equal(await evaluate('Boolean('+buttonExpression('Подписать')+')'),false)
       await press(buttonExpression('Закрыть и обновить список'))
     } else {
       await waitFor('document.querySelector(".document-stamp")')
@@ -79,16 +83,16 @@ export async function checkDocumentReview({evaluate,waitFor,key,view,api,motion}
     await press(row)
     await waitFor('document.querySelector(".document-receipt")')
     assert.match(await evaluate('document.querySelector(".document-receipt").textContent'),new RegExp(signed.document.receipt.id))
-    assert.equal(await evaluate('Boolean('+buttonExpression('Перейти к подписи')+')'),false)
+    assert.equal(await evaluate('Boolean('+buttonExpression('Подписать')+')'),false)
     await key('Escape','Escape')
     await waitFor('!document.querySelector("'+selector+'") && document.activeElement===('+row+')')
   }
   // Close the dialog while a committed signature is still travelling to the browser.
   const customRow='document.querySelector('+JSON.stringify('.document-list [data-document-id="'+custom.id+'"]')+')'
   await press(customRow)
-  await press(buttonExpression('Перейти к подписи'))
+  await waitFor(buttonExpression('Подписать'))
   await evaluate("window.documentFault='response-delayed'")
-  await press(buttonExpression('Подписать в демо-среде'))
+  await press(buttonExpression('Подписать'))
   await waitFor('Boolean(window.releaseDocumentReply)')
   await key('Escape','Escape')
   await waitFor('!document.querySelector("'+selector+'")')

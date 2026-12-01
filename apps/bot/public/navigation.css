@@ -8,7 +8,7 @@
   header .header-brand .mobile-section-name { display: block; color: var(--muted); font-size: 12px }
   header #incoming { grid-column: 2; min-height: 44px }
   body > nav.bottom-navigation {
-    flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
+    flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px;
     padding: 4px max(6px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
     border-top: 1px solid var(--line); background: white;
   }

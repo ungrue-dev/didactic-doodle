@@ -19,6 +19,12 @@ export function navigation({command,evaluate,waitFor}){
     }
   }
   async function view(name){
+    if(name==='chats'){
+      await view('chat')
+      if(await evaluate("matchMedia('(max-width:800px)').matches"))await press(element('#history-toggle'))
+      await waitFor(element('.archive-panel')+'.checkVisibility()')
+      return
+    }
     const target='[data-view="'+name+'"]'
     if(await evaluate('Boolean('+element(target)+'.closest("dialog:not([open])"))')){
       await evaluate(`window.sectionTapDelivered=false;document.querySelector('#more-sections').addEventListener('click',()=>{window.sectionTapDelivered=true},{capture:true,once:true});true`)
@@ -35,11 +41,10 @@ export function navigation({command,evaluate,waitFor}){
 
 export async function checkSectionNavigation({command,evaluate,waitFor,view,click,width,height}){
   const current=page=>'Boolean(document.querySelector(\'[data-view="'+page+'"][aria-current]\'))'
-  const extra=['pending','promises','receipts','transactions','documents']
+  const extra=['pending','promises','transactions','documents']
   async function archiveVisible(visible){
     assert.equal(await evaluate('Boolean(document.querySelector(".archive-panel")?.checkVisibility())'),visible)
-    assert.equal(await evaluate('!!document.querySelector("#drawer-open, #threads, #thread-list, .thread-drawer")'),false)
-    assert.equal(await evaluate('Boolean(document.querySelector(".archive-new")?.checkVisibility())'),visible)
+    assert.equal(await evaluate('document.querySelector("[data-view=chats]")===null'),true)
   }
   async function historyStep(offset,expected){
     const history=await command('Page.getNavigationHistory',{})
@@ -57,21 +62,32 @@ export async function checkSectionNavigation({command,evaluate,waitFor,view,clic
     for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
   }
   if(width>800){
-    assert.equal(await evaluate('document.querySelectorAll(\'nav[aria-label="Разделы"] [data-view]\').length'),8)
+    assert.equal(await evaluate('document.querySelectorAll(\'nav[aria-label="Разделы"] [data-view]\').length'),6)
     await changeWidth(320,720)
   }
   await waitFor('document.querySelector("#more-sections")?.checkVisibility()')
   const layout=await evaluate(`(()=>{const nav=document.querySelector('nav[aria-label="Разделы"]');
     const r=nav.getBoundingClientRect();return {routes:[...nav.querySelectorAll('[data-view]')].map(b=>b.dataset.view),
       bottom:r.bottom,width:r.width,viewport:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth}})()`)
-  assert.deepEqual(layout.routes.sort(),['chat','chats','overview'])
+  assert.deepEqual(layout.routes.sort(),['chat','overview'])
   assert.ok(Math.abs(layout.height-layout.bottom)<=2 && layout.width<=layout.viewport+1 && layout.scrollWidth<=layout.viewport)
 
-  await view('chats')
+  await evaluate("location.hash='chats'")
+  await waitFor("location.hash==='#chat/history' && !document.querySelector('#chat-archive').hidden")
   await waitFor('document.querySelector(".archive-entry")')
   await archiveVisible(true)
-  await view('chat')
+  assert.equal(await evaluate("document.querySelector('#history-toggle').getAttribute('aria-expanded')"),'true')
+  await click('#history-toggle')
   await archiveVisible(false)
+  assert.equal(await evaluate("document.querySelector('#history-toggle').getAttribute('aria-expanded')"),'false')
+  await click('#history-toggle')
+  await waitFor("location.hash==='#chat/history' && !document.querySelector('#chat-archive').hidden")
+  await evaluate('history.back()')
+  await waitFor("location.hash==='#chat' && document.querySelector('#chat-archive').hidden")
+  await evaluate('history.forward()')
+  await waitFor("location.hash==='#chat/history' && !document.querySelector('#chat-archive').hidden")
+  await click('#history-toggle')
+  await waitFor("location.hash==='#chat' && document.querySelector('#chat-archive').hidden")
   await click('#more-sections')
   await waitFor('document.querySelector("#section-sheet[open]") && document.querySelector("#more-sections").getAttribute("aria-expanded")==="true"')
   assert.deepEqual(await evaluate('[...document.querySelectorAll("#section-sheet [data-view]")].map(b=>b.dataset.view).sort()'),extra.slice().sort())
@@ -105,10 +121,12 @@ export async function checkSectionNavigation({command,evaluate,waitFor,view,clic
   await waitFor('document.querySelector("#section-sheet[open]")')
   if(width>800){
     await changeWidth(width,height)
-    await waitFor('!document.querySelector("#section-sheet[open]") && document.querySelectorAll(\'nav[aria-label="Разделы"] [data-view]\').length===8')
+    await waitFor('!document.querySelector("#section-sheet[open]") && document.querySelectorAll(\'nav[aria-label="Разделы"] [data-view]\').length===6')
     assert.equal(await evaluate(current('documents')),true)
     await view('pending');await archiveVisible(false)
-    await view('chats');await archiveVisible(true)
+    await view('chat');await archiveVisible(true)
+    assert(await evaluate("document.querySelector('#chat-archive').getBoundingClientRect().right<=document.querySelector('.chat-scroll').getBoundingClientRect().left"))
+    assert(await evaluate("document.querySelector('.chat-scroll').checkVisibility()"))
   }else{
     await click('#close-sections')
     await waitFor('!document.querySelector("#section-sheet[open]")')

@@ -14,6 +14,6 @@ export function trustedParents(env = process.env) {
 }
 
 export function securityPolicy(parents = []) {
-  return "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; frame-ancestors "
+  return "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self' blob:; manifest-src 'self'; connect-src 'self'; frame-ancestors "
     + (parents.length ? parents.join(' ') : "'none'") + "; base-uri 'none'; form-action 'self'";
 }

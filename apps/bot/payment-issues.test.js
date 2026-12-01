@@ -5,6 +5,8 @@ import {randomUUID} from 'node:crypto';
 import {bank} from '../fresh-synthetic-bank/bank.mjs';
 import {app} from './server.js';
 import {makeHandler} from './api/chat.js';
+import {makeActivity} from './api/activity.js';
+import {emptyTransactions,matchesTransaction} from './public/transaction-search.js';
 import {start} from '../../scripts/loopback.mjs';
 import {fixtureRedis} from '../../scripts/fixture-redis.mjs';
 import {draftIssue,issueSummary,localPaymentIssue,ungroundedPaymentError} from './payment-issues.js';
@@ -315,4 +317,78 @@ test('a currency clarification survives a transient bank directory failure witho
     const [down,reason]=await post(blocked);assert.equal(down,503);assert.equal(reason.code,'bank_read_unavailable');
     assert(!reason.draft);assert.equal(lookups,3);assert.deepEqual(writes,[]);
   }
+});
+
+test('empty statement searches, temporary failures and incomplete payments give safe next steps',async t=>{
+  const serviceKey='s'.repeat(32),redis=fixtureRedis();t.after(redis.expire);
+  async function listen(server){
+    server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());return 'http://127.0.0.1:'+server.address().port;
+  }
+  const bankUrl=await listen(bank({filename:':memory:',serviceKey,approvalKey:'a'.repeat(32),seed:()=>42}));
+  const env={...redis.env,BANK_URL:bankUrl,BANK_SERVICE_KEY:serviceKey,OPENROUTER_API_KEY:'local-test',SESSION_SECRET:'k'.repeat(32),SESSION_DB:':memory:'};
+  let bankFailure=false,modelFailure=false;
+  const bankWrites=[];
+  async function request(url,options){
+    if(url===redis.url)return redis.request(options);
+    if(new URL(url).origin===bankUrl){
+      const path=new URL(url).pathname;
+      if(options.method==='POST' && path!=='/v1/sessions')bankWrites.push(path);
+      if(bankFailure && path==='/v1/transactions')return new Response('private mock diagnostic',{status:500});
+      return fetch(url,options);
+    }
+    if(modelFailure)return new Response('private mock diagnostic',{status:500});
+    const body=JSON.parse(options.body),last=body.messages.at(-1),user=body.messages.findLast(m=>m.role==='user').content;
+    let message;
+    if(last.role==='tool')message={content:'Укажите сумму.'};
+    else{
+      const ledger=user.includes('операции');
+      const name=ledger?'transactions':'collect';
+      const args=ledger?{payeeName:'Отсутствующий',from:'2026-01-01',to:'2026-12-31'}:{mode:'start'};
+      message={tool_calls:[{id:'checked',type:'function',function:{name,arguments:JSON.stringify(args)}}]};
+    }
+    return Response.json({choices:[{message}]});
+  }
+  env.APP_ORIGIN=await listen(app(makeHandler(env,request),makeActivity(env,request)));
+  const jar=new Map(),cookies=()=>[...jar.values()].join('; ');
+  async function post(data){
+    const headers={Cookie:cookies(),Origin:env.APP_ORIGIN,'Content-Type':'application/json'};
+    const reply=await fetch(env.APP_ORIGIN+'/api/chat',{headers,method:'POST',body:JSON.stringify(data)});
+    for(const entry of reply.headers.getSetCookie()){const pair=entry.split(';')[0];jar.set(pair.split('=')[0],pair)}
+    return {status:reply.status,body:await reply.json()};
+  }
+  async function activity(view){return fetch(env.APP_ORIGIN+'/api/activity?view='+view,{headers:{Cookie:cookies()}})}
+  const ask=async message=>{
+    const chatId=(await post({action:'newChat'})).body.chat.id;
+    return post({action:'chat',chatId,requestId:randomUUID(),message});
+  };
+  const before=await post({action:'getOverview'}),initial=await (await activity('transactions')).json();
+  assert.ok(initial.transactions.length);
+  const empty=await ask('Найди операции контрагента Отсутствующий за 2026 год');
+  assert.equal(empty.status,200);assert.equal(empty.body.message,emptyTransactions);
+  assert.deepEqual(empty.body.actionLog,['transactions_empty']);
+  bankFailure=true;
+  const down=await ask('Найди операции контрагента Отсутствующий за 2026 год');
+  assert.equal(down.status,503);assert.equal(down.body.code,'bank_read_unavailable');
+  assert.match(down.body.error,/Истори[ияю] операций/u);assert.notEqual(down.body.error,emptyTransactions);
+  assert.deepEqual(down.body.actionLog,['transactions_unknown']);assert.doesNotMatch(down.body.error,/private/u);
+  const failedList=await activity('transactions');
+  assert.equal(failedList.status,503);assert.match((await failedList.json()).error,/Обзор/);
+  bankFailure=false;modelFailure=true;
+  const modelDown=await ask('Найди операции контрагента Отсутствующий');
+  assert.equal(modelDown.status,503);assert.equal(modelDown.body.code,'model_upstream');assert.match(modelDown.body.error,/Истори[ияю] операций/u);
+  modelFailure=false;
+  const missing=await ask('Переведи денег');
+  assert.equal(missing.status,200);assert.ok(missing.body.payeeDirectory?.payees.length);
+  assert.match(missing.body.message,/кому|получател/iu);assert.match(missing.body.message,/сумм/iu);
+  assert.ok(!missing.body.draft);assert.ok(missing.body.actionLog.includes('terms_incomplete'));
+  assert.deepEqual(bankWrites,[]);assert.deepEqual((await (await activity('pending')).json()).pending,[]);
+  assert.deepEqual((await post({action:'getOverview'})).body.accounts,before.body.accounts);
+  assert.deepEqual(await (await activity('transactions')).json(),initial);
+});
+
+test('statement filters match payer names and inclusive dates in the Minsk banking calendar',()=>{
+  const tx={payeeName:'Мастерская «Лён»',at:'2026-12-01T21:15:00Z'};
+  assert.equal(matchesTransaction(tx,{payeeName:'ЛЕН',from:'2026-12-02',to:'2026-12-02'}),true);
+  assert.equal(matchesTransaction(tx,{payeeName:'Другой'}),false);
+  assert.equal(matchesTransaction(tx,{to:'2026-12-01'}),false);
 });

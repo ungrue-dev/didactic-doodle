@@ -18,6 +18,9 @@ export function fixtureRedis(){
      if(key.startsWith('vadarod:history:') && args[0]==='EVAL' && result===1 && await command(['TTL',key])!==-1)throw Error('Archive must persist');
      return Response.json({result});
    }
+   if(key.includes(':voice:') && args[0]==='EVAL'){
+     const n=(cache.get(key)||0)+1;cache.set(key,n);return Response.json({result:n});
+   }
    if(key.startsWith('vadarod:history:')){
      const hash=cache.get(key)||new Map();
      if(args[0]==='HGET')return Response.json({result:hash.get(args[2])??null});

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 
 // An explicit run uses the deployed model and its configured OpenRouter budget.
@@ -65,6 +69,11 @@ test('Every open account has its own monthly balance, posted movements and proje
   const lastDay = Number(flow.endInclusive.slice(-2))
   const accountIds = accounts.map(account => account.id).sort()
   assert.deepEqual(flow.accounts.map(line => line.accountId).sort(), accountIds)
+  for (const plan of records) {
+    const account = accounts.find(row => row.id === plan.accountId)
+    assert.ok(account, 'Every plan must name an account available in this session')
+    assert.equal(account.currency, plan.currency)
+  }
   assert.equal(flow.zone, 'Europe/Minsk')
   for (const account of accounts) {
     const series = flow.accounts.find(line => line.accountId === account.id)
@@ -105,6 +114,66 @@ test('Every open account has its own monthly balance, posted movements and proje
     expectedUnassigned.set(p.currency, (expectedUnassigned.get(p.currency) ?? 0) + p.amountMinor)
   }
   assert.deepEqual(unassigned, expectedUnassigned)
+})
+
+test('Live assistant handles incomplete payments and an empty statement search', async t => {
+  const {accounts} = await action('getOverview')
+  const initialPending = await activity('pending'), initialLedger = await activity('transactions')
+  async function askFresh(message) {
+    const chatId = await newChat()
+    let timing = ''
+    const reply = await request('/api/chat', {action:'chat', chatId, message, requestId:randomUUID()},
+      headers => { timing = headers.get('server-timing') || '' })
+    assert.match(timing, /(?:^|,\s*)model;[^,]*desc="[1-9]\d* calls?"/u)
+    assert.ok(!reply.draft && !reply.drafts?.length, 'An incomplete request produced a payment')
+    return reply
+  }
+  await t.test('Asks for recipient and amount when neither was provided', async () => {
+    const reply = await askFresh('Переведи денег')
+    assert.match(reply.message, /сумм|сколько/iu)
+    assert.ok(reply.payeeDirectory?.payees.length)
+    assert.match(reply.message, /кому|получател|контрагент/iu)
+  })
+  await t.test('Asks to correct a negative amount', async () => {
+    const reply = await askFresh('Переведи -42 BYN с основного счёта получателю Бумага «Крапинка»')
+    assert.match(reply.message, /сумм|положительн|больше нуля/iu)
+  })
+  await t.test('Opens the directory when only the recipient is missing', async () => {
+    const reply = await askFresh('Переведи 15 BYN с основного счёта')
+    assert.ok(reply.payeeDirectory?.payees.length)
+    assert.match(reply.message, /кому|получател|контрагент/iu)
+  })
+  await t.test('Reports no operations for an empty period', async () => {
+    const reply = await askFresh('Найди операции с 2000-01-01 по 2000-01-02')
+    assert.match(reply.message, /Операции не найдены\. Уточните контрагента или измените период/u)
+  })
+  assert.deepEqual(await activity('pending'), initialPending)
+  assert.deepEqual(await activity('transactions'), initialLedger)
+  assert.deepEqual((await action('getOverview')).accounts, accounts)
+})
+
+test('OpenRouter reads a Russian phrase aloud and transcribes that audio back to Russian', async t => {
+  await action('getOverview')
+  const headers = {origin, 'content-type':'application/json',
+    cookie:[...cookies].map(([key,value]) => key + '=' + value).join('; ')}
+  const send = body => fetch(new URL('/api/voice', origin), {
+    method:'POST', redirect:'error', headers, body:JSON.stringify(body),
+  })
+  const speech = await send({action:'speak', text:'Здравствуйте. Открой список документов.'})
+  assert.equal(speech.status, 200, 'Speech synthesis failed')
+  assert.match(speech.headers.get('content-type') || '', /audio\/mpeg/iu)
+  const audio = Buffer.from(await speech.arrayBuffer())
+  assert.ok(audio.length > 200)
+  const directory = await mkdtemp(join(tmpdir(), 'vadarod-voice-'))
+  t.after(() => rm(directory, {recursive:true, force:true}))
+  const wave = join(directory, 'voice.wav')
+  const converted = spawnSync('ffmpeg', ['-nostdin', '-loglevel','error','-i','pipe:0','-ar','16000','-ac','1','-c:a','pcm_s16le', wave], {input:audio})
+  assert.ifError(converted.error)
+  assert.equal(converted.status, 0, 'Unable to convert audio to a mono 16 kHz WAV')
+  const recognition = await send({action:'transcribe', format:'wav', data:await readFile(wave, 'base64')})
+  assert.equal(recognition.status, 200, 'Speech recognition failed')
+  const {text} = await recognition.json()
+  assert.match(text, /список\s+документов/iu)
 })
 
 test('Live assistant reads the synthetic bank and preserves financial state', async t => {

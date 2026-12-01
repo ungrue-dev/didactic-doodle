@@ -55,7 +55,7 @@ export async function checkDocumentCreate({evaluate,waitFor,command,view,press,a
     await command('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
     await view('documents');
     const before=await listDocs();
-    await view('chats');await press(el('.archive-new'));
+    await view('chat');await press(el('#assistant-new-chat'));
     await press(button('#intro','Создай документ'));
     await waitFor(el(form)+' && location.hash==="#documents/new"');
     assert.deepEqual(await listDocs(),before,'starter opens the document editor without saving');
@@ -63,7 +63,7 @@ export async function checkDocumentCreate({evaluate,waitFor,command,view,press,a
     await press(button(form,'Отмена'));await waitFor(el(list)+' && !'+el(form));
     assert.deepEqual(await listDocs(),before,'cancel discarded both metadata and attachment');
 
-    await view('chats');await press(el('.archive-new'));
+    await view('chat');await press(el('#assistant-new-chat'));
     await waitFor('document.body.dataset.page==="chat" && !document.querySelector("footer form button").disabled');
     await press(el('#msg'));await command('Input.insertText',{text:createDocumentPrompt});await press(el('footer form button'));
     await press(button('#log','Открыть форму документа'));
@@ -119,9 +119,8 @@ export async function checkDocumentCreate({evaluate,waitFor,command,view,press,a
     }
     assert.deepEqual(retrieved,pdf,'bytes downloaded by Chromium after a reload match the initial file');
     assert.equal((await readDoc(created.id)).status,'pending');
-    await press(button(dialog,'Перейти к подписи'));
-    assert.equal((await readDoc(created.id)).status,'pending','review step is read-only');
-    await press(button(dialog,'Подписать в демо-среде'));
+    assert.equal(await evaluate('('+button(dialog,'Отправить')+').disabled'),true);
+    await press(button(dialog,'Подписать'));
     await waitFor(el(dialog+' .document-receipt'));
     const signed=await readDoc(created.id);
     assert.equal(signed.status,'signed');assert.equal(signed.receipt.revision,original.revision);
@@ -173,15 +172,18 @@ export async function checkDocumentCreate({evaluate,waitFor,command,view,press,a
     }
     const send='sendDocument',signSend='signAndSendDocument',cancel='cancelDocument';
     // Ordinary navigation through the review, including closing it, leaves the record intact.
-    await prepare(send,text);await press(button(dialog,'Назад'));await waitFor(choose(send));
+    assert.equal(await evaluate(choose(send)+'.disabled'),true);
+    await evaluate(choose(send)+'.click()');
+    assert.deepEqual(await decisions(),[]);
     await prepare(cancel,text);await key('Escape','Escape');await waitFor('!'+el(dialog));
     assert.deepEqual(await readDoc(text.id),text);
-    await press(button(list,plainTitle));await prepare('signDocument',text);
-    // The operator may change their mind on the signature screen and send without signing.
-    await prepare(send,text);
-    assert.match(await evaluate(el(dialog)+'.innerText'),/без подписи/);
+    await press(button(list,plainTitle));await press(button(dialog,'Подписать'));
+    await waitFor(el(dialog+' .document-stamp')+' && !'+choose(send)+'.disabled');
+    assert.deepEqual(await decisions(),['signDocument']);
+    const signedText=await readDoc(text.id);
+    await prepare(send,signedText);
     const sent=await finish(send,text.id,'sent');
-    assert.ok(!sent.receipt,'sending an unsigned document must leave it unsigned');
+    assert.deepEqual(sent.receipt,signedText.receipt);
     checkReceipt(sent.sendReceipt,text,'sentAt');assert.equal(sent.sendReceipt.recipient,'Учебный банк');
     assert.match(await evaluate(el(dialog)+'.innerText'),new RegExp(sent.sendReceipt.id));
     await closeAndRefresh(text.title,'Отправлен');

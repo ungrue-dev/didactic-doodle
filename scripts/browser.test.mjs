@@ -14,6 +14,7 @@ import {checkNewPayee} from './browser-new-payee.mjs'
 import {recipientBatchScenario} from './browser-recipient-batch.mjs'
 import {checkChatScroll} from './browser-chat-scroll.mjs'
 import {checkInsufficientFunds,insufficientFundsModel} from './browser-insufficient-funds.mjs'
+import {checkVoice} from './browser-voice.mjs'
 import {checkMarkdown,markdownRequest,markdownSample} from './browser-markdown.mjs'
 import {checkArchiveRefresh} from './browser-archive-refresh.mjs'
 import {navigation,checkSectionNavigation} from './browser-navigation.mjs'
@@ -257,7 +258,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const items=selector=>evaluate('[...document.querySelector('+JSON.stringify(selector)+').querySelectorAll(".agent-actions li")].map(li=>li.textContent)');
   const restored='location.hash==="#chat" && document.querySelectorAll("#log article").length===52'
   await waitFor(restored)
-  assert.equal(await evaluate('document.querySelector(".archive-panel")?.checkVisibility() || false'),false)
+  assert.equal(await evaluate('document.querySelector(".archive-panel").checkVisibility()'),width>800)
   await reload()
   await waitFor(restored)
   assert.equal(await evaluate('localStorage.getItem("vadarod.activeChat")'),old.id)
@@ -299,10 +300,10 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await reload();
   await waitFor('document.querySelectorAll("#log article").length===52');
   assert.deepEqual(await evaluate('[...document.querySelectorAll("#log article.mine")].map(el=>el.textContent)'),expected.filter(m=>m.role==='user').map(m=>m.text));
-  assert.equal(await evaluate('document.querySelectorAll("#log button").length'),0);
-  // Reloading the conversation restores all 52 messages in one request. The archive is a separate page.
+  assert.equal(await evaluate('document.querySelectorAll("#log button:not(.voice-speak)").length'),0);
+  // The conversation restores all 52 messages in one request, with one additional index read on desktop.
   console.log('Archive browser benchmark',kind,await evaluate('({reads:performance.getEntriesByType("resource").filter(e=>e.name.endsWith("/api/chat")).length,elapsedMs:Math.round(performance.now())})'))
-  assert.equal(await evaluate('performance.getEntriesByType("resource").filter(e=>e.name.endsWith("/api/chat")).length'),1)
+  assert.equal(await evaluate('performance.getEntriesByType("resource").filter(e=>e.name.endsWith("/api/chat")).length'),width>800?2:1)
   await command('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1})
   await openThreads()
   await waitFor('document.querySelectorAll(".archive-entry").length===20')
@@ -339,7 +340,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     document.querySelector('#msg').value='баланс';document.querySelector('form').requestSubmit();
     document.querySelector('form').requestSubmit();true`);
   await waitFor('blankActions.includes("chat") && !document.querySelector("form button").disabled');
-  assert.deepEqual(await evaluate('blankActions.filter(action=>action!=="getFloors")'),['newChat','chat']);
+  assert.deepEqual(await evaluate('blankActions.filter(action=>action!=="getFloors" && action!=="listChats")'),['newChat','chat']);
   assert.equal(await evaluate('document.querySelector("#msg").value'),'баланс');
   await evaluate(`window.slowRequests=0;window.sentSignal=null;
     window.fetch=(url,init)=>{
@@ -397,14 +398,32 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await view('pending')
   const emptyPending='document.querySelector("#activity").textContent.includes("Нет переводов на подтверждении")'
   await waitFor(emptyPending)
-  await view('receipts')
+  await view('transactions')
   await evaluate("window.pendingFetch=window.fetch;window.fetch=(url,init)=>url==='/api/activity?view=pending'?Promise.resolve(Response.json({error:'fixture'},{status:503})):pendingFetch(url,init);true")
   await view('pending')
   await waitFor('document.querySelector("#activity button")?.textContent==="Повторить"')
+  assert.ok(await evaluate('document.querySelector("#activity").textContent.includes("Обзор") && document.querySelector("#activity").textContent.includes("временно недоступен")'))
   await evaluate('window.fetch=pendingFetch;document.querySelector("#activity button").click()')
   await waitFor(emptyPending)
-  await view('receipts')
-  await waitFor('document.querySelector("#activity").textContent.includes("после подтверждения")')
+  await view('transactions')
+  await waitFor('document.querySelector("#activity li")')
+  await t.test('empty transaction filters give a recovery action and reset to bank data',async()=>{
+    const selector='#activity .transaction-filters input';
+    async function setFilter(field,value){
+      const target=JSON.stringify(selector+'[name='+field+']');
+      await evaluate('(()=>{const input=document.querySelector('+target+');input.value='+JSON.stringify(value)+';input.dispatchEvent(new Event("input",{bubbles:true}))})()');
+    }
+    const original=await evaluate('document.querySelectorAll("#activity li").length');assert.ok(original>0);
+    await setFilter('payeeName','Отсутствующий контрагент 123456789');
+    assert.equal(await evaluate('document.querySelector("#activity [role=status]").innerText'),'Операции не найдены. Уточните контрагента или измените период.');
+    assert.equal(await evaluate('document.querySelectorAll("#activity li").length'),0);
+    await setFilter('payeeName','');await setFilter('from','2099-01-01');
+    assert.equal(await evaluate('document.querySelectorAll("#activity li").length'),0);
+    await setFilter('from','');
+    assert.equal(await evaluate('document.querySelectorAll("#activity li").length'),original);
+    assert.ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
+  });
+  assert.equal(await evaluate('Boolean(document.querySelector("[data-view=receipts]"))'),false)
   await view('chat')
   if(width<=800){
     assert.notEqual(await evaluate('document.activeElement.id'),'msg','mobile navigation leaves the keyboard closed')
@@ -496,19 +515,28 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('getComputedStyle(document.querySelector("dialog[open] h2")).fontVariantNumeric'),'tabular-nums')
   assert.ok(await evaluate('[...document.querySelectorAll("dialog[open],#log aside")].every(el=>el.scrollWidth<=el.clientWidth+1)'))
   await capture('receipt')
-  await evaluate(click('Закрыть'))
+  for(const type of ['mousePressed','mouseReleased']){
+    await command('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,x:2,y:2})
+  }
+  await waitFor('!document.querySelector("dialog.operation-receipt[open]")')
   await view('pending');await waitFor(emptyPending)
-  await view('receipts')
-  await waitFor('document.querySelector("#activity li button")')
-  await evaluate('document.querySelector("#activity li button").focus()')
+  await view('transactions')
+  const postedId=await evaluate('responses['+confirmed+'].data.receipt.transaction.id')
+  const postedButton='document.querySelector('+JSON.stringify('[data-transaction-id="'+postedId+'"]')+')'
+  await waitFor(postedButton)
+  await evaluate(postedButton+'.focus()')
   async function key(key,code) {
     for(const type of ['keyDown','keyUp']) await command('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode:key==='Enter'?13:27,text:type==='keyDown'&&key==='Enter'?'\r':''})
   }
   await key('Enter','Enter')
-  await waitFor('document.querySelector("dialog[open]")')
+  await waitFor('document.querySelector("dialog.operation-receipt[open] details")')
+  const persistedReceipt=await evaluate('document.querySelector("dialog.operation-receipt").textContent')
+  const originalReceipt=await evaluate('responses['+confirmed+'].data.receipt.id')
+  assert.ok(persistedReceipt.includes(originalReceipt),'history opens the original bank receipt for this transfer')
   await key('Escape','Escape')
   await waitFor('!document.querySelector("dialog[open]")')
   assert.equal(await evaluate('document.activeElement.closest("#activity li")!==null'),true)
+  await view('pending')
   // Observe the click itself: fetching the ledger can outlast the 260ms animation.
   await evaluate(`document.addEventListener('click',function watch(event){
     const tab=event.target.closest('[data-view=transactions]');if(!tab)return;
@@ -631,10 +659,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.match(await evaluate('document.querySelector("dialog[open]").textContent'),/USD|\$/)
   await evaluate(click('Закрыть'))
   assert.equal(await balance(),first-7500+amount-1000)
-  for(const tab of ['receipts','transactions']){
-    await view(tab)
-    await waitFor('[...document.querySelectorAll("#activity li")].some(li=>li.textContent.includes("usd") && /USD|\\$/.test(li.textContent))')
-  }
+  await view('transactions')
+  await waitFor('[...document.querySelectorAll("#activity li")].some(li=>li.textContent.includes("usd") && /USD|\\$/.test(li.textContent))')
   await view('chat')
   // Drop only the first reply after the actual isolated bank commits the replacement.
   const editBatch=await chat('Два перевода с основного: получателю p0 10 BYN и получателю p1 20 BYN')
@@ -837,7 +863,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const promiseButton = name => '[...('+addedPromise+').querySelectorAll("button")].find(b=>b.textContent==='+JSON.stringify(name)+').click()';
   await waitFor(addedPromise);
   await evaluate(promiseButton('Изменить'));
-  await evaluate("document.querySelector('.promised-incoming form select').value='USD';document.querySelector('.promised-incoming form').requestSubmit()");
+  await evaluate("document.querySelector('.promised-incoming form select').value='USD';document.querySelector('.promised-incoming form select').dispatchEvent(new Event('change'));document.querySelector('.promised-incoming form').requestSubmit()");
   await waitFor('('+addedPromise+')?.textContent.match(/USD|\\$/)');
   await evaluate(promiseButton('Отменить план-поступление'));
   await waitFor('('+addedPromise+')?.textContent.includes("Отменено")');
@@ -941,10 +967,12 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     ()=>checkCounterpartyChat({evaluate,waitFor,view,press,api,command}));
   await t.test('manual promise fields accept real input and save one expected payment after reload',
     ()=>checkManualPromise({evaluate,waitFor,command,view,press,api,reload}));
-  await checkDocumentReview({evaluate,waitFor,key,view,api,motion});
+  await checkDocumentReview({evaluate,waitFor,key,view,api,motion,command});
   await t.test('created documents can be downloaded unchanged, signed, sent or withdrawn by hand',
     ()=>checkDocumentCreate({evaluate,waitFor,command,view,press,api,reload,key}));
   await checkSectionNavigation({command,evaluate,waitFor,view,press,click:clickControl,width,height});
+  await t.test('voice dictation can be cancelled or edited before sending and speaks only the answer',
+    ()=>checkVoice({evaluate,waitFor,view,press}));
   await t.test('render GFM and safe HTML text in live and reopened replies',()=>checkMarkdown({evaluate,waitFor,view,press}));
   await t.test('chat forms and composer stay reachable while scrolling a long conversation',
     ()=>checkChatScroll({command,evaluate,waitFor,view,press,width,height}));

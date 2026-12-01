@@ -179,7 +179,7 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
   }
   async function revisit(){
     await evaluate("window.previousForecast=document.querySelector('#dashboard').firstElementChild")
-    for(const route of ['chats','overview']){
+    for(const route of ['chat','overview']){
       const tab=element('[data-view="'+route+'"]')
       await evaluate(tab+'.click()')
       await waitFor(`document.body.dataset.page==='${route}'`)
@@ -254,12 +254,16 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     const content=selector=>evaluate(node(selector)+'.textContent')
     assert.equal(await content('h2'),account.name)
     assert.equal(await content('.account-currency'),currency)
-    assert.equal(await evaluate(slider+'.getAttribute("aria-label")'),'День месяца · '+account.name)
+    assert.equal(await evaluate(slider+'.getAttribute("aria-label")'),'День прогноза · '+account.name)
     checkCard(await evaluate('('+readCard+')(document)'),account,model.accounts.find(row=>row.accountId===accountId),kind==='mobile'?390:undefined)
-    for(const [selector,field] of [['.cashflow-actual','actualCloseMinor'],['.cashflow-forecast','projectedCloseMinor']]){
+    assert.equal(await evaluate(node('.cashflow-actual')+'!==null'),false)
+    assert.equal(await evaluate(element(card+' .cashflow-plot')+".querySelectorAll('rect').length"),0)
+    const displayDays=days.filter(day=>day.date>=model.today)
+    if(displayDays.length>1){
+      const selector='.cashflow-forecast',field='projectedCloseMinor'
       const {path,dashes}=await evaluate(`(()=>{const line=${node(selector)};return {path:line.getAttribute('d'),dashes:getComputedStyle(line).strokeDasharray}})()`)
       const daily=days.filter(day=>Number.isSafeInteger(day[field]))
-      assert.equal(dashes,'none')
+      assert.notEqual(dashes,'none')
       assert.doesNotMatch(path,/[HV]/u)
       const [start,...curves]=path.split(' C')
       assert.equal(curves.length,daily.length-1)
@@ -271,7 +275,7 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
         prevY=endY
       }
     }
-    if(days.some(day=>[day.actualCloseMinor,day.projectedCloseMinor].some(value=>Number.isSafeInteger(value) && value<0))){
+    if(displayDays.some(day=>day.projectedCloseMinor<0)){
       assert.match(await content('.cashflow-scale'),/[−-]/u,account.name+' negative balance scale')
     }
     const previous=await dates()
@@ -280,12 +284,8 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
       const expectedDates={...previous,[accountId]:day.date}
       assert.deepEqual(await dates(),expectedDates,account.name+' independent day '+day.date)
       const details=await evaluate(`Object.fromEntries(Array.from(${node('.cashflow-day')}.querySelectorAll('dl>div'),row=>[row.querySelector('dt').textContent,[...row.querySelectorAll('dd')].map(e=>e.textContent)]))`)
-      for(const [label,fact,forecast] of [
-        ['Поступления',day.actualIncomingMinor,day.expectedIncomingMinor],['Оплаты',day.actualOutgoingMinor,day.estimatedOutgoingMinor],
-        ['Остаток',day.actualCloseMinor,day.projectedCloseMinor],
-      ]){
-        const amounts=[...(day.actualCloseMinor===null?[]:[fact]),...(day.projectedCloseMinor===null?[]:[forecast])]
-        assert.deepEqual(details[label].map(compact),amounts.map(money),account.name+' '+day.date+' '+label)
+      for(const [label,value] of [['Поступления',day.expectedIncomingMinor],['Оплаты',day.estimatedOutgoingMinor],['Остаток',day.projectedCloseMinor]]){
+        assert.deepEqual(details[label].map(compact),[money(value)+currency],account.name+' '+day.date+' '+label)
       }
       assert(!Object.hasOwn(details,'Налог'))
       assert.equal(await evaluate(slider+'.getAttribute("aria-valuenow")'),String(index+1))
@@ -294,11 +294,11 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
       await evaluate(slider+'.focus()')
       for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:keyCode})
     }
-    await checkDay(days.findIndex(day=>day.date===model.today))
-    const last=days.length-1
+    const first=days.findIndex(day=>day.date===model.today),last=days.length-1
+    await checkDay(first)
     await key('End',35);await checkDay(last)
-    await key('ArrowLeft',37);await checkDay(last-1)
-    await key('Home',36);await checkDay(0)
+    await key('ArrowLeft',37);await checkDay(Math.max(first,last-1))
+    await key('Home',36);await checkDay(first)
     const point=await evaluate(`(()=>{const el=${node('.cashflow-plot')};el.scrollIntoView({block:'center',behavior:'instant'});const r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
     if(kind==='desktop')await command('Input.dispatchMouseEvent',{type:'mouseMoved',...point})
     else{
@@ -308,11 +308,11 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     const dayShown=(await dates())[accountId]
     const mid=days.findIndex(day=>day.date===dayShown)
     await checkDay(mid)
-    assert.ok(Math.abs(mid-last/2)<=0.5)
+    assert.ok(Math.abs(mid-(first+last)/2)<=0.5)
     if(i===1){
       await key('End',35);await checkDay(last)
     }else if(i===2){
-      await key('Home',36);await checkDay(0)
+      await key('Home',36);await checkDay(first)
     }
     let projected=currentBalanceMinor
     for(const day of days.filter(row=>row.date>=model.today)){

@@ -51,7 +51,7 @@ const chartDayPattern=new RegExp(String.raw`^(?:(?:а|теперь|тогда|л
 export const chartDateReply=message=>chartDayPattern.test(message.trim().replace(/[!?.]+$/u,'').replace(/\s+/gu,' ').trim());
 async function chart(args,text,raw,bankGet,previous){
   const flow=await bankGet('monthly-cashflow');
-  const range='Доступный период графика с '+flow.start+' по '+flow.endInclusive+'.';
+  const range='Доступный период графика с '+flow.today+' по '+flow.endInclusive+'.';
   const units=new Set();
   for(const match of text.matchAll(/(?:^|\s)(byn|usd|рубл[а-я]*|доллар[а-я]*)(?=\s|$)/gu))
     units.add(/^(?:usd|доллар)/u.test(match[1])?'USD':'BYN');
@@ -76,7 +76,7 @@ async function chart(args,text,raw,bankGet,previous){
   if(Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0,10)!==date){
     return generic('clarify','Календарной даты '+date+' не существует. '+range);
   }
-  if(date<flow.start || date>flow.endInclusive)return generic('not_found',range);
+  if(date<flow.today || date>flow.endInclusive)return generic('not_found',range);
   if(!Array.isArray(flow.accounts))return generic('not_found','account_forecast_unavailable');
   if(previous && !flow.accounts.some(a=>a.accountId===previous.accountId && a.currency===previous.currency))return generic('not_found','account_unavailable');
   const named=flow.accounts.filter(account=>previous?account.accountId===previous.accountId:namedAccount(account,text));
@@ -148,7 +148,7 @@ async function resolveChoice(args,text,bankGet,prior){
     const selected=id?candidates.find(account=>account.accountId===id):candidates.find(account=>namedAccount(account,reply));
     if(!selected || (args.accountId && args.accountId!==selected.accountId))return generic('clarify','choose_from_previous_accounts');
     if((args.currency && args.currency!==selected.currency) || (args.date && relative(args.date,flow)!==prior.date))return generic('clarify','chart_terms_conflict');
-    if(!selected.days.some(row=>row.date===prior.date))return generic('not_found','outside_month');
+    if(prior.date<flow.today || !selected.days.some(row=>row.date===prior.date))return generic('not_found','outside_month');
     return review({kind:'cashflow',label:labels.cashflow,date:prior.date,currency:selected.currency,accountId:selected.accountId,accountName:selected.accountName});
   }
   if(!id && rank<0 && args.kind==='document'){

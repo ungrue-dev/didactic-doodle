@@ -15,7 +15,7 @@ const accounts=[{id:'main',currency:'BYN',status:'open'},{id:'reserve',currency:
   {id:'usd',currency:'USD',status:'open'},{id:'archive',currency:'BYN',status:'closed'}];
 const terms={payer:'Картон',amountMinor:2500,currency:'BYN',date:'2026-12-17'};
 
-test('stored promises maintain explicit, cleared, and legacy account assignments',()=>{
+test('stored promises preserve explicit assignments and default new or older missing accounts by currency',()=>{
   const state=fixtures(42,now),seed=Object.values(state.promises);
   assert.deepEqual(new Set(seed.filter(r=>r.status==='open').map(r=>r.accountId)),new Set(['main','reserve','usd']));
   const route=(id,action,body)=>promiseRoute(state,'POST',id,action,body,now,accounts);
@@ -30,15 +30,15 @@ test('stored promises maintain explicit, cleared, and legacy account assignments
     assert.throws(()=>route(id,'edit',{...terms,currency,accountId,version:record.version}),e=>e.status===400);
     assert.equal(record.accountId,'reserve');
   }
-  assert.throws(()=>route(id,'edit',{...terms,currency:'USD',version:record.version}),e=>e.status===400);
-  route(id,'edit',{...terms,currency:'USD',accountId:null,version:record.version});assert.equal(record.accountId,null);
+  route(id,'edit',{...terms,currency:'USD',version:record.version});assert.equal(record.accountId,'usd');
+  route(id,'edit',{...terms,currency:'USD',accountId:null,version:record.version});assert.equal(record.accountId,'usd');
   delete record.accountId; // Stored by a previous release.
   route(id,'edit',{...terms,currency:'USD',version:record.version});
-  assert(!Object.hasOwn(record,'accountId'));
+  assert.equal(record.accountId,'usd');
   route(id,'edit',{...terms,currency:'USD',accountId:'usd',version:record.version});
   assert.equal(record.accountId,'usd');
-  const unassigned=route(null,null,{...terms,requestId:randomUUID()}).result.id;
-  assert.equal(state.promises[unassigned].accountId,null);
+  const standard=route(null,null,{...terms,requestId:randomUUID()}).result.id;
+  assert.equal(state.promises[standard].accountId,'main');
 });
 
 test('model receipt account follows the user’s actual destination and subsequent corrections',()=>{
@@ -189,7 +189,8 @@ for(const mode of ['on','off','failure','wrong']){
     const timing=mode==='off'?'skipped':mode==='failure'?'degraded':'ok intent='+(mode==='wrong'?'payment_create':'promise_create');
     for(const reply of [first,response])assert.ok(reply.timing?.includes('desc="'+timing+'"'),reply.timing);
     const card=response.promiseReview;
-    assert.deepEqual(card?.terms,{...completedTerms,date:'2026-12-12'});
+    assert.deepEqual(card?.terms,{...completedTerms,date:'2026-12-12',accountId:'main'});
+    assert.equal(card.accountName,'Основной');
     assert.deepEqual((await action('listPromises')).records,opening.records);
     assert.deepEqual(writes,[]);
     const receipt=await action('acceptPromise',{ticket:card.ticket});
@@ -199,14 +200,16 @@ for(const mode of ['on','off','failure','wrong']){
     const final=await action('listPromises');
     assert.equal(final.records.length,opening.records.length+1);
     const record=final.records.find(row=>row.id===receipt.id);
-    assert.equal(record.payer,payerAnswer);assert.equal(record.status,'open');assert.equal(record.accountId,null);
+    assert.equal(record.payer,payerAnswer);assert.equal(record.status,'open');assert.equal(record.accountId,'main');
     assert.equal(record.dueDate,'2026-12-12');assert.equal(record.amountMinor,10000);assert.equal(record.currency,'BYN');
     for(const period of final.periods){
       const original=opening.periods.find(p=>p.kind===period.kind);
-      const unassigned=p=>p.unassigned.find(row=>row.currency==='BYN')?.promisedMinor??0;
       const delta=period.kind==='month'?10000:0;
-      assert.equal(unassigned(period)-unassigned(original),delta);
-      assert.deepEqual(period.accounts,original.accounts);
+      assert.deepEqual(period.unassigned,[]);
+      for(const row of period.accounts){
+        const before=original.accounts.find(a=>a.accountId===row.accountId);
+        assert.equal(row.promisedMinor-before.promisedMinor,row.accountId==='main'?delta:0);
+      }
       assert.equal(period.currencies.find(r=>r.currency==='BYN').promisedMinor-original.currencies.find(r=>r.currency==='BYN').promisedMinor,delta);
     }
     assert.deepEqual((await action('getOverview')).accounts,originalBalance);
@@ -332,7 +335,7 @@ test('payer list follows the current promise question and preserves its amount a
   const other=(await action('newChat')).chat.id;
   await action('chat',{message:selection,chatId:other,payerQuestionId:list.payerDirectory.questionId},409);
   const review=await ask(selection,{payerQuestionId:restored.payerDirectory.questionId});
-  assert.deepEqual(review.promiseReview?.terms,{payer,amountMinor:10000,date:'2026-12-20',currency:'BYN'});
+  assert.deepEqual(review.promiseReview?.terms,{payer,amountMinor:10000,date:'2026-12-20',currency:'BYN',accountId:'main'});
   assert.ok(!review.payerDirectory);
   assert.deepEqual(writes,initialWrites);
   assert.deepEqual((await action('listPromises')).records,original.records);
@@ -372,7 +375,7 @@ test('empty model narration keeps the current bank payer question and the result
   const review=await ask(selection,{payerQuestionId:current.payerDirectory.questionId});
   assert.equal(review.source,'system');assert.equal(review.code,'promise_review_status');
   assert.ok(review.promiseReview.ticket && review.actionLog.includes('promise_preview'));
-  assert.deepEqual(review.promiseReview.terms,{payer,amountMinor:10000,date:'2026-12-12',currency:'BYN'});
+  assert.deepEqual(review.promiseReview.terms,{payer,amountMinor:10000,date:'2026-12-12',currency:'BYN',accountId:'main'});
   assert.match(review.error,/Записать план-поступление/u);
   assert.equal(review.payerDirectory,undefined);
   const correction=await ask('Нет, не 12 декабря, а 19 декабря');
@@ -411,7 +414,7 @@ test('misclassified incoming typos, negative money and invented save claims stay
   assert.ok(modelCalls.every(input=>input.tool_choice==='none' && input.tools===undefined));
   const result=await ask(second,corrected);
   assert.equal(result.code,'promise_review_status');
-  assert.deepEqual(result.promiseReview.terms,{payer:'Ромашка',amountMinor:12000,currency:'BYN',date:'2026-12-12'});
+  assert.deepEqual(result.promiseReview.terms,{payer:'Ромашка',amountMinor:12000,currency:'BYN',date:'2026-12-12',accountId:'main'});
   assert.match(result.error,/Записать план-поступление/iu);
   assert.doesNotMatch(result.error,/обещание добавлено|запись готова|создал/iu);
   assert.ok(result.actionLog.includes('promise_preview'));
@@ -460,7 +463,7 @@ test('starting in chat offers bank payers immediately and keeps the selected nam
   const amount=await ask(firstChat,'120 BYN');
   assert.equal(amount.payerDirectory,undefined);assert.equal(amount.promiseReview,undefined);
   const complete=await ask(firstChat,'12 декабря');
-  assert.deepEqual(complete.promiseReview?.terms,{payer:name,amountMinor:12000,currency:'BYN',date:'2026-12-12'});
+  assert.deepEqual(complete.promiseReview?.terms,{payer:name,amountMinor:12000,currency:'BYN',date:'2026-12-12',accountId:'main'});
   const read=await ask(firstChat,'покажи обещания');
   assert.ok(read.actionLog.includes('promises_read'));assert.equal(read.payerDirectory,undefined);
   assert.equal(read.promiseReview,undefined);
@@ -516,7 +519,7 @@ test('chat counterparty requests prepare a human form and only its explicit save
   const selected='Плательщик: '+name;
   await action('chat',{chatId:other,message:selected,requestId:randomUUID(),payerQuestionId:offered.counterpartyForm.questionId},409);
   const result=await ask(chat,selected,{payerQuestionId:offered.counterpartyForm.questionId});
-  assert.deepEqual(result.promiseReview?.terms,{payer:name,date:'2026-12-20',amountMinor:10000,currency:'BYN'});
+  assert.deepEqual(result.promiseReview?.terms,{payer:name,date:'2026-12-20',amountMinor:10000,currency:'BYN',accountId:'main'});
   assert.deepEqual((await action('listPromises')).records,original);
   assert.deepEqual(writes,['/v1/promise-payers']);
   for(const text of ['Создай контрагента',company,'Добавь нового контрагента '+company,'не добавляй нового контрагента '+company,'не надо',selected])
@@ -557,7 +560,7 @@ test('false promise confirmations preserve the actionable counterparty form and 
   assert.deepEqual((await action('listPromises')).records,original);
   const saved=await action('createCounterparty',{name:company,requestId:randomUUID(),confirmed:true});
   const review=await ask('Плательщик: '+saved.counterparty.name,{payerQuestionId:offered.counterpartyForm.questionId});
-  assert.deepEqual(review.promiseReview?.terms,{payer:company,date:'2026-12-12',amountMinor:10000,currency:'BYN'});
+  assert.deepEqual(review.promiseReview?.terms,{payer:company,date:'2026-12-12',amountMinor:10000,currency:'BYN',accountId:'main'});
   assert.deepEqual(writes,['/v1/promise-payers']);assert.deepEqual((await action('listPromises')).records,original);
 });
 

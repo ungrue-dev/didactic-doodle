@@ -1,8 +1,8 @@
 const icons = {
   overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
-  chat:'M3 4h18v13H9l-5 4v-4H3z', chats:'M3 4h15v11H8l-4 3v-3H3z M9 19h8l4 3V9',
+  chat:'M3 4h18v13H9l-5 4v-4H3z',
   pending:'M12 3a9 9 0 1 0 .1 0 M12 7v5l3 2', promises:'M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4',
-  receipts:'M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6', transactions:'M3 7h17l-4-4 M20 17H4l4 4',
+  transactions:'M3 7h17l-4-4 M20 17H4l4 4',
   documents:'M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8 M8 17h6', more:'M5 12h.2 M12 12h.2 M19 12h.2',
 };
 
@@ -19,7 +19,7 @@ function addIcon(button, path) {
 export function installNavigation() {
   const nav = document.querySelector('nav[aria-label="Разделы"]');
   const tabs = [...nav.querySelectorAll('[data-view]')];
-  const secondary = tabs.filter(button => !['overview', 'chat', 'chats'].includes(button.dataset.view));
+  const secondary = tabs.filter(button => !['overview', 'chat'].includes(button.dataset.view));
   const rail = document.querySelector('.wide-rail');
   const more = document.querySelector('#more-sections');
   const sheet = document.querySelector('#section-sheet');
@@ -95,10 +95,13 @@ export function installNavigation() {
 
   // Safari can keep the layout viewport taller than the screen above the IME.
   const viewport = window.visualViewport;
-  let restingHeight = window.innerHeight;
+  let restingHeight = window.innerHeight, restingWidth = window.innerWidth;
   function keyboardLayout() {
     const editing = document.activeElement?.matches('input:not([type=button]),textarea,[contenteditable=true]');
-    if (!editing) restingHeight = window.innerHeight;
+    if (!editing || window.innerWidth !== restingWidth) {
+      restingWidth = window.innerWidth;
+      restingHeight = window.innerHeight;
+    }
     const keyboard = compact.matches && editing && viewport && viewport.scale === 1 &&
       Math.max(restingHeight, window.innerHeight) - viewport.height > 120;
     document.body.classList.toggle('screen-keyboard', Boolean(keyboard));

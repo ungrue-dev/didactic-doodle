@@ -28,7 +28,10 @@ test('SQLite HTTP promise reconciliation and exact incoming totals',async t=>{
     const opening=await api('promises')
     const tx=opening.incoming.find(tx=>tx.currency==='BYN'&&tx.at.slice(0,10)===opening.today)
     assert.ok(tx,'seeded incoming transaction today')
-    const terms={payer:'Плательщик',date:'сегодня',currency:tx.currency,amountMinor:tx.amountMinor}
+    const booked=ledger.transactions.filter(row=>row.accountId===tx.accountId && row.direction==='incoming' &&
+      new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Minsk'}).format(new Date(row.at))===opening.today);
+    assert.equal(opening.receivedToday[tx.accountId],booked.reduce((n,row)=>n+row.amountMinor,0));
+    const terms={payer:'Плательщик',date:'сегодня',currency:tx.currency,amountMinor:tx.amountMinor,accountId:tx.accountId}
     const request={requestId:randomUUID(),...terms}
     for(const patch of [{date:'2026-02-30'},{currency:'EUR'},{amountMinor:-1}]){
       await api('promises',{...request,...patch},400)
@@ -54,6 +57,7 @@ test('SQLite HTTP promise reconciliation and exact incoming totals',async t=>{
         totalMinor:original.totalMinor+tx.amountMinor}
       assert.deepEqual(line(pending,period,'BYN'),expected)
     }
+    assert.deepEqual(final.receivedToday,opening.receivedToday)
     assert.deepEqual(final.periods,opening.periods)
     assert.deepEqual(await api('transactions'),ledger)
     assert.deepEqual(await api('accounts'),openingAccounts)

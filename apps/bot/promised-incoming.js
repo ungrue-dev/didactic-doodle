@@ -32,7 +32,7 @@ export function promiseRead(snapshot,kind){
           received:money(c.actualMinor,c.currency),promised:money(c.promisedMinor,c.currency),expectedTotal:money(c.totalMinor,c.currency)})),
         unassigned:(p.unassigned??[]).map(c=>({currency:c.currency,promised:money(c.promisedMinor,c.currency)}))
       })),
-      assumption:'Прогноз поступлений по каждому счёту предполагает своевременную оплату открытых план-поступлений. Не распределённые по счетам суммы показаны отдельно. Просроченные, отменённые и сверенные план-поступления исключены.'};
+      assumption:'Прогноз поступлений по каждому счёту предполагает своевременную оплату открытых план-поступлений. Просроченные, отменённые и сверенные план-поступления исключены.'};
   }
   return {today:snapshot.today,timezone:snapshot.zone,records:snapshot.records.map(r=>({
     payer:r.payer,amount:money(r.amountMinor,r.currency),dueDate:r.dueDate,status:r.status,accountId:r.accountId??null

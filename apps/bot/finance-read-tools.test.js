@@ -50,10 +50,10 @@ test('per-date facts preserve bank actuals, closing forecast and each currency',
   assert.equal(result.today,'2026-07-22');
   assert.deepEqual(result.accounts.map(a=>[a.accountId,a.accountName,a.currency,a.currentBalance]),
     [['main','Основной','BYN','13.23'],['reserve','Резервный','BYN','0.00']]);
-  assert.deepEqual(result.unassigned,[{currency:'BYN',days:[{date:'2026-07-22',expectedIncoming:'1.27'}]}]);
+  assert.deepEqual(result.unassigned,[]);
   const row=Object.fromEntries(result.columns.map((key,i)=>[key,result.accounts[0].days[0][i]]));
   assert.deepEqual(row,{date:'2026-07-22',actualIncoming:'0.00',actualOutgoing:'0.00',actualClose:'13.23',
-    expectedIncoming:'0.00',estimatedOutgoing:'0.00',projectedClose:'13.23'});
+    expectedIncoming:'1.27',estimatedOutgoing:'0.00',projectedClose:'14.50'});
   assert.deepEqual(calls,[['monthly-cashflow']]);
 });
 
@@ -111,8 +111,8 @@ test('a specific account scopes the monthly tool, the unassigned bucket and week
   const periods=promiseRead(promiseSnapshot(state,now,accounts),'incomeForecast').periods;
   for(const period of periods){
     assert.equal(period.accounts.find(a=>a.accountId==='reserve').promised,'2.50 BYN');
-    assert.equal(period.accounts.find(a=>a.accountId==='main').promised,'0.00 BYN');
-    assert.deepEqual(period.unassigned,[{currency:'BYN',promised:'1.27 BYN'}]);
+    assert.equal(period.accounts.find(a=>a.accountId==='main').promised,'1.27 BYN');
+    assert.deepEqual(period.unassigned,[]);
     assert.equal('currencies' in period,false);
   }
 });

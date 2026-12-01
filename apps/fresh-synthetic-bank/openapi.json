@@ -594,7 +594,7 @@
     "/v1/monthly-cashflow": {
       "get": {
         "summary": "Read actual and projected daily cash flow per open account for the current Minsk month",
-        "description": "Amounts are minor units. Each account includes its own posted transactions, estimated expenses and assigned planned inflows. Unassigned planned inflows are reported by currency and date; compatibility currency projections include them once.",
+        "description": "Amounts are minor units. Each account includes its own posted transactions, estimated expenses and assigned planned inflows. Planned inflows with no prior assignment use the main open account of their currency or its first open account.",
         "responses": {
           "200": {
             "description": "Every local calendar day, including today in both the actual and projected series.",
@@ -1015,7 +1015,7 @@
     "/v1/promises": {
       "get": {
         "summary": "Read planned inflows and calendar week/month income totals from this session",
-        "description": "Per-account totals include posted income and outstanding assigned planned inflows. Unallocated planned inflows are shown separately. Legacy currency totals include unallocated planned inflows.",
+        "description": "Per-account totals include posted income and outstanding assigned planned inflows. Legacy currency totals sum the assigned accounts. receivedToday contains all posted income on the current Minsk date, by account ID.",
         "responses": {
           "200": {
             "description": "Per-account cash receipts in minor units; both period endpoints are inclusive.",
@@ -1026,6 +1026,7 @@
                   "required": [
                     "today",
                     "zone",
+                    "receivedToday",
                     "records",
                     "periods",
                     "incoming"
@@ -1037,6 +1038,12 @@
                     },
                     "zone": {
                       "const": "Europe/Minsk"
+                    },
+                    "receivedToday": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
                     },
                     "records": {
                       "type": "array",
@@ -1246,7 +1253,7 @@
         }
       },
       "post": {
-        "summary": "Register a planned inflow with optional account assignment",
+        "summary": "Register a planned inflow on a compatible open account",
         "requestBody": {
           "required": true,
           "content": {
@@ -1290,7 +1297,7 @@
                       "usd",
                       null
                     ],
-                    "description": "Target open account in the planned inflow currency. Null explicitly leaves the inflow unassigned."
+                    "description": "Target open account in the planned inflow currency. When omitted or null, the bank chooses the main account in the currency or the first open account in it."
                   },
                   "requestId": {
                     "type": "string",
@@ -1319,7 +1326,7 @@
     },
     "/v1/promise-reviews": {
       "get": {
-        "summary": "Resolve a proposed due date to a fixed Minsk calendar date without saving a record",
+        "summary": "Resolve the Minsk calendar date and destination account for a planned inflow",
         "parameters": [
           {
             "name": "date",
@@ -1328,11 +1335,25 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "currency",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "accountId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "ISO date or null when invalid"
+            "description": "ISO date or null when invalid. With currency, also returns the resolved account (id/name), or null when unavailable."
           }
         }
       }
@@ -1408,7 +1429,7 @@
                           "usd",
                           null
                         ],
-                        "description": "Target open account in the planned inflow currency. Null explicitly leaves the inflow unassigned."
+                        "description": "Target open account in the planned inflow currency. When omitted or null, the bank chooses the main account in the currency or the first open account in it."
                       }
                     }
                   },
@@ -1517,7 +1538,7 @@
                           "usd",
                           null
                         ],
-                        "description": "Target open account in the planned inflow currency. Null explicitly leaves the inflow unassigned."
+                        "description": "Target open account in the planned inflow currency. When omitted or null, the bank chooses the main account in the currency or the first open account in it."
                       }
                     }
                   },
@@ -1557,7 +1578,7 @@
     },
     "/v1/promises/{id}/edit": {
       "post": {
-        "summary": "Edit terms; omitted accountId preserves the previous assignment",
+        "summary": "Edit terms; omitting accountId preserves the account in the same currency or selects a compatible account in the new currency",
         "requestBody": {
           "required": true,
           "content": {
@@ -1601,7 +1622,7 @@
                       "usd",
                       null
                     ],
-                    "description": "Target open account in the planned inflow currency. Null explicitly leaves the inflow unassigned."
+                    "description": "Target open account in the planned inflow currency. When omitted or null, the bank chooses the main account in the currency or the first open account in it."
                   },
                   "version": {
                     "type": "integer"
@@ -1666,7 +1687,7 @@
                       "usd",
                       null
                     ],
-                    "description": "Target open account in the planned inflow currency. Null explicitly leaves the inflow unassigned."
+                    "description": "Target open account in the planned inflow currency. When omitted or null, the bank chooses the main account in the currency or the first open account in it."
                   }
                 }
               }
@@ -2247,7 +2268,7 @@
     },
     "/v1/documents/{id}/send": {
       "post": {
-        "summary": "Send the document to the demo bank queue",
+        "summary": "Send the signed revision to the demo bank queue",
         "description": "Requires the proposal bearer and a human HMAC approval for send-document:{id}:{revision}:{expectedStatus}. The displayed status and revision must still match. Replaying a successful request with its original key and valid approval returns the current document.",
         "parameters": [
           {
@@ -2286,7 +2307,6 @@
                   "expectedStatus": {
                     "type": "string",
                     "enum": [
-                      "pending",
                       "signed"
                     ]
                   },

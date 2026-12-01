@@ -171,7 +171,7 @@ export function installDashboard(post) {
         continue;
       }
       const requested=chartRequest && account.id===review.accountId &&
-        (!review.currency || account.currency===review.currency) && series.days.some(day=>day.date===review.date);
+        (!review.currency || account.currency===review.currency) && series.days.some(day=>day.date===review.date && Number.isSafeInteger(day.projectedCloseMinor));
       const date=requested?review.date:selectedDays.get(account.id);
       const pickDay=renderCashflow(projectionPanel,{...series,accountName:account.name},flow.today,date,day=>selectedDays.set(account.id,day));
       dayPickers.set(hero,pickDay);
@@ -182,24 +182,6 @@ export function installDashboard(post) {
     if(chartRequest && !selectedChart){
       const note=node(root,'p',review.accountId?'Запрошенный график или дата больше недоступны.':'Для перехода на график укажите счёт в чате.','forecast-status');
       note.setAttribute('role','status');note.tabIndex=-1;note.focus();
-    }
-    const unassigned=flow?.unassigned?.filter(row=>Number.isSafeInteger(row.expectedIncomingMinor) && row.expectedIncomingMinor>0)||[];
-    if(unassigned.length){
-      const box=node(root,'section',undefined,'unassigned-promises');
-      node(box,'h2','План-поступления без счёта');
-      const values=node(box,'div',undefined,'unassigned-values');
-      for(const row of unassigned){
-        const amount=node(values,'strong',money(row.expectedIncomingMinor)+' '+row.currency,'unassigned-amount');
-        amount.dataset.currency=row.currency;
-      }
-      node(box,'p','До конца месяца. Выберите счёт в разделе «План-поступления», чтобы включить эти поступления в его прогноз.');
-      const dates=unassigned.flatMap(row=>(row.days||[]).map(day=>({...day,currency:row.currency}))).sort((a,b)=>a.date.localeCompare(b.date));
-      if(dates.length){
-        const details=node(box,'details');node(details,'summary','По датам');
-        const list=node(details,'ul');
-        for(const day of dates)node(list,'li',dateLabel(day.date)+' · '+money(day.expectedIncomingMinor)+' '+day.currency);
-      }
-      node(box,'button','Открыть план-поступления').onclick=()=>document.querySelector('[data-view=promises]').click();
     }
     const panel=node(root,'section',undefined,'ledger-preview'),top=node(panel,'div',undefined,'dashboard-head');
     node(top,'h2','Последние операции');
@@ -227,7 +209,7 @@ export function installDashboard(post) {
     catch(error){
       if(own!==version)return;
       root.replaceChildren();
-      const p=node(root,'p','Не удалось загрузить данные банка.');p.setAttribute('role','status');
+      const p=node(root,'p','Не удалось загрузить данные банка. Откройте «Историю операций» или обновите обзор позже.');p.setAttribute('role','status');
       node(root,'button','Повторить').onclick=refresh;
     }
   }

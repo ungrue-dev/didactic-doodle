@@ -7,6 +7,6 @@ export const accountCatalog = [
 
 export function resolvePromiseAccount(promise, accounts) {
   const eligible = accounts.filter(account => account.status === 'open' && account.currency === promise.currency)
-  if (Object.hasOwn(promise, 'accountId')) return eligible.find(account => account.id === promise.accountId)?.id ?? null
-  return eligible.length === 1 ? eligible[0].id : null
+  if (promise.accountId != null) return eligible.find(account => account.id === promise.accountId)?.id ?? null
+  return (eligible.find(account => account.id === 'main') ?? eligible[0])?.id ?? null
 }

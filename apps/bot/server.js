@@ -1,16 +1,19 @@
+import voice from './api/voice.js';
 import embed from './api/embed.js';
 import {securityPolicy} from './embed-policy.js';
 import activity from './api/activity.js';
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import handler from './api/chat.js';
-export function app(api=handler,readActivity=activity){return http.createServer(async(req,res)=>{
+export function app(api=handler,readActivity=activity,speech=voice){return http.createServer(async(req,res)=>{
  const path = req.url.split('?')[0];
  if(['/embed','/embed/'].includes(path))return embed(req,res);
  res.setHeader('Content-Security-Policy',securityPolicy());
+ if(path==='/api/voice')return speech(req,res);
  if(req.url==='/api/chat')return api(req,res);
  if(req.url.split('?')[0]==='/api/activity')return readActivity(req,res);
  const pages={
+   '/voice.js':['voice.js','text/javascript'], '/voice.css':['voice.css','text/css'],
    '/navigation.css':['navigation.css','text/css'], '/navigation.js':['navigation.js','text/javascript'],
    '/workspace-review-labels.js':['workspace-review-labels.js','text/javascript'],
    '/workspace-review.js':['workspace-review.js','text/javascript'],
@@ -24,9 +27,10 @@ export function app(api=handler,readActivity=activity){return http.createServer(
    '/fonts/onest-latin.woff2':['fonts/onest-latin.woff2','font/woff2'],
    '/fonts/OFL.txt':['fonts/OFL.txt','text/plain'],
    '/action-log.js':['action-log.js','text/javascript'],'/action-log.css':['action-log.css','text/css'],
-   '/documents.js':['documents.js','text/javascript'],
+   '/dialog.js':['dialog.js','text/javascript'], '/documents.js':['documents.js','text/javascript'],
    '/counterparty-identity.js':['counterparty-identity.js','text/javascript'],
    '/payer-directory.js':['payer-directory.js','text/javascript'],
+   '/transaction-search.js':['transaction-search.js','text/javascript'],
    '/balance-floor.js':['balance-floor.js','text/javascript'],
    '/promises.js':['promises.js','text/javascript'], '/views.js':['views.js','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
  const page=Object.hasOwn(pages,req.url)&&pages[req.url];if(!page){res.writeHead(404).end();return}
