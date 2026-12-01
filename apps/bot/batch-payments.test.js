@@ -41,7 +41,8 @@ test('batch proposals preserve source order and independent human decisions acro
       }
       return Response.json({choices:[{message:{content:toolResult.validation?'Уточните данные строки '+toolResult.item+'.':'Проверьте каждый черновик.'}}]});
     }
-    const call={id:'batch',type:'function',function:{name:'proposeBatch',arguments:JSON.stringify({items:proposed})}};
+    const items=forceDirectory && wrongSummary?proposed.map((item,index)=>index?item:{...item,payeeId:proposed[1].payeeId,amountMinor:100}):proposed;
+    const call={id:'batch',type:'function',function:{name:'proposeBatch',arguments:JSON.stringify({items})}};
     return Response.json({choices:[{message:{tool_calls:[call]}}]});
   };
   const demo=await start(0,{model,seed:()=>42});

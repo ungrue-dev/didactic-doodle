@@ -3,6 +3,8 @@ import {unsupportedActionClaim} from './action-narration.js';
 
 // Explanations of verified tool outcomes, never instructions to execute a transfer.
 const textChecks = {
+  ambiguous_amount: ['В поручении указаны две возможные суммы.', 'Укажите одну сумму перевода.'],
+  nonpositive_amount: ['Сумма перевода должна быть больше нуля.', 'Укажите сумму больше нуля.'],
   quote_not_unique: ['Не получилось однозначно сопоставить строки поручения с текстом сообщения.', 'Уточните, какие получатель, сумма и счёт относятся к каждой спорной строке.'],
   overlapping_quotes: ['У двух строк поручения пересекаются фрагменты текста.', 'Разделите условия этих переводов на отдельные строки.'],
   unaccounted_batch_text: ['Часть поручения не удалось отнести к конкретному переводу.', 'Укажите отдельно условия каждого перевода.'],
@@ -22,8 +24,9 @@ const fieldList=new Intl.ListFormat('ru',{type:'conjunction'});
 export function localPaymentIssue(result) {
   const [detail,next]=textChecks[aliases[result.validation]||result.validation] || ['Не удалось проверить условия поручения.', 'Уточните условия перевода.'];
   const fields=result.missingFields;
+  const amountOnly=fields?.length===1 && fields[0]==='сумма' && ['ambiguous_amount','nonpositive_amount'].includes(result.validation);
   return {stage:'проверка условий',draftRequestSent:false,detail:result.funds?fundsDescription(result.funds):detail,...(result.funds?{funds:result.funds}:{}),
-    next:fields?.length?'Укажите '+fieldList.format(fields.map(field=>accusativeFieldNames[field]??field))+'.':result.funds?'Укажите меньшую сумму или другой счёт списания.':next,...(fields?.length?{missingFields:fields}:{}),...(Number.isInteger(result.item)?{row:result.item}:{})};
+    next:amountOnly?next:fields?.length?'Укажите '+fieldList.format(fields.map(field=>accusativeFieldNames[field]??field))+'.':result.funds?'Укажите меньшую сумму или другой счёт списания.':next,...(fields?.length?{missingFields:fields}:{}),...(Number.isInteger(result.item)?{row:result.item}:{})};
 }
 
 const draftStates = {

@@ -92,6 +92,9 @@ test('chat reports unreconciled rows, explicit rejection, lost write responses a
   assert.match(lost.error,/Строка 1.+ожидает/);assert.match(lost.error,/Строка 2.+не удалось проверить/iu);
   assert.deepEqual(seen.rows.map(r=>r.state),['pending','unknown']);
   assert.deepEqual(modelWrites,['/v1/drafts','/v1/drafts']);assert.equal((await pending()).length,2);
+  const ready=await ask('narration_unavailable');
+  assert.equal(ready.source,'bank');assert.equal(ready.error,undefined);assert.match(ready.message,/подтвердите каждый перевод отдельно/iu);
+  assert.equal(ready.drafts.length,2);assert.equal((await pending()).length,2);
   const rejected=await ask('reject');
   assert.equal(rejected.draft.status,'pending');assert.match(rejected.error,/отклонил запрос/);
   assert.doesNotMatch(rejected.error,/undocumented|дубликат|недостаточно средств|платёж проведён/iu);assert.equal((await pending()).length,1);
@@ -217,5 +220,38 @@ test('one transfer group cannot silently exceed the shared account balance',asyn
   assert.equal(result.draft.payeeId,'p0');assert.equal(result.draft.amountMinor,half);assert.equal(result.drafts,undefined);
   assert.deepEqual(result.fundsRows,[{row:2,funds:{accountId:'reserve',accountName:account.name,currency:'BYN',
     balanceMinor:account.balanceMinor,amountMinor:2*half,feeMinor:0,totalMinor:2*half,shortfallMinor:2*half-account.balanceMinor,paymentCount:2}}]);
+  assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
+});
+
+test('correcting zero, negative and ambiguous amounts preserves the verified source and payee across turns',async t=>{
+  const checked=[];
+  const demo=await start(0,{seed:()=>42,model:(_url,options)=>{
+    const call=JSON.parse(options.body),name=call.tool_choice?.function?.name;
+    const evidence=call.messages.findLast(m=>m.role==='tool');
+    const result=evidence?JSON.parse(evidence.content):{};
+    let message;
+    if(name==='collect')message={tool_calls:[{id:'p',type:'function',function:{name:'collect',arguments:'{"mode":"update"}'}}]};
+    else if(result.missingFields){checked.push(result);message={content:'Какую сумму перевести?'}}
+    else message={content:'Проверьте карточку перевода.'};
+    return Response.json({choices:[{message}]});
+  }});t.after(demo.close);
+  const jar=new Map();
+  async function post(data){
+    const headers={Cookie:[...jar.values()].join('; '),Origin:demo.url,'Content-Type':'application/json'};
+    const reply=await fetch(demo.url+'/api/chat',{headers,method:'POST',body:JSON.stringify(data)});
+    for(const entry of reply.headers.getSetCookie()){const pair=entry.split(';')[0];jar.set(pair.split('=')[0],pair)}
+    const value=await reply.json();assert.equal(reply.status,200,JSON.stringify(value));return value;
+  }
+  const before=await post({action:'getOverview'});
+  for(const amount of ['0','-42','40 или 80','40 BYN либо 80']){
+    const chatId=(await post({action:'newChat'})).chat.id;
+    const ask=message=>post({action:'chat',chatId,requestId:randomUUID(),message});
+    const invalid=await ask('Переведи '+amount+' BYN с резервного счёта получателю Бумага «Крапинка»');
+    assert.equal(invalid.draft,undefined);assert.equal(invalid.payeeDirectory,undefined);
+    assert.deepEqual(checked.at(-1)?.missingFields,['сумма']);
+    assert.deepEqual(checked.at(-1)?.verifiedTerms,{accountId:'reserve',payeeId:'p3',currency:'BYN'});
+    const corrected=await ask('поменяй на 42 BYN');
+    assert.deepEqual([corrected.draft?.payeeId,corrected.draft?.accountId,corrected.draft?.amountMinor,corrected.draft?.currency,corrected.draft?.status],['p3','reserve',4200,'BYN','pending']);
+  }
   assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
 });
