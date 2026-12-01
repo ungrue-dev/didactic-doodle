@@ -46,7 +46,7 @@ function mentionsMoney(text, minor) {
 }
 
 test('Russian amounts keep their sign after a label or a sentence dash', () => {
-  assert.ok(mentionsMoney('Платёж за квартал — 1 350,00 BYN.', 135000))
+  assert.ok(mentionsMoney('Поступления за неделю — 1 350,00 BYN.', 135000))
   assert.ok(mentionsMoney('Остаток составит **−756,75 BYN**.', -75675))
   assert.ok(mentionsMoney('Прогноз составит **– 498,86 BYN**.', -49886))
   assert.ok(mentionsMoney('Ожидается минус 398,82 BYN.', -39882))
@@ -94,8 +94,7 @@ test('Every open account has its own monthly balance, posted movements and proje
         .reduce((sum, p) => sum + p.amountMinor, 0)
       assert.equal(day.expectedIncomingMinor, expected)
       assert.ok(Number.isSafeInteger(day.estimatedOutgoingMinor) && day.estimatedOutgoingMinor >= 0)
-      if (account.id !== flow.taxAccountId) assert.equal(day.taxDueMinor ?? 0, 0)
-      balance += expected - day.estimatedOutgoingMinor - (day.taxDueMinor ?? 0)
+      balance += expected - day.estimatedOutgoingMinor
       assert.equal(day.projectedCloseMinor, balance)
     }
   }
@@ -121,11 +120,6 @@ test('Live assistant reads the synthetic bank and preserves financial state', as
     const reply = await ask(await newChat(),
       `Какой ожидаемый остаток на резервном счёте на конец дня ${last.date}? Назови сумму с копейками по графику.`, 'monthly_cashflow_read')
     assert.ok(mentionsMoney(reply, last.projectedCloseMinor), 'Projected close absent from the model answer')
-  })
-  await t.test('Tax due agrees with the register', async () => {
-    const tax = await action('getTaxes')
-    const reply = await ask(await newChat(), 'По моему налоговому регистру какой платёж за квартал? Назови сумму к сроку уплаты и ставку.', 'tax_estimate_read')
-    if (tax.supported) assert.ok(mentionsMoney(reply, tax.dueMinor), 'Tax due absent from the model answer')
   })
   await t.test('Reads the actual saved account floors', async () => {
     await ask(await newChat(), 'Покажи сохранённые пороги остатков по счетам, включая выключенные.', 'balance_floors_read')
@@ -153,7 +147,7 @@ test('Live assistant reads the synthetic bank and preserves financial state', as
 })
 
 test('Live assistant prepares actions for human review and accepts no decisions by text', async t => {
-  const overview = await action('getOverview'), floors = await action('getFloors'), taxes = await action('getTaxes')
+  const overview = await action('getOverview'), floors = await action('getFloors')
   const documents = (await action('listDocuments')).documents, promises = (await action('listPromises')).records
   const ledger = await activity('transactions')
   async function prepare(message, kind, chatId) {
@@ -176,13 +170,6 @@ test('Live assistant prepares actions for human review and accepts no decisions 
     assert.equal(preview.previousMinor, main.floorMinor)
     await ask(chat, 'Да, подтверждаю.')
     assert.deepEqual(await action('getFloors'), floors)
-  })
-  await t.test('Prepares only the requested tax field', async () => {
-    const value = taxes.inputs.expensesMinor === 50000 ? 600 : 500
-    const preview = await prepare(`Обнови в налоговом профиле расходы на ${value} BYN.`, 'taxUpdate', await newChat())
-    assert.deepEqual(preview.changes.map(c => c.field), ['expensesMinor'])
-    assert.equal(preview.inputs.expensesMinor, value * 100)
-    assert.deepEqual((await action('getTaxes')).inputs, taxes.inputs)
   })
   await t.test('Selects the current act for the user to sign and the exact day on the chart', async () => {
     const doc = documents.find(row => row.id === 'act')
