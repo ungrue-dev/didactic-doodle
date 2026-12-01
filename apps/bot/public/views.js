@@ -45,7 +45,7 @@ function emphasizeText(button){
 export function installViews(openReceipt,historyUI){
   const panel=document.querySelector('#activity'),intro=document.querySelector('#intro'),log=document.querySelector('#log');
   const tabs=[...document.querySelectorAll('[data-view]')];
-  let version=0,entrance,expiryTimer;
+  let version=0,entrance,expiryTimer,activeView=null;
   const pendingChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('vadarod.pending'):null;
   function refreshPending(){
     if(document.querySelector('[data-view=pending][aria-current]'))select('pending',false);
@@ -55,11 +55,14 @@ export function installViews(openReceipt,historyUI){
   window.addEventListener('pageshow',event=>{if(event.persisted)refreshPending()});
   async function select(view,focus=true){
     clearTimeout(expiryTimer);
-    if(view==='pending' || location.hash==='#pending'){
-      const hash=view==='pending'?'#pending':'';
-      if(location.hash!==hash)history.replaceState(history.state,'',location.pathname+location.search+hash);
+    const newVisit = view === 'overview' && view !== activeView;
+    activeView = view;
+    document.body.dataset.page = view;
+    const hash = '#' + view;
+    if (location.hash !== hash && (view !== 'overview' || location.hash)) {
+      history.pushState(null,'',location.pathname+location.search+hash);
     }
-    const current=++version,chat=view==='chat';
+    const current=++version,chat=view==='chat'||view==='overview';
     for(const button of tabs){
       if(button.dataset.view===view)button.setAttribute('aria-current','page');
       else button.removeAttribute('aria-current');
@@ -69,8 +72,13 @@ export function installViews(openReceipt,historyUI){
     entrance?.cancel();
     const surface=chat?(intro.hidden?log:intro):panel;
     entrance=surface.animate([{opacity:.65},{opacity:1}],{duration:180,easing:'ease-out'});
-    if(chat){document.querySelector('#msg').focus();return}
+    if(chat){
+      if(newVisit)await historyUI.newDashboard();
+      if(focus && current===version)document.querySelector('#msg').focus();
+      return;
+    }
     panel.replaceChildren();
+    if(view==='chats'){await historyUI.showArchive(panel);return}
     if(view==='promises'){await renderPromises(panel);return}
     const title=element(panel,'h1',tabs.find(b=>b.dataset.view===view).textContent);
     title.tabIndex=-1;if(focus)title.focus();
@@ -142,7 +150,9 @@ export function installViews(openReceipt,historyUI){
     }
   }
   for(const button of tabs)button.onclick=()=>{select(button.dataset.view);if(button.dataset.view!=='chat')emphasizeText(button)};
-  if(location.hash==='#pending')select('pending');
+  const route=()=>tabs.find(tab=>tab.dataset.view===location.hash.slice(1))?.dataset.view || 'overview';
+  window.addEventListener('hashchange',()=>select(route(),false));
+  select(route(),false);
   return ()=>{refreshPending();pendingChannel?.postMessage('refresh')};
 }
 
@@ -206,26 +216,65 @@ export function installHistory({post,activate,blocked,showError}){
     }catch(error){
       if(own===generation){
         if(error.status===404 && saved()===id){persist(null);await refresh();if(own!==generation)return}
-        note(error.message,createNew?null:()=>select(id));showError(error.message);
+        note(error.message,()=>select(id,createNew,false,initial));showError(error.message);
       }
     }
     finally{if(own===generation){blocked(false);create.disabled=false}}
   }
-  create.onclick=()=>{
-    ++generation;active=null;persist(null);
-    activate([]);render();note('');closeDrawer();
-  };
+  function fresh(background=false){
+    active=null;persist(null);
+    activate([],null,true);
+    return select(null,true,false,background);
+  }
+  create.onclick=()=>fresh();
   async function start(){
     blocked(true);create.disabled=true;note('Загружаю чаты…');
     try{
       const id=saved();
-      if(id)await select(id,false,false,true);
+      const dashboard=!location.hash || location.hash==='#overview';
+      if(id && !dashboard)await select(id,false,false,true);
       else{await refresh();blocked(false);create.disabled=false}
     }catch(error){note(error.message,start);showError(error.message);create.disabled=false;blocked(false)}
   }
   const ready=start();
   return {
     ready, get id(){return active},
+    async newDashboard(){await ready;return fresh(true)},
+    async showArchive(panel){
+      const section=element(panel,'section');section.className='archive-panel';
+      const head=element(section,'div');head.className='archive-head';
+      const h=element(head,'h1','Все чаты');h.tabIndex=-1;h.focus();
+      const add=element(head,'button','Новый чат');add.onclick=()=>{add.disabled=true;fresh().finally(()=>add.disabled=false)};
+      const status=element(section,'p','Загружаю чаты…');status.setAttribute('role','status');
+      const rows=element(section,'ul');
+      const more=element(section,'button','Показать ещё');more.hidden=true;
+      const seen=new Set();let cursor=0;
+      async function page(){
+        more.disabled=true;
+        try{
+          const data=await post({action:'listChats',cursor});
+          if(!section.isConnected)return;
+          for(const chat of data.chats){
+            if(seen.has(chat.id))continue;
+            seen.add(chat.id);
+            const li=element(rows,'li'),button=element(li,'button');button.className='archive-entry';
+            element(button,'strong',chat.title);
+            if(chat.updatedAt){
+              const time=element(button,'time',new Date(chat.updatedAt).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}));
+              time.dateTime=chat.updatedAt;
+            }
+            if(chat.id===active)button.setAttribute('aria-current','true');
+            button.onclick=async()=>{button.disabled=true;if(!await select(chat.id))status.textContent='Не удалось открыть чат.';button.disabled=false};
+          }
+          cursor=data.nextCursor;
+          more.hidden=cursor===undefined;
+          more.textContent='Показать ещё';
+          status.textContent=rows.children.length?'':'В этой сессии ещё нет сохранённых чатов.';
+        }catch(error){status.textContent=error.message;more.hidden=false;more.textContent='Повторить'}
+        finally{more.disabled=false}
+      }
+      more.onclick=page;await page();
+    },
     openChat(id){return select(id)},
     async ensure(){await ready;return active||select(null,true,true)},
     track(id,work){inflight.set(id,work);work.finally(()=>{if(inflight.get(id)===work)inflight.delete(id)})},

@@ -158,8 +158,8 @@ function notifyError(message){
 let historyUI;
 historyUI=installHistory({
  post,
- blocked(value){navigating=value;updateComposer()},
- activate(messages,error,initial){
+ blocked(value){navigating=value;log.inert=value;updateComposer()},
+ activate(messages,error,background){
    log.replaceChildren();input.value='';
    for(const message of messages){
      const row=add(log,'article','');row.className='archived';
@@ -167,7 +167,8 @@ historyUI=installHistory({
      else {row.textContent=message.text;row.classList.add('mine')}
    }
    if(error)notifyError(error);
-   if(!initial || document.querySelector('[data-view=chat][aria-current]')){document.querySelector('[data-view=chat]').click();scroll()}
+   if(!background)document.querySelector('[data-view=chat]').click();
+   if(!log.hidden){document.querySelector('#intro').hidden=Boolean(log.children.length);scroll()}
  },
  showError:notifyError
 });

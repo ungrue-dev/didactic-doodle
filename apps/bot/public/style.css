@@ -208,3 +208,15 @@ main:has(#activity:not([hidden])){display:block}main:has(#activity:not([hidden])
 #activity .pending-source{color:var(--green)}
 
 .embedded .header-brand span { display:none }
+body[data-page=chat] .overview { display:none }
+body[data-page=chat] main { display:block }
+body[data-page=chat] .assistant-pane { max-width:790px; height:100%; margin:auto }
+.archive-panel { max-width:880px; margin:auto }
+.archive-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px }
+.archive-head button { background:var(--green); color:white; border:0 }
+.archive-panel [role=status]:empty { display:none }
+.archive-entry { display:flex; justify-content:space-between; align-items:baseline; gap:12px; width:100%; border:0; text-align:left }
+.archive-entry strong { overflow-wrap:anywhere; min-width:0 }
+.archive-entry time { color:var(--muted); font-size:12px; white-space:nowrap }
+.archive-entry:hover,.archive-entry[aria-current] { background:#e4efe6 }
+@media(max-width:480px){.archive-entry { align-items:flex-start; flex-direction:column; gap:3px }}
