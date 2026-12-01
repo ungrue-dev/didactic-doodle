@@ -11,8 +11,8 @@ test('multiple payment drafts have individual creation keys, approvals, balances
   const blobs=fakeBlob()
   const servers=[1,2].map(()=>handler({store:blobSqliteStore(blobs),serviceKey,approvalKey,clock:()=>now}))
   let turn=0
-  async function call(token,path,body,key){
-    const headers={authorization:'Bearer '+token}
+  async function call(token,path,body,key,extraHeaders={}){
+    const headers={authorization:'Bearer '+token,...extraHeaders}
     if(key) headers['Idempotency-Key']=key
     const response=await servers[turn++%2](new Request('https://bank.test/v1/'+path,{
       headers,...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),
@@ -26,7 +26,8 @@ test('multiple payment drafts have individual creation keys, approvals, balances
   const before=await main(), payees=(await get('payees')).payees
   const terms={accountId:before.id,currency:before.currency,amountMinor:Math.ceil(before.balanceMinor*0.6)}
   const items=payees.slice(0,2).map(p=>({...terms,payeeId:p.id}))
-  const [[s1,a],[s2,b]]=await Promise.all(items.map((item,i)=>call(write,'drafts',item,'basket-item-'+i)))
+  const submit=(item,key)=>call(write,'drafts',item,key,{'X-Check-Draft-Funds':'1'})
+  const [[s1,a],[s2,b]]=await Promise.all(items.map((item,i)=>submit(item,'basket-item-'+i)))
   assert.deepEqual([s1,s2],[201,201])
   assert.notEqual(a.id,b.id)
   assert.deepEqual(await call(write,'drafts',items[1],'basket-item-1'),[200,b])
@@ -45,13 +46,16 @@ test('multiple payment drafts have individual creation keys, approvals, balances
   assert.equal(receipt[0],200)
   assert.deepEqual(await confirm(a),receipt)
   assert.deepEqual(await pending(),[b.id])
+  // A retry retrieves the original proposal even though a fresh proposal with those terms cannot be funded now.
+  assert.deepEqual(await submit(items[1],'basket-item-1'),[200,b])
+  assert.deepEqual(await submit(items[1],'basket-item-2'),[409,{error:'insufficient_funds'}])
   assert.deepEqual(await confirm(b),[409,{error:'insufficient_funds'}])
   assert.equal((await main()).balanceMinor,before.balanceMinor-a.totalMinor)
   assert.equal((await get('receipts')).receipts.length,1)
   assert.deepEqual(await pending(),[b.id])
 
   now+=60000
-  const [,fresh]=await call(write,'drafts',{...items[1],amountMinor:1},'basket-item-2')
+  const [,fresh]=await submit({...items[1],amountMinor:1},'basket-item-2')
   now=b.expiresAt
   assert.deepEqual(await call(write,'drafts',items[1],'basket-item-1'),[409,{error:'draft_expired'}])
   assert.deepEqual(await confirm(b),[409,{error:'draft_expired'}])

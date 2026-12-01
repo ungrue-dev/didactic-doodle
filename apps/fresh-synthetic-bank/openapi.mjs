@@ -39,6 +39,8 @@ paths['/v1/balance-floors']={
  get:{summary:'Read thresholds for open accounts',responses:{200:floorResponse}},
  post:{summary:'Set or clear a threshold with the proposal bearer',requestBody:{required:true,content:{'application/json':{schema:{...object({accountId:str,currency:str,floorMinor}),additionalProperties:false}}}},responses:{200:floorResponse,default:{description:'JSON error code'}}}
 }
+paths['/v1/drafts'].post.parameters.push({name:'X-Check-Draft-Funds',in:'header',required:false,schema:{type:'string',enum:['1']},
+ description:'For a new draft require current available balance to cover the amount and fee. No funds are reserved. An idempotent replay retrieves the original draft.'})
 paths['/v1/drafts'].post.description='A pending draft may include balanceWarning with currency, feeMinor, projectedMinor and floorMinor when strictly below the threshold. Replacement and draft reads use the same calculation.'
 const documentPath = {name:'id',in:'path',required:true,schema:str}
 paths['/v1/documents']={get:{summary:'List business documents for the authenticated session',responses:{200:{description:'Document summaries and signing status'}}}}

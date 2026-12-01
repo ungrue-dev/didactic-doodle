@@ -125,6 +125,18 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{8,100}$"
             }
+          },
+          {
+            "name": "X-Check-Draft-Funds",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "For a new draft require current available balance to cover the amount and fee. No funds are reserved. An idempotent replay retrieves the original draft."
           }
         ],
         "responses": {
