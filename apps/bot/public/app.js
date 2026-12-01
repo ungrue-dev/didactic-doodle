@@ -11,9 +11,7 @@ for(const button of sectionNav.querySelectorAll('[data-view]')){
   const line=document.createElementNS(svg.namespaceURI,'path');line.setAttribute('d',path);
   svg.append(line);button.prepend(svg);
 }
-const wideRail=document.createElement('div');wideRail.className='wide-rail';
-wideRail.append(document.querySelector('.rail-brand').cloneNode(true));
-document.querySelector('#rail-slot').prepend(wideRail);
+const wideRail=document.querySelector('.wide-rail');
 const wide=matchMedia('(min-width:1001px)');
 function placeNavigation(){
   if(wide.matches)wideRail.append(sectionNav);

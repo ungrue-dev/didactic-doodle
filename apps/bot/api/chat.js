@@ -259,6 +259,7 @@ export function makeHandler(env=process.env, request=fetch){
  else if(historyAction){
    const withThread=body.action==='getChat'||(body.action==='openArchive' && Object.hasOwn(body,'chatId'));
    const fields=withThread?['action','chatId']:['action'];
+   if(Object.hasOwn(body,'includeIndex')){check(body.action==='openArchive' && withThread && body.includeIndex===false);fields.push('includeIndex')}
    if(Object.hasOwn(body,'cursor')){check(['getChat','listChats'].includes(body.action) && Number.isSafeInteger(body.cursor) && body.cursor>=0 && (body.action==='listChats' || body.cursor<=100));fields.push('cursor')}
    check(exactFields(body,fields) && (!withThread||threadId(body.chatId)));
  }
@@ -296,7 +297,7 @@ export function makeHandler(env=process.env, request=fetch){
    const history=chatHistory(env,scopedRequest,owner);
    if(body.action==='openArchive'){
      if(!body.chatId)return send(200,await history.list(0,100));
-     const result=await history.read(body.chatId,0,true);
+     const result=await history.read(body.chatId,0,body.includeIndex!==false,true);
      return result?send(200,result):send(404,{error:'Чат не найден.'});
    }
    if(body.action==='listChats')return send(200,await history.list(body.cursor||0));
