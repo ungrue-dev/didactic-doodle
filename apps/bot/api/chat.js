@@ -1,3 +1,4 @@
+import {localPaymentIssue,draftIssue,failedDraftState,issueSummary,issueRules,ungroundedPaymentError} from '../payment-issues.js';
 import {chatTiming} from '../chat-timing.js';
 import {requestCompletion} from '../model-transport.js';
 import {isDestinationChoiceReply,refersToReadDocument,documentReferenceTool} from '../review-destinations.js';
@@ -5,7 +6,7 @@ import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspacePro
 import {workspaceReadTools,isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
 import {actionFacts,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
-import {explicitBatchRequest,batchRows,completeRowQuotes,batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
+import {batchCount,commonBatchReply,explicitBatchRequest,batchRows,completeRowQuotes,batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
 import {documentAction,validDocumentRequest,humanDocumentAction} from '../business-documents.js';
 import {promiseAction,promiseRequest,verifiedPromise,promiseRead} from '../promised-incoming.js';
@@ -161,6 +162,22 @@ function explicitAmountMinor(clause,currency,payee){
  if((/^(?:usd|доллар|бакс)/iu.test(unit)?'USD':'BYN')!==currency || !Number.isSafeInteger(amount) ||
     amount<proposal.amountMinor.minimum || amount>proposal.amountMinor.maximum)return undefined;
  return amount;
+}
+const paymentOrder=/^(?:подготовь(?:те)?|создай(?:те)?|оформи(?:те)?)\s+(?:один\s+)?(?:плат[её]ж(?:ное\s+поручение)?|перевод|черновик(?:\s+(?:перевода|плат[её]жа))?)\s+/iu;
+function fullPaymentTerms(message,accounts,payees){
+ const payeeId=groundedRecipient(message,payees);
+ const payee=payees.find(row=>row.id===payeeId);
+ if(!payee)return;
+ const normalized=value=>value.normalize('NFKC').toLowerCase().replace(/ё/gu,'е').replace(/[«»„“”"]/gu,'"').replace(/\s+/gu,' ').trim();
+ // Remove only the bank's full, explicitly addressed name. All remaining words
+ // must be valid payment fields, so a condition or second amount stays unresolved.
+ const body=normalized(message).replace(paymentOrder,'');
+ const addressed='получателю '+normalized(payee.name);
+ if(!body.includes(addressed))return;
+ const fields=paymentSlots(body.replace(addressed,' ').replace(/(?:^|\s)на(?: сумму)? (?=\d)/u,' '),accounts,[]);
+ if(!fields?.amountMinor || !fields.currency || !fields.accountId)return;
+ const source=accounts.find(a=>a.id===fields.accountId && a.currency===fields.currency && a.status==='open');
+ if(source)return {payeeId,accountId:source.id,amountMinor:fields.amountMinor,currency:source.currency};
 }
 // Accept only complete slot fragments. Unparsed words cannot silently change a saved payment.
 function paymentSlots(text,accounts,payees){
@@ -381,9 +398,9 @@ export function makeHandler(env=process.env, request=fetch){
    const response=await scopedRequest(url,{method:payload===undefined?'GET':'POST',
      headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(payload),redirect:'error',
      ...(path==='monthly-cashflow'?{signal:AbortSignal.timeout(6000)}:{})});
-   if(path==='drafts' && extra['X-Check-Draft-Funds']==='1' && response.status===409){
-     const {error}=await boundedJson(new Response(response.body),2048);
-     throw Object.assign(new Error(),{draftCode:['insufficient_funds','draft_expired','key_conflict','session_draft_limit'].includes(error)?error:'draft_unavailable'});
+   if(path==='drafts' && [400,401,403,404,409,422].includes(response.status)){
+     const detail=await boundedJson(new Response(response.body),2048).catch(()=>({}));
+     throw Object.assign(new Error(),{draftCode:['insufficient_funds','draft_expired','key_conflict','session_draft_limit'].includes(detail?.error)?detail.error:'rejected'});
    }
    if(path.startsWith('promise-reviews/') && response.status===409){
      await response.body?.cancel();
@@ -394,10 +411,12 @@ export function makeHandler(env=process.env, request=fetch){
      const unavailable=['already_confirmed','draft_cancelled','draft_expired','replacement_conflict','replacement_unavailable','route_missing'].includes(detail.error);
      throw Object.assign(new Error(),{editCode:unavailable?'draft_unavailable':'edit_invalid'});
    }
-   if(body.action==='confirm' && response.status===409){
-     const detail=await boundedJson(new Response(response.body),2048);
-     if(detail.error==='insufficient_funds')throw new InsufficientFunds();
-     throw Error();
+   if(/^(?:drafts\/[^/]+\/(?:confirm|cancel)|demo\/incoming)$/u.test(path) && [400,401,403,404,409,422].includes(response.status)){
+     const detail=await boundedJson(new Response(response.body),2048).catch(()=>({}));
+     if(detail?.error==='insufficient_funds')throw new InsufficientFunds();
+     const bankReason={already_confirmed:'Банк сообщает, что перевод уже подтверждён. Проверьте его в истории операций.',
+       draft_expired:'Срок черновика истёк.',draft_cancelled:'Черновик уже отменён.'};
+     throw Object.assign(new Error(),{decisionError:Object.hasOwn(bankReason,detail?.error)?bankReason[detail.error]: 'Банк отклонил запрос. Проверьте текущее состояние в истории операций.'});
    }
    if(!response.ok){await response.body?.cancel();throw Object.assign(Error('Bank request failed'),{bankStatus:response.status})}
    return boundedJson(response,(path==='transactions'||path.startsWith('transactions?'))?512000:path==='promises'?256000:64000);
@@ -470,7 +489,11 @@ export function makeHandler(env=process.env, request=fetch){
  async function review(args,account,payee,requestId,i,includeClosed=false){
        const draftKey=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify(['draft',memoryScope,requestId,i])).digest('hex');
        const finish=actions.begin('draft_unknown');
-       const draft=await bank('drafts',args,{'Idempotency-Key':draftKey,...(includeClosed?{'X-Check-Draft-Funds':'1'}:{}),...(body.chatId?{'X-Source-Chat':body.chatId}:{})});
+       let draft;
+       try{draft=await bank('drafts',args,{'Idempotency-Key':draftKey,...(includeClosed?{'X-Check-Draft-Funds':'1'}:{}),...(body.chatId?{'X-Source-Chat':body.chatId}:{})})}catch(error){
+         if(error.draftCode)finish('draft_rejected');
+         throw error;
+       }
        if(includeClosed && ['confirmed','cancelled'].includes(draft.status)){
          check(Object.keys(proposal).every(k=>draft[k]===args[k]));
          finish('status_read');return {closed:{id:draft.id,status:draft.status}};
@@ -514,7 +537,12 @@ export function makeHandler(env=process.env, request=fetch){
      const signature=createHmac('sha256',env.BANK_APPROVAL_KEY).update(JSON.stringify([session.sessionId,target,card.key,expires])).digest('hex');
      payload={approval:{expires,signature}};
    }
-   return send(200,{receipt:await bank(path,payload,{'Idempotency-Key':card.key})});
+   try{return send(200,{receipt:await bank(path,payload,{'Idempotency-Key':card.key})})}
+   catch(error){
+     if(error instanceof InsufficientFunds)throw error;
+     if(error.decisionError)return send(400,{code:'decision_rejected',error:error.decisionError});
+     return send(400,{code:'decision_unknown',error:'Результат действия не удалось проверить. Перед повтором откройте историю операций и раздел «На подтверждении».'});
+   }
  }
  function amountChoices(accounts,payees){
    const input=body.message;
@@ -574,23 +602,31 @@ export function makeHandler(env=process.env, request=fetch){
    ]);
    return {result:repeatSelection(transactions,payees,selector,choice,body.message),payees};
  }
+ let writtenTerms;
+ if(!repeating && !body.selection && paymentOrder.test(body.message.trim()) && /получателю\s/iu.test(body.message) && [...body.message.matchAll(monetaryTerm)].length===1){
+   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   writtenTerms=fullPaymentTerms(body.message,accounts,payees);
+   if(writtenTerms)active={...writtenTerms,key:body.requestId||randomUUID()};
+ }
  const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. При просьбе об оплате без получателя вызови payees с offerSelection:true и попроси выбрать из показанного справочника. После выбора используй точный ID. Используй только справочник и не запрашивай реквизиты. Для одного платежа с полными условиями используй propose. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики. Для списка обещанных поступлений вызови promises. Для прогноза поступлений за неделю или месяц вызови incomeForecast. По заявлению об обещании поступления уточни отсутствующие сведения, после чего вызови registerPromise для подготовки карточки. Обещание регистрирует только человек отдельным нажатием «Записать обещание». Даже после слова «да» в чате не заявляй о регистрации и не записывай обещание. Дата регистрации берётся из слов пользователя. При вопросах о данных не изменяй их. Формулируй итог по фактическим результатам своими словами. Коды validation и статусы объясняй по-русски. draft_status_unknown означает, что результат не удалось проверить; not_submitted означает, что запрос не отправлялся.'},...conversation,{role:'system',content:JSON.stringify({selectedPayee:selectedPayee?{id:selectedPayee.id,name:selectedPayee.name}:undefined,ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
  const unresolvedBatch=session.batchEvidence;
  const savedBatch=unresolvedBatch && (!unresolvedBatch.answered || unresolvedBatch.answered===body.requestId)?unresolvedBatch:null;
  if(savedBatch)messages.splice(-1,0,{role:'system',content:JSON.stringify({batchAwaitingDetails:{item:savedBatch.item,quotes:savedBatch.spans.map(([start,length])=>savedBatch.text.slice(start,start+length))}})});
- const needsBatch=!repeating && !body.selection && explicitBatchRequest(body.message);
- const requestedCount=needsBatch?body.message.trim().split(/\s*[;\n]\s*/u).length:0;
+ const commonFollow=savedBatch && commonBatchReply(savedBatch,body.message);
+ const batchText=commonFollow?savedBatch.text+'\n'+body.message:body.message;
+ const needsBatch=!repeating && !body.selection && Boolean(commonFollow || explicitBatchRequest(body.message));
+ const requestedCount=needsBatch?batchCount(batchText):0;
  const batchOverLimit=requestedCount>8;
  let batchDirectory;
  if(batchOverLimit){
    messages.splice(-1,0,{role:'system',content:JSON.stringify({validation:'batch_limit',requested:requestedCount,maximum:8,draftCreated:false})});
  }else if(needsBatch){
    const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
-   batchDirectory={accounts,payees,rows:batchRows(body.message,accounts,payees,groundedRecipient,explicitAmountMinor)};
+   batchDirectory={accounts,payees,rows:batchRows(batchText,accounts,payees,groundedRecipient,explicitAmountMinor)};
    messages.splice(-1,0,{role:'system',content:JSON.stringify({
      requestedTool:'proposeBatch',requestedRows:batchDirectory.rows,sourceAccounts:accounts.map(({id,name,currency,status})=>({id,name,currency,status})),
      recipientDirectory:payees.map(({id,name})=>({id,name})),
-     quoteInstructions:'Каждая строка — одно полное предложение пользователя между разделителями, включая глагол. Выбери ID из справочника по названию.'
+     quoteInstructions:'Скопируй каждую строку requestedRows по порядку, включая её quote и проверенные поля. В одном предложении quote может быть одной суммой; при явном «по» строки могут иметь одинаковую цитату. Для неполных полей используй только подтверждённые в сообщении сведения.'
    })});
  }
  const referringToDocument=refersToReadDocument(body.message);
@@ -619,13 +655,23 @@ export function makeHandler(env=process.env, request=fetch){
      documentsRead.set(result.id,result.revision);
    return result;
  });
- messages[0].content+=' Для нескольких отдельных платежей используй proposeBatch одним вызовом со всеми строками. Для каждой укажи quote — её полный дословный фрагмент с реквизитами (без общей преамбулы). Сверь ID по справочнику. Сумма после «по» относится ко всем только при явном общем условии. При неизвестных полях опусти их и вызови proposeBatch со всеми строками. По результату проверки уточни номер строки и недостающие сведения. Для короткого уточнения по batchAwaitingDetails повтори все исходные quote и добавь к аргументам строки уточнённые поля. Каждый черновик подтверждается отдельно.';
+ messages[0].content+=' Для нескольких отдельных платежей используй proposeBatch одним вызовом со всеми строками. Для каждой укажи quote из requestedRows или её дословный фрагмент с суммой. Общие реквизиты могут быть названы один раз. Сверь ID по справочнику. Сумма после «по» относится ко всем только при явном общем условии. При неизвестных полях опусти их и вызови proposeBatch со всеми строками. По результату проверки уточни номер строки и недостающие сведения. Для короткого уточнения по batchAwaitingDetails повтори все исходные quote и добавь к аргументам строки уточнённые поля. Каждый черновик подтверждается отдельно.';
  if(repeating)messages.splice(-1,0,{role:'system',content:'Пользователь повторяет проведённый исходящий платёж. Вызови transactions без фильтра. Для selected вызови transactionReference в режиме repeat с указанными ID, затем при sufficient вызови propose с точными verifiedTerms. При clarify_once задай один вопрос и перечисли варианты по порядку с номерами и ID. При unresolved, no_matching_payment, history_changed или недоступных условиях объясни результат без нового вопроса. Сообщай о черновике только после pending_human_review. Формулируй ответ своими словами.'});
- let collectedThisTurn=false, cards=[], sealed=batchOverLimit, checkedRecipient, accountRows;
+ let collectedThisTurn=Boolean(writtenTerms), cards=[], sealed=batchOverLimit, checkedRecipient, accountRows;
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
- const providerFailure=(code,error)=>cards.length || promiseReview || workspaceReview
-   ? send(200,{...cardData(),...(promiseReview?{promiseReview}:{}),...(workspaceReview?{workspaceReview}:{}),code,error})
-   : send(503,{code,error});
+ let paymentReport;
+ let paymentIssue=batchOverLimit?localPaymentIssue({validation:'batch_limit'}):null;
+ const providerFailure=(code,error)=>{
+   if(paymentIssue || paymentReport || cards.length){
+     const verified=paymentIssue || paymentReport || draftIssue(cards.map(c=>({status:c.draft.status})),cards.length);
+     // A provider failure after a write is never permission to replay the payment.
+     const providerNotice=error.replace(/\s*Повторите (?:запрос|попытку позже)\./gu,'');
+     return send(200,{...cardData(),code,error:providerNotice+' '+issueSummary(verified)});
+   }
+   return promiseReview || workspaceReview
+     ? send(200,{...(promiseReview?{promiseReview}:{}),...(workspaceReview?{workspaceReview}:{}),code,error})
+     : send(503,{code,error});
+ };
  const unavailableRead=()=>providerFailure('bank_read_unavailable','Не удалось получить запрошенные данные банка. Попробуйте позже.');
  let hasWorkspaceResult=false;
  const feedback=(calls,result)=>{for(const c of calls)messages.push({role:'tool',tool_call_id:c.id,content:JSON.stringify(result)})};
@@ -636,8 +682,8 @@ export function makeHandler(env=process.env, request=fetch){
  const collecting=!repeating && !body.selection && Boolean(
    (active && fragment) || standaloneName && !standaloneName.suffix && categoryForms[words(body.message)]
  );
- let expectedTool=reviewRoute?.name || (needsBatch && !batchOverLimit?'proposeBatch':collecting?'collect':undefined);
- let correctedDraftAmounts=false;
+ let expectedTool=reviewRoute?.name || (needsBatch && !batchOverLimit?'proposeBatch':writtenTerms?'propose':collecting?'collect':undefined);
+ let correctedDraftAmounts=false, rejectedPaymentNarration;
  let needsDirectory=Boolean(barePayment && body.chatId);
  let decision, retriedNarration=false;
  if(lastReview && !repeating && /^(?:да|(?:да[, ]+)?(?:подтверди(?:те)?|подтверждаю)(?:\s+(?:(?:этот|это)\s+)?(?:плат[её]ж|перевод|обещание))?)[.!]?$/iu.test(body.message.trim())){
@@ -670,7 +716,8 @@ export function makeHandler(env=process.env, request=fetch){
    const finalContext=toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards):messages;
    const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать получателя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')}:m):messages;
    const rules=decision?.kind==='workspaceDecision'?proposalInstructions:narrationRules;
-   const grounded=facts?requestMessages.map((m,i)=>i===0?{...m,content:m.content+' '+rules+' '+JSON.stringify(facts)}:m):requestMessages;
+   const instructions=[facts && rules+' '+JSON.stringify(facts),(paymentIssue || rejectedPaymentNarration) && issueRules+' '+JSON.stringify(paymentIssue || rejectedPaymentNarration),rejectedPaymentNarration && 'Исправь предыдущую формулировку по этим проверенным фактам.'].filter(Boolean);
+   const grounded=instructions.length?requestMessages.map((m,i)=>i===0?{...m,content:m.content+' '+instructions.join(' ')}:m):requestMessages;
    const availableTools=referringToDocument && requestedTool==='reviewDestination'?[documentReferenceTool(readReference?.lastReadId)]:
      reviewRoute && requestedTool===reviewRoute.name?tools.filter(t=>t.function.name===requestedTool):tools;
    finishModel=timing.begin('model');
@@ -715,6 +762,13 @@ export function makeHandler(env=process.env, request=fetch){
    continue;
  }
  if(!m.tool_calls?.length){
+   const draftFacts=paymentIssue || paymentReport || (cards.length?draftIssue(cards.map(c=>({status:c.draft.status})),cards.length):null);
+   if(draftFacts && m.content && ungroundedPaymentError(m.content,draftFacts)){
+     if(rejectedPaymentNarration || round>=4)return send(200,{...cardData(),code:'payment_summary_unverified',error:issueSummary(draftFacts)});
+     rejectedPaymentNarration=draftFacts;sealed=true;
+     if(!cards.length)messages.push({role:'system',content:'Исправь предыдущий ответ: опирайся на проверенные поля и результаты по строкам.'});
+     continue;
+   }
    if(cards.length && m.content && !matchesDraftAmounts(m.content,cards)){
      if(correctedDraftAmounts || round>=4)return providerFailure('model_malformed',completionErrors.malformed);
      correctedDraftAmounts=true;continue;
@@ -770,7 +824,8 @@ export function makeHandler(env=process.env, request=fetch){
  messages.push({...m,role:'assistant'});
  let checkedTerms;
  const rejectTerms=(calls,validation,facts={})=>{
-   checkedTerms?.('terms_incomplete');feedback(calls,{draftCreated:false,validation,...facts});
+   paymentIssue=localPaymentIssue({validation});
+   checkedTerms?.('terms_incomplete');feedback(calls,{draftCreated:false,validation,...facts,paymentIssue});
    sealed=true;
  };
  let calls;
@@ -823,15 +878,18 @@ export function makeHandler(env=process.env, request=fetch){
    const {accounts,payees}=batchDirectory || await Promise.all([bank('accounts'),bank('payees')]).then(([a,p])=>({accounts:a.accounts,payees:p.payees}));
    const rawItems=batchDirectory?completeRowQuotes(calls[0].args.items,batchDirectory.rows):calls[0].args.items;
    const slotReply=savedBatch && (paymentSlots(body.message,accounts,payees) || payees.some(p=>[p.id,p.name].includes(body.message.trim())));
-   const evidence=completeBatchEvidence(body.message,rawItems,savedBatch,slotReply);
-   const result=verifyBatch(evidence.text,evidence.items,accounts,payees,groundedRecipient,explicitAmountMinor);
+   const evidence=commonFollow?{text:batchText,items:rawItems,continued:true}:completeBatchEvidence(body.message,rawItems,savedBatch,slotReply);
+   const result=verifyBatch(evidence.text,evidence.items,accounts,payees,groundedRecipient,explicitAmountMinor,commonFollow);
    if(!result.rows){
      finish('terms_incomplete');
-     const missing=clarificationEvidence(evidence.text,evidence.items,result);
+     const missing=result.commonEvidence || clarificationEvidence(evidence.text,evidence.items,result);
+     delete result.commonEvidence;
      if(missing && body.chatId){
        await remember({...session,batchEvidence:missing});keepBatchEvidence=true;
      }
-     feedback(calls,result);sealed=true;continue;
+     paymentIssue=localPaymentIssue(result);
+     const {validation,...evidenceFields}=result;
+     feedback(calls,{...evidenceFields,...(!['quote_not_unique','overlapping_quotes'].includes(validation)?{validation}:{}),paymentIssue});sealed=true;continue;
    }
    if(evidence.continued && body.requestId){
      await remember({...session,batchEvidence:{...savedBatch,answered:body.requestId}});keepBatchEvidence=true;
@@ -844,10 +902,13 @@ export function makeHandler(env=process.env, request=fetch){
        if(item.closed){outcomes.push(item.closed);continue}
        cards.push(item);outcomes.push({id:item.draft.id,status:item.draft.status});
      }catch(error){
-       outcomes.push({index:index+1,status:error.draftCode||'bank_unavailable'});if(error.name==='TimeoutError')break;
+       outcomes.push({index:index+1,status:failedDraftState(error)});if(error.name==='TimeoutError')break;
      }
    }
-   feedback(calls,{transfers:outcomes,requested:result.rows.length,requiresIndividualHumanConfirmation:true});
+   const requested=result.rows.length;
+   paymentReport=draftIssue(outcomes,requested);
+   paymentIssue=outcomes.length<requested || outcomes.some(o=>!['pending','confirmed','cancelled'].includes(o.status))?paymentReport:null;
+   feedback(calls,{transfers:outcomes,requested,...(paymentIssue?{paymentIssue}:{}),requiresIndividualHumanConfirmation:true});
    sealed=true;continue;
  }
  if(!repeating && calls.some(c=>c.name==='registerPromise')){
@@ -1000,6 +1061,7 @@ export function makeHandler(env=process.env, request=fetch){
    const missingFields=Object.keys(proposal).filter(k=>terms[k]===undefined);
    finish(missingFields.length?'terms_incomplete':'terms_collected');
    if(missingFields.length){
+     paymentIssue=localPaymentIssue({missingFields:missingFields.map(k=>paymentFieldLabels[k])});
      if(missingFields.includes('accountId')){
        accountChoices=accounts.filter(a=>a.status==='open' && (!state.currency || a.currency===state.currency)).map(a=>a.name+' ('+a.currency+')');
      }
@@ -1022,9 +1084,18 @@ export function makeHandler(env=process.env, request=fetch){
    const account=accounts.find(a=>a.id===args.accountId && a.status==='open' && a.currency===args.currency);
    const payee=payees.find(p=>p.id===args.payeeId);
    if(repeating)repeatStep='done';
-   if(!account || !payee || !Number.isSafeInteger(account.balanceMinor) || account.balanceMinor<args.amountMinor || (repeating && payee.name!==selected.recipientName)){finish(account && payee && account.balanceMinor<args.amountMinor?'terms_insufficient':'terms_incomplete');feedback(calls,{validation:'unavailable_terms_or_funds'});continue}
+   if(!account || !payee || !Number.isSafeInteger(account.balanceMinor) || account.balanceMinor<args.amountMinor || (repeating && payee.name!==selected.recipientName)){
+     const insufficient=Number.isSafeInteger(account?.balanceMinor) && account.balanceMinor<args.amountMinor;
+     finish(insufficient?'terms_insufficient':'terms_incomplete');
+     paymentIssue=localPaymentIssue({validation:insufficient?'insufficient_funds':'unavailable_terms_or_funds'});
+     feedback(calls,{validation:insufficient?'insufficient_funds':'unavailable_terms_or_funds',paymentIssue});sealed=true;continue;
+   }
    finish('terms_ready');
-   cards=[await review(args,account,payee,active.key,0)];
+   try{cards=[await review(args,account,payee,active.key,0)];paymentIssue=null}
+   catch(error){
+     paymentIssue=draftIssue([{status:failedDraftState(error)}],1);
+     feedback(calls,{paymentIssue});sealed=true;continue;
+   }
    const {collection,...rest}=session;
    if(!repeating || collection || (pending && !choice))await remember(repeating?{...rest,repeatChoice:nextChoice}:rest);
    feedback(calls,{status:'pending_human_review'});sealed=true;continue;
@@ -1074,20 +1145,23 @@ export function makeHandler(env=process.env, request=fetch){
      }
    }
    if(calls.some(({args},i)=>args.amountMinor!==amounts[i])){
-     checkedTerms('terms_incomplete');feedback(calls,{validation:'amount_mismatch',draftCreated:false});continue;
+     paymentIssue=localPaymentIssue({validation:'amount_mismatch'});checkedTerms('terms_incomplete');feedback(calls,{validation:'amount_mismatch',draftCreated:false,paymentIssue});continue;
    }
    if(calls.some(({args})=>accounts.find(a=>a.id===args.accountId).balanceMinor<args.amountMinor)){
-     checkedTerms('terms_insufficient');feedback(calls,{validation:'insufficient_funds'});continue;
+     paymentIssue=localPaymentIssue({validation:'insufficient_funds'});checkedTerms('terms_insufficient');feedback(calls,{validation:'insufficient_funds',paymentIssue});continue;
    }
-   checkedTerms('terms_ready');
+   checkedTerms('terms_ready');paymentIssue=null;
    const requestId=body.requestId||randomUUID();
    for(const [i,{args}] of calls.entries()){
      const account=accounts.find(a=>a.id===args.accountId);
      try{cards.push(await review(args,account,recipients[i],requestId,i))}
-     catch{
+     catch(error){
+       const outcomes=calls.slice(0,i).map(()=>({status:'pending'}));
+       outcomes.push({status:failedDraftState(error)});
+       paymentIssue=draftIssue(outcomes,calls.length);
        // A lost response cannot establish whether the bank created this draft.
        for(const [j,call] of calls.entries()){
-         feedback([call],{status:j<i?'pending_human_review':j===i?'draft_status_unknown':'not_submitted'});
+         feedback([call],{status:j<i?'pending_human_review':j===i?outcomes[i].status:'not_submitted',paymentIssue});
        }
        sealed=true;continue modelLoop;
      }
@@ -1139,6 +1213,6 @@ export function makeHandler(env=process.env, request=fetch){
  if(error.editCode==='promise_decided')return send(409,{code:'promise_decided',error:'Решение по этой карточке уже принято. Проверьте раздел «Обещания».'});
  if(error.editCode==='draft_unavailable')return send(409,{code:error.editCode,error:'Эта версия уже закрыта, изменена или истекла.'});
  if(error.editCode==='edit_invalid')return send(422,{code:error.editCode,error:'Банк не принял изменения. Проверьте условия.'});
- if(error instanceof InsufficientFunds)return send(409,{code:'insufficient_funds',error:'Недостаточно средств. Укажите меньшую сумму в новом черновике.'});return send(400,{error:'Не удалось выполнить запрос. Проверьте доступность сервиса и повторите попытку.'})}}
+ if(error instanceof InsufficientFunds)return send(409,{code:'insufficient_funds',error:'Банк отклонил подтверждение из-за недостаточного остатка. Проверьте сумму и счёт списания.'});return send(400,{error:'Не удалось выполнить запрос. Проверьте доступность сервиса и повторите попытку.'})}}
 }
 export default makeHandler();

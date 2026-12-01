@@ -92,6 +92,9 @@ export async function checkAssistantActions({evaluate,waitFor,view,press,api,key
   const replayed=await api({action:'getOverview'});
   assert.deepEqual(balances(replayed),balances(credited));
   assert.deepEqual(replayed.transactions,credited.transactions);
+  await press(element('#income-dismiss'));
+  await waitFor(element('#income-notice')+'.hidden');
+
 
   const originalDoc=(await api({action:'readDocument',id:'act'})).document;
   last=await ask(documentRequest);await openReview(last);

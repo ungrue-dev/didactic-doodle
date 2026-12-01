@@ -1126,7 +1126,7 @@ test('payment fragments revalidate skipped archive turns, present real payees an
        assert.ok(prompt.includes('Основной (BYN)') && prompt.includes('Резервный (BYN)'));
        if(last.role==='system'){corrected=true;message={content:'С какого счёта — основной или резервный?'}}
        else message={content:'Укажите номер счёта (accountId) и валюту (currency).'};
-     }else message={content:'Ответ по фактам '+(facts.status || facts.missingFields.join(','))};
+     }else message={content:facts.status==='pending_human_review'?'Черновик готов. Проверьте сумму в карточке.':'Уточните '+facts.missingFields.join(', ')+'.'};
    }else{
      assert.equal(user,'Какие документы ждут подписи?');unrelated=true;
      message={content:'Уточните, какой документ вас интересует.'};

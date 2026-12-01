@@ -9,11 +9,14 @@ import {join} from 'node:path'
 import {start} from './loopback.mjs'
 
 import {fixtureModel} from './model-fixture.mjs'
+import {recipientBatchScenario} from './browser-recipient-batch.mjs'
+import {checkArchiveRefresh} from './browser-archive-refresh.mjs'
 import {navigation,checkSectionNavigation} from './browser-navigation.mjs'
 import {checkMonthlyCashflow} from './browser-monthly-cashflow.mjs'
 import {checkDocumentReview} from './browser-documents.mjs'
 import {assistantActionModel,checkAssistantActions} from './browser-assistant-actions.mjs'
 for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['tablet',768,1024,'reduce'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:60000}, async t => {
+  const samePayee=recipientBatchScenario();
   const timeoutMessage='Проверка журнала при тайм-ауте';
   const archiveProbe='Проверка видимости первого обращения';
   let releaseFirstReply,firstReplyRequested=false;
@@ -21,6 +24,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
 
   function model(url,options){
     const {messages}=JSON.parse(options.body);
+    const batchResponse=samePayee.model(url,messages);if(batchResponse)return batchResponse;
     const actionResponse=assistantActionModel(url,messages);if(actionResponse)return actionResponse;
     const requested=messages?.findLast(m=>m.role==='user')?.content;
     if(requested===archiveProbe){
@@ -288,6 +292,9 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelectorAll(".archive-entry").length===21')
   assert.equal((await titles()).at(-1),firstMessage)
   await capture('persistent-chat-history')
+  await checkArchiveRefresh({command,evaluate,waitFor,width,chatId:old.id});
+  await openThreads();
+  await waitFor('document.querySelector(".archive-entry")');
   await clickControl('.archive-new');
   await waitFor(ready+' && location.hash==="#chat"');
   assert.equal(await activeChat(),null);
@@ -885,6 +892,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(closedStatus,409);
   await t.test('assistant review actions require the user to open and confirm verified bank data',
     ()=>checkAssistantActions({evaluate,waitFor,view,press,api,key,command,capture}));
+  await t.test('independent drafts for the same recipient remain unexecuted',
+    ()=>samePayee.check({evaluate,waitFor,view,press,api}));
   await checkDocumentReview({evaluate,waitFor,key,view,api,motion});
   await checkSectionNavigation({command,evaluate,waitFor,view,press,click:clickControl,width,height});
 
