@@ -24,6 +24,14 @@ for(const [method,path,summary,input] of [
  if(input)op.requestBody={required:true,content:{'application/json':{schema:input}}}
  paths['/v1/'+path]={[method]:op}
 }
+const promiseTerms=object({payer:str,amountMinor:amount,currency:{enum:['BYN','USD']},date:{type:'string',format:'date'}})
+paths['/v1/promise-reviews']={get:{summary:'Resolve a proposed due date to a fixed Minsk calendar date without saving a record',parameters:[{name:'date',in:'query',required:true,schema:str}],responses:{200:{description:'ISO date or null when invalid'}}}}
+for(const decision of ['accept','decline']){
+ paths['/v1/promise-reviews/{id}/'+decision]={post:{summary:'Explicit human decision on reviewed immutable promise terms',
+  parameters:[{name:'id',in:'path',required:true,schema:{type:'string',format:'uuid'}},{name:'Idempotency-Key',in:'header',required:true,schema:str}],
+  requestBody:{required:true,content:{'application/json':{schema:object({terms:promiseTerms,approval:approval.properties.approval})}}},
+  responses:{200:{description:'Decision saved or replayed'},403:{description:'Human approval required'},409:{description:'Another decision was already recorded'}}}}
+}
 const floorMinor={type:['integer','null'],minimum:0,maximum:Number.MAX_SAFE_INTEGER,description:'Minor units in the account currency. Null disables the warning.'}
 const floorList=object({accounts:{type:'array',items:object({id:str,name:str,currency:str,floorMinor})}})
 const floorResponse={description:'Current session account thresholds',content:{'application/json':{schema:floorList}}}

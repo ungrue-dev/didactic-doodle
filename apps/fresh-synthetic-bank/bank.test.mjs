@@ -9,7 +9,7 @@ import {handler} from './core.mjs'
 import {blobSqliteStore} from './blob-sqlite.mjs'
 import {fakeBlob} from './test-fixtures/blob.mjs'
 import http from 'node:http'
-import {randomBytes} from 'node:crypto'
+import {randomBytes,randomUUID,createHash} from 'node:crypto'
 for(const engine of ['sqlite','sqlite-blob','postgres']) test(engine+' isolated HTTP payment, replay, approval, incoming and cancellation',{skip:engine==='postgres' && !process.env.BANK_TEST_LOOPBACK_URL},async t=>{
   const svc=randomBytes(32).toString('hex'), human=randomBytes(32).toString('hex')
   const dir=mkdtempSync(join(tmpdir(),'synthetic-bank-'))
@@ -53,6 +53,17 @@ for(const engine of ['sqlite','sqlite-blob','postgres']) test(engine+' isolated 
     amountMinor:3300,currency:'BYN',at:new Date(draft.expiresAt-300000).toISOString()})
   const key='confirm-demo'
   const envelope=(action,key)=>{const expires=Date.now()+60000;return {approval:{expires,signature:signature(human,a.sessionId,action,key,expires)}}}
+  const reviewId=randomUUID(),terms={payer:'Проверка',amountMinor:50,currency:'BYN',date:'2026-12-15'}
+  const fingerprint=createHash('sha256').update(JSON.stringify([terms.payer,terms.amountMinor,terms.currency,terms.date])).digest('hex')
+  const decision=(verb,host=server)=>call('promise-reviews/'+reviewId+'/'+verb,a.proposalToken,{
+    terms,...envelope('promise-review:'+verb+':'+reviewId+':'+fingerprint,reviewId)
+  },reviewId,host)
+  assert.equal((await req('promise-reviews/'+reviewId+'/accept',{terms},reviewId))[0],403)
+  const race=await Promise.all([decision('accept'),decision('decline',replica)])
+  assert.deepEqual(race.map(r=>r[0]).sort(),[200,409])
+  const winner=race.find(r=>r[0]===200), accepted=winner[1].decision==='accepted'
+  assert.deepEqual(await decision(accepted?'accept':'decline'),winner)
+  assert.equal((await req('promises'))[1].records.length,accepted?1:0)
   assert.equal((await req(path+'/confirm',{},key))[0],403)
   const approve=envelope('confirm:'+draft.id,key)
   const [one,two]=await Promise.all([req(path+'/confirm',approve,key),call(path+'/confirm',a.proposalToken,approve,key,replica)])

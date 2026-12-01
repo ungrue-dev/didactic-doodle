@@ -65,7 +65,7 @@ export function chatHistory(env,request,sid){
      const turns=JSON.parse(raw);
      const messages=conversationMessages(turns,requestId,query);
      const last=turns.findLast(turn=>Object.hasOwn(turn,'transferContext'));
-     const previous=turns.findLastIndex(t=>t.actionLog?.includes('promise_saved') && t.id!==requestId);
+     const previous=turns.findLastIndex(t=>t.actionLog?.some(code=>code==='promise_saved'||code==='promise_preview') && t.id!==requestId);
      const promiseInputs=turns.slice(previous+1).filter(t=>t.id!==requestId).slice(-7).map(t=>t.user);
      return {remaining:100-turns.length,messages,promiseInputs,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },

@@ -13,8 +13,8 @@ export function promiseRequest(body){
   if(action==='editPromise'&&keys(body,'action','id','version','terms'))return ['promises/'+id+'/edit',{...terms,version}];
   return null;
 }
-// A model may request registration only for terms grounded in recent user
-// messages. Reads, forecasts and clarification replies never write by themselves.
+// Ground the terms shown in a preview against the user’s messages. Only the
+// separate human decision endpoint can register the reviewed promise.
 const declaration=/обеща(?:л[аи]?|ет|ют|нное поступление|нный плат[её]ж)|(?:добавь|запиши|зарегистрируй|внеси).{0,35}обещани/iu;
 const readOnly=/(?:^|\s)(?:не|отмени|отмена|если|какие|сколько|покажи|какой|перечисли|прогноз)(?:\s|$)|\?/iu;
 const amountPattern=/(?<![\d.,−-])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d{1,8})(?:[.,](\d{1,2}))?\s*(BYN|USD|доллар(?:ов|а)?|белорусских рублей)(?![\p{L}\d])/giu;

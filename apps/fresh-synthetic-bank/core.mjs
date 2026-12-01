@@ -1,7 +1,7 @@
 import {businessData} from './demo-data.mjs'
 import {listFloors,setFloor,reviewFloor,paymentCost} from './balance-floor.mjs'
 import {businessDocuments} from './documents.mjs'
-import {promiseRoute} from './promises.mjs'
+import {dueDate,promiseRoute} from './promises.mjs'
 import {taxRoute,createDemoTaxRegister} from './taxes.mjs'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 function check(ok, status, code) {
@@ -95,6 +95,23 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
         }
         if(resource==='documents')return businessDocuments(row,method,id,action,b,approved,key,clock())
         if(pathname==='/v1/taxes')return taxRoute(s,method,b,clock())
+        if(resource==='promise-reviews'){
+          if(method==='GET' && !id && !action)return {status:200,result:{date:dueDate(q.get('date'),clock())}};
+          check(method==='POST' && id===key && /^[a-f0-9-]{36}$/i.test(id) && ['accept','decline'].includes(action),400,'invalid_promise_decision');
+          const terms=b.terms;
+          check(terms && Object.keys(terms).length===4 && ['payer','amountMinor','currency','date'].every(k=>Object.hasOwn(terms,k)),400,'promise_fields');
+          const fingerprint=digest(JSON.stringify([terms.payer,terms.amountMinor,terms.currency,terms.date]));
+          approved('promise-review:'+action+':'+id+':'+fingerprint);
+          const decisions=s.promiseReviewDecisions??={};
+          if(!Object.hasOwn(decisions,id)){
+            const at=new Date(clock()).toISOString();
+            if(action==='accept'){
+              const saved=promiseRoute(s,'POST',null,null,{...terms,requestId:id},clock());
+              decisions[id]={decision:'accepted',id:saved.result.id,at,actor:'human'};
+            }else decisions[id]={decision:'declined',at,actor:'human'};
+          }
+          return {status:200,result:decisions[id]};
+        }
         if(resource==='promises')return promiseRoute(s,method,id,action,b,clock())
         if(method==='GET' && !id && resource==='accounts') result={customer:s.customer,accounts}
         else if(pathname==='/v1/balance-floors' && (method==='GET'||method==='POST')){

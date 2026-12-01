@@ -436,6 +436,218 @@
         }
       }
     },
+    "/v1/promise-reviews": {
+      "get": {
+        "summary": "Resolve a proposed due date to a fixed Minsk calendar date without saving a record",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ISO date or null when invalid"
+          }
+        }
+      }
+    },
+    "/v1/promise-reviews/{id}/accept": {
+      "post": {
+        "summary": "Explicit human decision on reviewed immutable promise terms",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "terms",
+                  "approval"
+                ],
+                "properties": {
+                  "terms": {
+                    "type": "object",
+                    "required": [
+                      "payer",
+                      "amountMinor",
+                      "currency",
+                      "date"
+                    ],
+                    "properties": {
+                      "payer": {
+                        "type": "string"
+                      },
+                      "amountMinor": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000000000
+                      },
+                      "currency": {
+                        "enum": [
+                          "BYN",
+                          "USD"
+                        ]
+                      },
+                      "date": {
+                        "type": "string",
+                        "format": "date"
+                      }
+                    }
+                  },
+                  "approval": {
+                    "type": "object",
+                    "required": [
+                      "expires",
+                      "signature"
+                    ],
+                    "properties": {
+                      "expires": {
+                        "type": "integer",
+                        "description": "Unix milliseconds; up to five minutes ahead"
+                      },
+                      "signature": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decision saved or replayed"
+          },
+          "403": {
+            "description": "Human approval required"
+          },
+          "409": {
+            "description": "Another decision was already recorded"
+          }
+        }
+      }
+    },
+    "/v1/promise-reviews/{id}/decline": {
+      "post": {
+        "summary": "Explicit human decision on reviewed immutable promise terms",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "terms",
+                  "approval"
+                ],
+                "properties": {
+                  "terms": {
+                    "type": "object",
+                    "required": [
+                      "payer",
+                      "amountMinor",
+                      "currency",
+                      "date"
+                    ],
+                    "properties": {
+                      "payer": {
+                        "type": "string"
+                      },
+                      "amountMinor": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000000000
+                      },
+                      "currency": {
+                        "enum": [
+                          "BYN",
+                          "USD"
+                        ]
+                      },
+                      "date": {
+                        "type": "string",
+                        "format": "date"
+                      }
+                    }
+                  },
+                  "approval": {
+                    "type": "object",
+                    "required": [
+                      "expires",
+                      "signature"
+                    ],
+                    "properties": {
+                      "expires": {
+                        "type": "integer",
+                        "description": "Unix milliseconds; up to five minutes ahead"
+                      },
+                      "signature": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decision saved or replayed"
+          },
+          "403": {
+            "description": "Human approval required"
+          },
+          "409": {
+            "description": "Another decision was already recorded"
+          }
+        }
+      }
+    },
     "/v1/balance-floors": {
       "get": {
         "summary": "Read thresholds for open accounts",

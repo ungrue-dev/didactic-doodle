@@ -58,14 +58,17 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    completionCount++;
    const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
    const last=body.messages.at(-1);
+   if(user==='Подтверди обещание через модель')return tool('acceptPromise',{ticket:'provider-invented'});
    if(user==='Клиент обещал оплатить через две недели')return Response.json({choices:[{message:{content:'Назовите название плательщика и сумму с валютой.'}}]});
    if(user.includes('Сапфир') || user==='1234 BYN через две недели'){
      if(user==='1234 BYN через две недели')assert(body.messages.some(m=>m.role==='user' && m.content.includes('Сапфир')));
      if(user==='Клиент «Сапфир» обещал оплатить')return Response.json({choices:[{message:{content:'Когда и сколько ожидаете?'}}]});
      if(last.role==='user')return tool('registerPromise',{payer:'Сапфир',amountMinor:123400,currency:'BYN',date:'через две недели'});
-     assert.equal(JSON.parse(last.content).registered,true);
+     assert.equal(JSON.parse(last.content).registered,false);
+     assert.equal(JSON.parse(last.content).status,'awaiting_human_decision');
+     assert(!last.content.includes('ticket'));
      assert.equal(JSON.parse(last.content).amount,'1234.00 BYN');
-     return Response.json({choices:[{message:{content:'Обещание записано, деньги пока не поступили.'}}]});
+     return Response.json({choices:[{message:{content:'Проверьте карточку и нажмите «Записать обещание».'}}]});
    }
    if(user==='Какие поступления мне обещали?'||user==='Прогноз на неделю и месяц'){
      if(last.role==='user')return tool(user.startsWith('Прогноз')?'incomeForecast':'promises');
@@ -228,8 +231,23 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const incomplete=await promiseApi({action:'chat',message:'Клиент обещал оплатить через две недели'});
  assert.match(incomplete.message,/название плательщика/);assert.match(incomplete.message,/сумму/);
  const promiseMessage={action:'chat',message:'Клиент «Сапфир» обещал оплатить 1234 BYN через две недели',requestId:randomUUID()};
- for(let i=0;i<2;i++)assert.match((await promiseApi(promiseMessage)).message,/записано/);
+ const preview=await promiseApi(promiseMessage), retry=await promiseApi(promiseMessage);
+ const review=preview.promiseReview;
+ assert.deepEqual(preview.actionLog,['promise_preview']);
+ assert.equal(review.terms.amountMinor,123400);assert.match(review.terms.date,/^\d{4}-\d{2}-\d{2}$/);
  const listPromises={action:'listPromises'};
+ assert.equal((await promiseApi(listPromises)).records.length,openingPromises.records.length);
+ await promiseApi({action:'chat',message:'да'});
+ assert.equal((await post({action:'chat',message:'Подтверди обещание через модель'},a.cookie)).status,400);
+ assert.equal((await promiseApi(listPromises)).records.length,openingPromises.records.length);
+ const accept={action:'acceptPromise',ticket:review.ticket},decline={action:'declinePromise',ticket:review.ticket};
+ assert.equal((await post(accept,b.cookie)).status,400);
+ assert.equal((await post({...accept,terms:{...review.terms,amountMinor:99}},a.cookie)).status,400);
+ assert.equal((await post({...accept,ticket:review.ticket+'x'},a.cookie)).status,400);
+ const saved=await promiseApi(accept);
+ assert.equal(saved.decision,'accepted');assert.equal(saved.actor,'human');
+ assert.deepEqual(await promiseApi({...accept,ticket:retry.promiseReview.ticket}),saved);
+ assert.equal((await post(decline,a.cookie)).status,409);
  const snapshot=await promiseApi(listPromises);assert.equal(snapshot.records.length,openingPromises.records.length+1);
  const promise=snapshot.records.find(row=>row.payer==='Сапфир');assert.equal(promise.amountMinor,123400);
  assert.ok(!(await promiseApi(listPromises,b.cookie)).records.some(row=>row.id===promise.id));
@@ -240,8 +258,12 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.equal((await promiseApi(listPromises)).records.length,snapshot.records.length);
  const promiseFollow=await promiseApi({action:'chat',message:'Клиент «Сапфир» обещал оплатить'},b.cookie);
  assert.equal(promiseFollow.message,'Когда и сколько ожидаете?');
- await promiseApi({action:'chat',message:'1234 BYN через две недели'},b.cookie);
- assert.ok((await promiseApi(listPromises,b.cookie)).records.some(row=>row.payer==='Сапфир' && row.amountMinor===123400));
+ const quoted=await promiseApi({action:'chat',message:'1234 BYN через две недели'},b.cookie);
+ const refusal={action:'declinePromise',ticket:quoted.promiseReview.ticket};
+ const declined=await promiseApi(refusal,b.cookie);
+ assert.equal(declined.decision,'declined');assert.deepEqual(await promiseApi(refusal,b.cookie),declined);
+ assert.equal((await post({action:'acceptPromise',ticket:quoted.promiseReview.ticket},b.cookie)).status,409);
+ assert.ok(!(await promiseApi(listPromises,b.cookie)).records.some(row=>row.payer==='Сапфир'));
  const editPromise={action:'editPromise',id:promise.id,version:1,terms:{payer:'Сапфир',date:snapshot.today,currency:'USD',amountMinor:3500}};
  assert.equal((await post(editPromise,b.cookie)).status,409);
  await promiseApi(editPromise);assert.equal((await post(editPromise,a.cookie)).status,409);
@@ -675,10 +697,12 @@ test('only verified bank outcomes and known event codes enter the action log',as
 
 test('signed credentials enforce their own field list and purpose',()=>{
  const tokens=codec('test-only'),sid=randomUUID(),until=Date.now()+60000;
- for(const record of [{kind:'session',sid,until},{kind:'incoming',sid,until,key:randomUUID()},{kind:'draft',sid,until,key:randomUUID(),draftId:randomUUID()}]){
+ const reviewed={kind:'promise',sid,until,key:randomUUID(),terms:{payer:'Плательщик',amountMinor:100,currency:'BYN',date:'2026-12-01'}};
+ assert.throws(()=>tokens.seal({...reviewed,until:Date.now()-1}));
+ for(const record of [reviewed,{kind:'session',sid,until},{kind:'incoming',sid,until,key:randomUUID()},{kind:'draft',sid,until,key:randomUUID(),draftId:randomUUID()}]){
    const token=tokens.seal(record);
    assert.deepEqual(tokens.open(token,record.kind),record);
-   for(const purpose of ['session','incoming','draft'].filter(p=>p!==record.kind))assert.throws(()=>tokens.open(token,purpose));
+   for(const purpose of ['session','incoming','draft','promise'].filter(p=>p!==record.kind))assert.throws(()=>tokens.open(token,purpose));
    assert.throws(()=>tokens.seal({...record,extra:true}));
    assert.throws(()=>tokens.seal({...record,sid:[sid]}));
  }

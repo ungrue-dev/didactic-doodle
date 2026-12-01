@@ -5,6 +5,7 @@ const tokenFields={
   document:['kind','sid','until','key','docId','revision'],
   session:['kind','sid','until'],
   incoming:['kind','sid','until','key'],
+  promise:['kind','sid','until','key','terms'],
   draft:['kind','sid','until','key','draftId']
 };
 const uuid=/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
@@ -16,6 +17,13 @@ export function exactFields(value,fields){
 export function codec(secret){
   function valid(data,kind){
     if(kind==='document' && (typeof data.docId!=='string' || !/^[a-z][a-z0-9-]{0,40}$/.test(data.docId) || typeof data.revision!=='string' || !/^[a-f0-9]{64}$/.test(data.revision)))throw Error('Invalid document');
+    if(kind==='promise'){
+      const terms=data?.terms;
+      if(!exactFields(terms,['payer','amountMinor','currency','date']) ||
+        typeof terms.payer!=='string' || !terms.payer.trim() || terms.payer.length>80 ||
+        !Number.isSafeInteger(terms.amountMinor) || terms.amountMinor<1 || terms.amountMinor>1e9 ||
+        !['BYN','USD'].includes(terms.currency) || !/^\d{4}-\d{2}-\d{2}$/.test(terms.date))throw Error('Invalid promise terms');
+    }
     if(!Object.hasOwn(tokenFields,kind)||!exactFields(data,tokenFields[kind])||data.kind!==kind||
       !validId(data.sid)||!Number.isSafeInteger(data.until)||data.until<=Date.now()||
       (kind!=='session'&&kind!=='archive'&&!validId(data.key))||(kind==='draft'&&!validId(data.draftId)))throw Error('Invalid token');
