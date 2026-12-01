@@ -29,7 +29,9 @@ export function codec(secret){
         !Number.isSafeInteger(terms.amountMinor) || terms.amountMinor<1 || terms.amountMinor>1e9 ||
         !['BYN','USD'].includes(terms.currency) || !/^\d{4}-\d{2}-\d{2}$/.test(terms.date))throw Error('Invalid promise terms');
     }
-    if(!Object.hasOwn(tokenFields,kind)||!exactFields(data,tokenFields[kind])||data.kind!==kind||
+    const versioned=kind==='promise' && Object.hasOwn(data,'version');
+    if(versioned && !validId(data.version))throw Error('Invalid promise version');
+    if(!Object.hasOwn(tokenFields,kind)||!exactFields(data,versioned?[...tokenFields[kind],'version']:tokenFields[kind])||data.kind!==kind||
       !validId(data.sid)||!Number.isSafeInteger(data.until)||data.until<=Date.now()||
       (kind!=='session'&&kind!=='archive'&&!validId(data.key))||(kind==='draft'&&!validId(data.draftId)))throw Error('Invalid token');
   }

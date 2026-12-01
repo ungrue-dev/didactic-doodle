@@ -3,7 +3,7 @@ import {localPaymentIssue,draftIssue,failedDraftState,issueSummary,issueRules,un
 import {chatTiming} from '../chat-timing.js';
 import {requestCompletion} from '../model-transport.js';
 import {isDocumentSelector,requestedDocumentNumbers} from '../document-selectors.js';
-import {isDestinationChoiceReply,refersToReadDocument,requiresDocumentContext,documentReferenceTool} from '../review-destinations.js';
+import {chartDateReply,isDestinationChoiceReply,refersToReadDocument,requiresDocumentContext,documentReferenceTool} from '../review-destinations.js';
 import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
 import {workspaceReadTools,isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
 import {containsModelInstructions,actionFacts,canonicalCardLabels,draftActions,promiseActions,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
@@ -14,9 +14,10 @@ import {documentAction,validDocumentRequest,humanDocumentAction,documentEnvelope
 import {invalidFloorAmount} from '../settings-proposals.js';
 import {classifyIntent} from '../jev-intent.js';
 import {counterpartyIntent,counterpartyPrompt,counterpartyStatus,ungroundedCounterparty} from '../counterparty-intent.js';
-import {requestsPayerDirectory} from '../promise-evidence.js';
+import {requestsPayerDirectory,promiseDateChange,correctedPromiseDate,verifyPromiseFields} from '../promise-evidence.js';
+import {claimPromiseVersion,pendingPromiseVersion,promiseDecisionKey} from '../promise-card-versions.js';
 import {collectionPrompt,clarificationQuestion,inaccurateClarification,claimsPromiseSaved,claimsPromiseCard} from '../promise-collection.js';
-import {promiseAction,promiseRequest,promiseEvidence,verifiedPromise,promiseRead} from '../promised-incoming.js';
+import {promiseAction,promiseRequest,promiseEvidence,promiseRead} from '../promised-incoming.js';
 import {agentActions,readTool} from '../agent-actions.js';
 import {displayPlanTerms} from '../plan-terminology.js';
 import {archiveText} from '../conversation-text.js';
@@ -278,8 +279,10 @@ export function makeHandler(env=process.env, request=fetch){
  let timing;
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
  let record,archiveOwner,reviewChat,workspaceReview,payerQuestionId,payerDirectory,counterpartyTurn,counterpartyForm;
- let conversation=[],promiseInputs=[],priorPromiseBinding,promiseBinding,paymentTrail=[],lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
+ let replayPromise=false,conversation=[],promiseInputs=[],priorPromiseBinding,promiseBinding,paymentTrail=[],lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
  const actions=agentActions();
+ const reviewedKeys=[];
+ let replay,requestProof,originalBinding;
  const send=async(status,data)=>{
    if(typeof data.message==='string')data={...data,message:displayPlanTerms(data.message)};
    if(typeof data.error==='string')data={...data,error:displayPlanTerms(data.error)};
@@ -425,9 +428,21 @@ export function makeHandler(env=process.env, request=fetch){
      if(accepted===-1)return send(404,{error:'Чат не найден.'});
      if(accepted===-2)return send(409,{code:'request_changed',error:'С этим идентификатором уже принято другое сообщение.'});
      if(accepted===0)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
-     record=response=>history.append(body.chatId,requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide,promiseBinding,counterpartyTurn);
+     requestProof=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify([body.chatId,requestId,body.message,
+       body.selection?.listId??null,body.selection?.id??null,body.payerQuestionId??null])).digest('hex');
+     record=response=>history.append(body.chatId,requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide,promiseBinding,counterpartyTurn,
+       reviewedKeys.length?{binding:originalBinding,requestProof,keys:reviewedKeys}:undefined);
      const window=await history.conversation(body.chatId,requestId,body.message);
      if(!window)return send(404,{error:'Чат не найден.'});
+     replay=window.replay;
+     if(replay){
+       record=undefined;
+       const sameInput=replay.proof?replay.proof.requestProof===requestProof:replay.user===body.message;
+       if(!sameInput)return send(409,{code:'request_changed',error:'Повторите исходный запрос без изменений.'});
+       if(!currentBinding || (replay.proof && replay.proof.binding!==currentBinding))
+         return send(409,{code:'draft_unavailable',error:'Исходная банковская сессия недоступна.'});
+     }
+     replayPromise=window.replayPromise;
      conversation=window.messages;promiseInputs=window.promiseInputs;priorPromiseBinding=window.promiseBinding;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;lastReview=window.lastReview;lastReviewGuide=window.lastReviewGuide;reference=window.reference;
 
    }
@@ -499,6 +514,7 @@ export function makeHandler(env=process.env, request=fetch){
    try{return await readBankResponse(...args)}finally{finish?.()}
  }
  if(!session){
+   if(replay)return send(409,{code:'draft_unavailable',error:'Исходная банковская сессия недоступна.'});
    if(body.action==='createDocument')return send(409,{error:'Банковская сессия истекла. Откройте раздел «Документы» ещё раз.'});
    if(body.action==='readDocumentFile')return send(404,{error:'Файл не найден в этой сессии.'});
    if(createCounterparty)return send(409,{error:'Банковская сессия истекла. Откройте список плательщиков заново.'});
@@ -581,6 +597,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  if(promiseDecision){
    const decision=body.action==='acceptPromise'?'accept':'decline';
+   if(card.version && !await claimPromiseVersion(env,scopedRequest,card,decision,timing))return send(409,{code:'promise_version_closed',error:'Эта версия карточки уже изменена или закрыта. Проверьте актуальные условия.'});
    const terms=card.terms;
    const fingerprint=createHash('sha256').update(JSON.stringify([terms.payer,terms.amountMinor,terms.currency,terms.date,...(Object.hasOwn(terms,'accountId')?[terms.accountId]:[])])).digest('hex');
    const target='promise-review:'+decision+':'+card.key+':'+fingerprint;
@@ -599,13 +616,39 @@ export function makeHandler(env=process.env, request=fetch){
  }
  const command=isChat && /^\/повтор(?:\s+([\s\S]*))?$/iu.exec(body.message.trim());
  const memoryScope=body.chatId?sid+':'+body.chatId:sid;
+ originalBinding=conversationBinding(memoryScope);
+ const draftRequestKey=(requestId,index)=>createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify(['draft',memoryScope,requestId,index])).digest('hex');
+ if(replay){
+   // Older turns have the same bank idempotency index, but no stored key list.
+   const byTurn=()=>Array.from({length:8},(_,index)=>draftRequestKey(body.requestId,index));
+   async function readKeys(keys){
+     const query=new URLSearchParams({chatId:body.chatId});
+     for(const key of keys)query.append('key',key);
+     const result=await bank('pending-drafts?'+query);
+     check(Number.isSafeInteger(result.matched) && Array.isArray(result.drafts));
+     return result;
+   }
+   try{
+     let result=await readKeys(replay.proof?.keys??byTurn());
+     if(!replay.proof && !result.matched && replay.previousOperation?.binding===originalBinding && replay.previousOperation.operation){
+       result=await readKeys([draftRequestKey(replay.previousOperation.operation,0)]);
+     }
+     actions.events.push('status_read');
+     const now=Date.now();
+     const cards=result.drafts.filter(d=>threadId(d.id) && d.status==='pending' && Number.isSafeInteger(d.expiresAt) && d.expiresAt>now)
+       .map(draft=>({draft,ticket:tokens.seal({sid,kind:'draft',key:draft.id,draftId:draft.id,until:Math.min(draft.expiresAt,until)})}));
+     if(!cards.length)return send(200,{source:'system',error:'По этому запросу нет черновиков, ожидающих подтверждения.'});
+     actions.events.push('awaiting_confirmation');
+     return send(200,{source:'system',error:cards.length===1?'Банк вернул действующий черновик.':'Банк вернул действующие черновики.',...(cards.length===1?cards[0]:{drafts:cards})});
+   }catch{return send(503,{code:'draft_status_unknown',error:'Не удалось заново проверить черновики. Повторите запрос.'})}
+ }
  const saveMemory=isChat?await chatMemory(env,scopedRequest,memoryScope,session,timing):null;
  async function remember(data){
    await saveMemory(data);
    session=data;
  }
  async function review(args,account,payee,requestId,i,includeClosed=false){
-       const draftKey=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify(['draft',memoryScope,requestId,i])).digest('hex');
+       const draftKey=draftRequestKey(requestId,i);
        const finish=actions.begin('draft_unknown');
        let draft;
        try{draft=await bank('drafts',args,{'Idempotency-Key':draftKey,...(includeClosed?{'X-Check-Draft-Funds':'1'}:{}),...(body.chatId?{'X-Source-Chat':body.chatId}:{})})}catch(error){
@@ -617,6 +660,7 @@ export function makeHandler(env=process.env, request=fetch){
          finish('status_read');return {closed:{id:draft.id,status:draft.status}};
        }
        const card=reviewCard(draft,args,account,payee);
+       reviewedKeys.push(draftKey);
        finish('draft_created');actions.events.push('awaiting_confirmation');
        return card;
  }
@@ -689,7 +733,7 @@ export function makeHandler(env=process.env, request=fetch){
    if(sources.length!==1 || sources[0].status!=='open' || sources[0].currency!==currency)return;
    return {payeeId:payee.id,accountId:sources[0].id,currency,choices,until:Date.now()+120000,key:randomUUID()};
  }
- const binding=conversationBinding(memoryScope);
+ const binding=originalBinding;
  let active=session.collection?.until>Date.now()?session.collection:null;
  const verified=savedTransfer?.binding===binding?savedTransfer.terms:null;
  const ordinal=recipientReference(body.message);
@@ -708,6 +752,20 @@ export function makeHandler(env=process.env, request=fetch){
    delete active.recipientHint;delete active.confirmPayee;
 
  }
+ // The archive identifies the immediately preceding card. Its short-lived bank context
+ // belongs to this exact chat and banking session, including after switching tabs.
+ const recentReview=body.chatId && session.reviewContext?.bankSessionId===session.sessionId &&
+   session.reviewContext.until>Date.now()?session.reviewContext:undefined;
+ if(replayPromise){
+   if(recentReview?.kind!=='promise' || recentReview.version!==body.requestId || !await pendingPromiseVersion(env,scopedRequest,{...recentReview,sid},timing))
+     return send(409,{code:'promise_version_closed',error:'Эта версия карточки уже изменена или закрыта. Проверьте актуальные условия.'});
+   const {key,version,terms,until,accountName}=recentReview;
+   actions.events.push('promise_preview');
+   return send(200,{source:'system',message:'Проверьте карточку план-поступления.',promiseReview:{terms,ticket:tokens.seal({kind:'promise',sid,key,version,terms,until}),...(accountName?{accountName}:{})}});
+ }
+ const previousPlan=lastReview==='promise' && recentReview?.kind==='promise'?recentReview:undefined;
+ const chartReference=lastReview==='workspace:cashflow' && recentReview?.kind==='cashflow' && chartDateReply(body.message)
+   ?{kind:'cashflow',accountId:recentReview.accountId,currency:recentReview.currency}:undefined;
  const priorPromise=body.chatId?(priorPromiseBinding===binding?promiseInputs:[]):session.promiseInputs||[];
  if(!body.chatId && priorPromise.length)conversation=priorPromise.map(content=>({role:'user',content}));
  const counterparty=!command && !body.selection && !body.payerQuestionId && counterpartyIntent(body.message,session.counterpartyName===true);
@@ -716,12 +774,14 @@ export function makeHandler(env=process.env, request=fetch){
  const newPromise=!counterparty && !command && !body.selection && !/^плательщик:/iu.test(body.message.trim()) && promiseEvidence([body.message]);
  const promiseMessages=counterparty?priorPromise:[...(newPromise?[]:priorPromise),body.message];
  let collection=!command && !body.selection && (newPromise || (priorPromise.length?promiseEvidence(promiseMessages):null));
- let promiseToday;
- if(collection){
+ let promiseToday,revisedDate;
+ const changeDate=previousPlan && !newPromise && !counterparty && !command && !body.selection && promiseDateChange(body.message);
+ if(collection || changeDate){
    // Resolve yearless and relative dates against the actual bank's calendar.
    ({date:promiseToday}=await bank('promise-reviews?date='+encodeURIComponent('сегодня')));
    check(typeof promiseToday==='string' && /^\d{4}-\d{2}-\d{2}$/u.test(promiseToday));
-   collection=promiseEvidence(promiseMessages,promiseToday);
+   if(changeDate)revisedDate=correctedPromiseDate(changeDate,previousPlan.terms.date,promiseToday);
+   collection=revisedDate?{terms:{...previousPlan.terms,date:revisedDate},missing:[],ambiguous:[],complete:true}:promiseEvidence(promiseMessages,promiseToday);
  }
  if(counterparty && collection?.complete)collection=null;
  if(counterparty && !counterparty.declined){
@@ -789,7 +849,7 @@ export function makeHandler(env=process.env, request=fetch){
  const destinationChoice=offeredDestination?.until>Date.now() && isDestinationChoiceReply(body.message,offeredDestination)
    ?{kind:offeredDestination.kind,ids:offeredDestination.ids,...(offeredDestination.kind==='document' && offeredDestination.mode?{mode:offeredDestination.mode}:{}),...(offeredDestination.kind==='cashflow'?{date:offeredDestination.date}:{})}:undefined;
  if(offeredDestination || (previousDocument && !readReference))await remember({...session,destinationChoice:undefined,lastReadDocument:readReference?previousDocument:undefined});
- let reviewRoute=counterparty?undefined:referringToDocument?{name:'reviewDestination',kind:'document'}:destinationChoice?{name:'reviewDestination',kind:destinationChoice.kind}:requestedWorkspaceReview(body.message);
+ let reviewRoute=counterparty?undefined:chartReference?{name:'reviewDestination',kind:'cashflow'}:referringToDocument?{name:'reviewDestination',kind:'document'}:destinationChoice?{name:'reviewDestination',kind:destinationChoice.kind}:requestedWorkspaceReview(body.message);
  const negativeFloor=reviewRoute?.name==='prepareBalanceFloor' && invalidFloorAmount(body.message);
  if(negativeFloor){
    reviewRoute=undefined;
@@ -816,7 +876,7 @@ export function makeHandler(env=process.env, request=fetch){
    instruction:'Предложи нажать «Открыть форму документа» и заполнить её. Сохранение и подпись требуют отдельных действий пользователя.'})});
  if(counterparty)messages.splice(-1,0,{role:'system',content:JSON.stringify(counterpartyPrompt(counterpartyForm))});
  if(reviewRoute && reviewRoute.name!=='registerPromise')messages.splice(-1,0,{role:'system',content:JSON.stringify({
-   requestedTool:reviewRoute.name,kind:reviewRoute.kind,offeredChoice:destinationChoice,
+   requestedTool:reviewRoute.name,kind:reviewRoute.kind,offeredChoice:destinationChoice,...(chartReference?{previouslySelectedAccount:chartReference}:{}),
    ...(referringToDocument?{previouslyReadDocumentId:readReference?.lastReadId??null,
      reviewInstructions:'Запрошен только переход к форме просмотра документа. Решение о подписи, отправке или отмене принимает человек в интерфейсе. Используй kind=document. Если ID неизвестен, опусти id: банк вернёт варианты. Подписывает исключительно пользователь.'}:{}),
    instruction:'Пользователь явно запросил действие. Вызови указанный инструмент для проверки по данным банка. Описывай карточку только после её подготовки.'
@@ -1232,10 +1292,14 @@ export function makeHandler(env=process.env, request=fetch){
    try{
      const explicitDocumentNumber=c.args.kind==='document' && requestedDocumentNumbers(body.message).length===1;
      const outcome=c.invalidDocumentId && !explicitDocumentNumber?{result:{status:'clarify',reason:'invalid_document_identifier'}}:
-       await reviewChat.prepare(c.name,c.args,body.message,body.requestId,readReference||destinationChoice);
+       await reviewChat.prepare(c.name,c.args,body.message,body.requestId,chartReference||readReference||destinationChoice);
      if(c.name==='reviewDestination' && outcome.result.status==='clarify' && Array.isArray(outcome.result.choices)){
        const ids=outcome.result.choices.slice(0,8).map(row=>row.id);
        if(ids.length)await remember({...session,destinationChoice:{kind:c.args.kind,ids,...(c.args.kind==='document' && outcome.result.mode?{mode:outcome.result.mode}:{}),...(c.args.kind==='cashflow' && outcome.result.date?{date:outcome.result.date}:{}),until:Date.now()+120000}});
+     }
+     if(outcome.review?.preview.kind==='cashflow' && body.chatId){
+       const {accountId,currency}=outcome.review.preview;
+       await remember({...session,reviewContext:{kind:'cashflow',bankSessionId:session.sessionId,accountId,currency,until:Date.now()+120000}});
      }
      if(outcome.documentReference)documentsRead.set(outcome.documentReference.id,outcome.documentReference.revision);
      workspaceReview=outcome.review;finish(workspaceReview?'workspace_review_ready':'workspace_review_unavailable');
@@ -1292,7 +1356,7 @@ export function makeHandler(env=process.env, request=fetch){
    const c=calls[0];
    if(expectedTool==='registerPromise'){expectedTool=undefined;sealed=true}
    let result;
-   const terms=collection?.complete?verifiedPromise(c.args,promiseMessages,promiseToday):null;
+   const terms=collection?.complete?verifyPromiseFields(c.args,collection.terms,promiseToday):null;
    if(!terms){result={registered:false,validation:'promise_terms_unverified',requiredFields:['payer','amountMinor','currency','date']}}
    else{
      const [{date},directory]=await Promise.all([bank('promise-reviews?date='+encodeURIComponent(terms.date)),terms.accountId?bank('accounts'):null]);
@@ -1301,7 +1365,12 @@ export function makeHandler(env=process.env, request=fetch){
      else if(!date){result={registered:false,validation:'invalid_calendar_date',field:'date'}}
      else{
        const reviewed={...terms,date};
-       const ticket=tokens.seal({kind:'promise',sid,key:body.requestId||randomUUID(),terms:reviewed,until:Date.now()+300000});
+       const version=body.requestId||randomUUID(),until=Date.now()+300000;
+       const key=revisedDate?previousPlan.key:body.chatId?promiseDecisionKey(body.chatId,version):version;
+       if(revisedDate && !await claimPromiseVersion(env,scopedRequest,{...previousPlan,sid},'replaced:'+version,timing))
+         return send(409,{code:'promise_version_closed',error:'Эта карточка уже закрыта или изменена. Проверьте актуальное план-поступление.'});
+       if(body.chatId)await remember({...session,reviewContext:{kind:'promise',bankSessionId:session.sessionId,key,version,terms:reviewed,until,...(account?{accountName:account.name}:{})}});
+       const ticket=tokens.seal({kind:'promise',sid,key,...(body.chatId?{version}:{}),terms:reviewed,until});
        promiseBinding=undefined;promiseReview={terms:reviewed,ticket,...(account?{accountName:account.name}:{})};sealed=true;
        actions.events.push('promise_preview');
        result={status:'awaiting_human_decision',registered:false,payer:terms.payer,amount:(terms.amountMinor/100).toFixed(2)+' '+terms.currency,date,credited:false,...(account?{accountId:account.id,accountName:account.name}:{})};

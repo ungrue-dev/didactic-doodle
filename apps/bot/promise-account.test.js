@@ -520,3 +520,42 @@ test('false promise confirmations preserve the actionable counterparty form and 
   assert.deepEqual(review.promiseReview?.terms,{payer:company,date:'2026-12-12',amountMinor:10000,currency:'BYN'});
   assert.deepEqual(writes,['/v1/promise-payers']);assert.deepEqual((await action('listPromises')).records,original);
 });
+
+test('a date correction replaces only the latest unconfirmed plan in this bank chat',async t=>{
+  const {action}=await intentHttp(t,'off',input=>{
+    const collection=input.messages.filter(m=>m.role==='system' && m.content.startsWith('{'))
+      .map(m=>JSON.parse(m.content)).find(c=>c.promiseCollection)?.promiseCollection;
+    if(input.tool_choice?.function?.name==='registerPromise')return call('registerPromise',collection.terms);
+    if(collection?.missing.includes('payer'))return say('Укажите плательщика.');
+    return say('Проверьте реквизиты.');
+  });
+  const chatId=(await action('newChat')).chat.id,other=(await action('newChat')).chat.id;
+  const ask=(message,id=chatId,requestId=randomUUID(),status=200)=>action('chat',{chatId:id,requestId,message},status);
+  const list=async()=>(await action('listPromises')).records;
+  const before=await list();
+  const open=await ask('Добавь план-поступление на 100 BYN 12 декабря на резервный счёт');
+  assert.ok(open.payerDirectory.questionId);
+  const first=(await ask('УНП 001234567')).promiseReview;
+  assert.deepEqual(first.terms,{payer:'УНП 001234567',amountMinor:10000,date:'2026-12-12',currency:'BYN',accountId:'reserve'});
+  assert.equal((await ask('Лучше на 19 декабря',other)).promiseReview,undefined);
+  const id=randomUUID(),change='Нет, не 12 декабря, а 19 декабря.';
+  const corrected=(await ask(change,chatId,id)).promiseReview;
+  assert.deepEqual(corrected.terms,{...first.terms,date:'2026-12-19'});
+  assert.deepEqual((await ask(change,chatId,id)).promiseReview,corrected,'a lost reply recovers the same live card');
+  assert.deepEqual(await list(),before);
+  const foreign=new Map();const foreignChat=(await action('newChat',{},200,foreign)).chat.id;
+  const elsewhere=await action('chat',{chatId:foreignChat,requestId:randomUUID(),message:'Лучше на 19 декабря'},200,foreign);
+  assert.equal(elsewhere.promiseReview,undefined);
+  await action('acceptPromise',{ticket:corrected.ticket},400,foreign);
+  for(const operation of ['acceptPromise','declinePromise'])await action(operation,{ticket:first.ticket},409);
+  const final=(await ask('Лучше на 20 декабря')).promiseReview;
+  assert.deepEqual(final.terms,{...first.terms,date:'2026-12-20'});
+  await ask(change,chatId,id,409);
+  await action('acceptPromise',{ticket:corrected.ticket},409);
+  const decisions=await Promise.all([action('acceptPromise',{ticket:final.ticket}),action('acceptPromise',{ticket:final.ticket})]);
+  assert.deepEqual(decisions[0].id,decisions[1].id);
+  const saved=await list();assert.equal(saved.length,before.length+1);
+  assert.equal(saved.find(row=>row.id===decisions[0].id).dueDate,'2026-12-20');
+  await ask('Лучше на 21 декабря',chatId,randomUUID(),409);
+  assert.deepEqual(await list(),saved);
+});

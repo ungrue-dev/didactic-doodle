@@ -1517,7 +1517,12 @@ test('the last verified transfer field creates exactly one pending bank draft ev
     if(expected){
       assert.deepEqual([result.draft.payeeId,result.draft.accountId,result.draft.currency,result.draft.status],['p21','main','BYN','pending']);
       assert(result.actionLog.includes('awaiting_confirmation'));
-      if(steps.at(-1)==='select')assert.equal((await post(click,409)).code,'choice_unavailable');
+      if(steps.at(-1)==='select'){
+        const recovered=await post(click);
+        assert.equal(recovered.draft.id,result.draft.id);
+        assert.deepEqual(recovered.actionLog,['status_read','awaiting_confirmation']);
+        assert.equal((await post({...click,requestId:randomUUID()},409)).code,'choice_unavailable');
+      }
     }else assert(result.actionLog.includes('terms_insufficient'));
     assert.equal((await activity('pending')).length,previous+(expected?1:0));
   }
@@ -1583,7 +1588,18 @@ test('a verified named payee and amount survive model reads until a short source
     assert.equal((await activity('pending')).length,pending+index+1);
     assert.equal((await ask(chat,reply)).draft,undefined);
   }
-  assert.equal(drafts.length,3);assert.equal(leakOnce,false);
+  // A skipped collect call on a correction cannot leave 500/90 BYN available for a later source reply.
+  const correction=await open();
+  await ask(correction,'Переведи 90 BYN получателю '+target.payeeName);
+  await ask(correction,'нет, пусть будет 37 BYN');
+  const corrected=await ask(correction,'с основного');
+  assert.equal(corrected.draft.amountMinor,3700);
+  const conflicted=await open();
+  await ask(conflicted,'Переведи 90 BYN получателю '+target.payeeName);
+  await ask(conflicted,'поправка: 37 или 45 BYN');
+  assert.equal((await ask(conflicted,'основной')).draft,undefined);
+  assert.equal((await activity('pending')).length,pending+4);
+  assert.equal(drafts.length,4);assert.equal(leakOnce,false);
   assert.deepEqual((await post({action:'getOverview'})).accounts,opening.accounts);
   assert.deepEqual(await activity('transactions'),operations);
 });
