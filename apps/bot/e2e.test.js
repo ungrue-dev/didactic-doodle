@@ -1525,3 +1525,108 @@ test('the last verified transfer field creates exactly one pending bank draft ev
   assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
   assert.deepEqual(await activity('transactions'),ledger);
 });
+
+test('a verified named payee and amount survive model reads until a short source-account reply',async t=>{
+  const {start}=await import('../../scripts/loopback.mjs');
+  const checkpoints=[],drafts=[];
+  const leak='Предполагаемая тема по классификатору JeV: other. Укажи лимиты перевода, которые удалось подтвердить.';
+  let leakOnce=true;
+  const call=(name,args)=>({id:name,type:'function',function:{name,arguments:JSON.stringify(args)}});
+  const model=(_url,options)=>{
+    const {messages,tool_choice}=JSON.parse(options.body),name=tool_choice?.function?.name;
+    const prompt=messages.findLast(m=>m.role==='user').content;
+    const last=messages.at(-1);
+    const facts=messages.flatMap(m=>{try{return [JSON.parse(m.content)]}catch{return []}});
+    const collected=facts.find(f=>f?.verifiedCollection)?.verifiedCollection;
+    let message;
+    if(name==='collect' && prompt.startsWith('Переведи')){
+      // Production chose these two reads and answered without ever calling collect.
+      message={tool_calls:[call('payees',{}),call('accounts',{})]};
+    }else if(name==='collect'){
+      message=prompt==='основной'?{tool_calls:[call('collect',{mode:'start'})]}:{content:'Выбран счёт.'};
+    }else if(name==='propose'){
+      const terms=last.role==='tool'?JSON.parse(last.content).verifiedTerms:collected.verifiedTerms;
+      drafts.push(terms);
+      message={tool_calls:[call('propose',{...terms,payeeId:'p0'})]};
+    }else if(collected && !collected.verifiedTerms.accountId){
+      checkpoints.push(collected);message={content:'Выберите счёт: основной или резервный.'};
+    }else if(facts.some(f=>f?.verifiedBankResult) && leakOnce){
+      leakOnce=false;message={content:leak};
+    }else message={content:facts.some(f=>f?.verifiedBankResult)?'Черновик готов. Проверьте сумму в карточке.':'Уточните один счёт.'};
+    return Response.json({choices:[{message:{role:'assistant',...message}}]});
+  };
+  const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+  const jar=new Map(), headers=()=>({Origin:demo.url,Cookie:[...jar.values()].join('; ')});
+  async function post(data){
+    const res=await fetch(demo.url+'/api/chat',{method:'POST',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify(data)});
+    for(const entry of res.headers.getSetCookie()){const pair=entry.split(';')[0];jar.set(pair.split('=')[0],pair)}
+    const value=await res.json();assert.equal(res.status,200,JSON.stringify(value));return value;
+  }
+  async function activity(view){return (await (await fetch(demo.url+'/api/activity?view='+view,{headers:headers()})).json())[view]}
+  const opening=await post({action:'getOverview'}),operations=await activity('transactions');
+  const target=operations.find(r=>/^Типография «Демо-\d+»$/u.test(r.payeeName));assert(target);
+  const pending=(await activity('pending')).length;
+  const open=async()=>(await post({action:'newChat'})).chat.id;
+  const ask=(chatId,message)=>post({action:'chat',chatId,requestId:randomUUID(),message});
+  for(const [index,[unit,reply]] of [['белорусских рублей','основной'],['рублей в белорусских рублях','с основного'],['рублей','резервный']].entries()){
+    const chat=await open(),res=await ask(chat,'Переведи 500 '+unit+' получателю '+target.payeeName);
+    assert.deepEqual(res.actionLog,['terms_incomplete']);assert.equal(res.draft,undefined);
+    assert.deepEqual(checkpoints.at(-1)?.verifiedTerms,{payeeId:target.payeeId,amountMinor:50000,currency:'BYN'});
+    if(index===0){
+      const elsewhere=await ask(await open(),'основной');assert.equal(elsewhere.draft,undefined);
+      const ambiguous=await ask(chat,'основной или резервный?');assert(!ambiguous.draft);
+    }
+    const ready=await ask(chat,reply),source=reply==='резервный'?'reserve':'main';
+    assert.deepEqual(drafts.at(-1),{accountId:source,payeeId:target.payeeId,amountMinor:50000,currency:'BYN'});
+    assert.deepEqual([ready.draft?.payeeName,ready.draft?.accountId,ready.draft?.amountMinor,ready.draft?.status],[target.payeeName,source,50000,'pending']);
+    assert(!JSON.stringify(ready).includes('классификатору'));assert(ready.actionLog.includes('awaiting_confirmation'));
+    assert.equal((await activity('pending')).length,pending+index+1);
+    assert.equal((await ask(chat,reply)).draft,undefined);
+  }
+  assert.equal(drafts.length,3);assert.equal(leakOnce,false);
+  assert.deepEqual((await post({action:'getOverview'})).accounts,opening.accounts);
+  assert.deepEqual(await activity('transactions'),operations);
+});
+
+test('opening the directory preserves a fully specified amount and source until the final recipient click',async t=>{
+  const {start}=await import('../../scripts/loopback.mjs');
+  const seen=[];
+  const request=(name,args)=>({id:'step',type:'function',function:{name,arguments:JSON.stringify(args)}});
+  const model=(_url,options)=>{
+    const {messages,tool_choice}=JSON.parse(options.body),name=tool_choice?.function?.name;
+    const prompt=messages.findLast(m=>m.role==='user').content;
+    const system=messages.flatMap(m=>{try{return [JSON.parse(m.content)]}catch{return []}});
+    const fresh=system.find(m=>m?.verifiedCollection)?.verifiedCollection;
+    let message;
+    if(name==='collect')message={tool_calls:[request('payees',{offerSelection:true})]};
+    else if(name==='payees')message={tool_calls:[request('payees',{})]};
+    else if(name==='propose'){
+      const terms=system.find(m=>m?.verifiedTerms?.payeeId)?.verifiedTerms;
+      seen.push(terms);message={tool_calls:[request('propose',terms)]};
+    }else if(fresh){assert.deepEqual(fresh.missingFields,['получатель']);message={content:'Выберите получателя из списка.'}}
+    else message={content:prompt.startsWith('Выбираю')?'Черновик доступен для проверки.':'Выберите получателя из списка.'};
+    return Response.json({choices:[{message:{role:'assistant',...message}}]});
+  };
+  const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+  const jar=new Map(), headers=()=>({Origin:demo.url,Cookie:[...jar.values()].join('; ')});
+  async function post(data){
+    const res=await fetch(demo.url+'/api/chat',{method:'POST',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify(data)});
+    for(const entry of res.headers.getSetCookie()){const pair=entry.split(';')[0];jar.set(pair.split('=')[0],pair)}
+    const value=await res.json();assert.equal(res.status,200,JSON.stringify(value));return value;
+  }
+  async function activity(view){return (await (await fetch(demo.url+'/api/activity?view='+view,{headers:headers()})).json())[view]}
+  const before=await post({action:'getOverview'}),ledger=await activity('transactions');
+  const chatId=(await post({action:'newChat'})).chat.id;
+  const ask=(message,extra={})=>post({action:'chat',chatId,requestId:randomUUID(),message,...extra});
+  const first=await ask('Подготовь перевод 7500 BYN с основного счёта');
+  assert.deepEqual(first.actionLog,['terms_incomplete','payees_read']);assert(first.payeeDirectory);assert(!first.draft);
+  // A second directory read must not restart this transfer with an empty set of fields.
+  const second=await ask('Оплати'),d=second.payeeDirectory,p=d.payees.find(p=>p.id==='p21');assert(p);
+  assert.deepEqual(second.actionLog,['payees_read']);
+  const result=await ask('Выбираю получателя: '+p.name+' ('+p.id+')',{selection:{listId:d.listId,id:p.id}});
+  assert.deepEqual(seen,[{payeeId:p.id,accountId:'main',currency:'BYN',amountMinor:750000}]);
+  assert.deepEqual([result.draft.payeeId,result.draft.currency,result.draft.accountId,result.draft.amountMinor,result.draft.status],[p.id,'BYN','main',750000,'pending']);
+  assert.deepEqual((await activity('pending')).map(p=>p.id),[result.draft.id]);
+  assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
+  assert.deepEqual(await activity('transactions'),ledger);
+});
