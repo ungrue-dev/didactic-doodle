@@ -239,7 +239,7 @@ function archivedPending(root,chatId){
 const sending=new Set();
 let navigating=false,preparing=false;
 function updateComposer(){
- const disabled=navigating||preparing||sending.has(historyUI?.id);
+ const disabled=(navigating && !historyUI?.creating)||preparing||sending.has(historyUI?.id);
  form.querySelector('button').disabled=disabled;
 }
 function notifyError(message){
@@ -327,7 +327,7 @@ function renderPayeeDirectory(line,directory,chatId){
 }
 form.onsubmit=event=>{event.preventDefault();return submitChat(input.value.trim())};
 async function submitChat(message,selection,sourceChat){
- if(!message||navigating||preparing||sending.has(historyUI.id))return;
+ if(!message||(navigating && !historyUI.creating)||preparing||sending.has(historyUI.id))return;
  preparing=true;updateComposer();
  let chatId;
  try{chatId=await historyUI.ensure()}finally{preparing=false;updateComposer()}

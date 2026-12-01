@@ -680,11 +680,22 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('document.querySelector("#log article:last-child strong")?.textContent'),'Сообщение сервиса');
   assert.deepEqual(await items('#log article:last-child'),['Проверил счета и остатки']);
   await openThreads();
-  await evaluate('document.querySelector("#new-chat").click()');
-  await waitFor('!document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer")');
+  // Allow the user to type or select a prompt while the archive creates the chat.
+  await evaluate(`const createChatFetch=window.fetch;
+    window.fetch=async (...args)=>{
+      if(args[0]==='/api/chat' && JSON.parse(args[1].body).action==='newChat'){
+        window.fetch=createChatFetch;
+        await new Promise(resolve=>{window.releaseChatCreation=resolve});
+      }
+      return createChatFetch(...args);
+    };
+    document.querySelector('#new-chat').click()`);
+  await waitFor('window.releaseChatCreation && !document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer")');
   assert.ok(await evaluate('document.querySelector("#intro nav [data-batch-example]")'));
   await evaluate('document.querySelector("#intro nav button").focus()');
   await key('Enter','Enter');
+  await waitFor('document.querySelector("footer form button").disabled');
+  await evaluate("window.releaseChatCreation()");
   await waitFor('document.querySelector("#log .mine")?.textContent==="Показать баланс" && document.querySelector("#intro").hidden && document.querySelector("#log .answer")');
   await evaluate("document.querySelector('#balance-floor').open=true");
   await waitFor("document.querySelector('#balance-floor input').value==='999999.00'");

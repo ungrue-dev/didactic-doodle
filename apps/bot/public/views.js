@@ -228,10 +228,17 @@ export function installHistory({post,activate,blocked,showError}){
     }
     finally{if(own===generation){blocked(false);create.disabled=false}}
   }
+  let creating=null;
   function fresh(background=false){
+    const pending={};
+    creating=pending;
     active=null;persist(null);
-    activate([],null,true);
-    return select(null,true,false,background);
+    activate([],null,background);
+    closeDrawer();
+    pending.ready=select(null,true,true,background).finally(()=>{
+      if(creating===pending)creating=null;
+    });
+    return pending.ready;
   }
   create.onclick=()=>fresh();
   async function start(){
@@ -245,7 +252,7 @@ export function installHistory({post,activate,blocked,showError}){
   }
   const ready=start();
   return {
-    ready, get id(){return active},
+    ready, get id(){return active}, get creating(){return Boolean(creating)},
     async newDashboard(){await ready;return fresh(true)},
     async showArchive(panel){
       const section=element(panel,'section');section.className='archive-panel';
@@ -283,7 +290,7 @@ export function installHistory({post,activate,blocked,showError}){
       more.onclick=page;await page();
     },
     openChat(id){return select(id)},
-    async ensure(){await ready;return active||select(null,true,true)},
+    async ensure(){await ready;return creating?.ready || active || select(null,true,true)},
     track(id,work){inflight.set(id,work);work.finally(()=>{if(inflight.get(id)===work)inflight.delete(id)})},
     failed(id,message){errors.set(id,message);if(id!==active)note((entries.find(e=>e.id===id)?.title||'Чат')+' — '+message)},
     async changed(){try{await refresh()}catch(error){note(error.message,()=>this.changed())}}
