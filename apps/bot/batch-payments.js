@@ -84,7 +84,7 @@ function commonOrder(text,accounts,payees,groundedRecipient,explicitAmountMinor)
   if(currencyReply)mask(currencyReply.index,currencyReply[0].length);
   const numbers=[...remainder.matchAll(/(?<![\p{L}\d.,+−-])(\d{1,3}(?:[   ]\d{3})+|\d+)(?:[.,](\d{1,2}))?(?:\s*(BYN|USD|рублей|рубля|рубль|доллар(?:ов|а)?))?(?![\p{L}\d]|[.,]\d)/giu)];
   const repeated=numbers.length===1 && /(?:^|\s)по\s*$/iu.test(remainder.slice(0,numbers[0].index));
-  if(!numbers.length || (!repeated && numbers.length!==n))return;
+  if(!numbers.length && !payee || numbers.length && !repeated && numbers.length!==n)return;
   if(numbers.length>1){
     const first=numbers[0].index,last=numbers.at(-1).index;
     const between=at=>at>first && at<last;
@@ -104,6 +104,13 @@ function commonOrder(text,accounts,payees,groundedRecipient,explicitAmountMinor)
   const currency=[...units][0]??specified[0]?.currency;
   const eligible=specified.length?specified:accounts.filter(a=>a.status==='open' && a.currency===currency);
   const account=eligible.length===1 && eligible[0].currency===currency && eligible[0].status==='open'?eligible[0]:undefined;
+  if(!numbers.length){
+    // The verified recipient is the only row evidence until the user supplies
+    // amounts. Each placeholder is read-only and carries the original span.
+    const {start,end}=recipientSpans[0];
+    const row={quote:text.slice(start,end),start,payeeId:payee.id,accountId:account?.id,currency};
+    return {rows:Array.from({length:n},()=>({...row})),recipientSpans,missingAmounts:true};
+  }
   const amounts=repeated?Array(n).fill(numbers[0]):numbers;
   const rows=amounts.map(m=>({quote:text.slice(m.index,m.index+m[0].length),start:m.index,payeeId:payee?.id,accountId:account?.id,currency,
     amountMinor:currency?explicitAmountMinor(m[1]+(m[2]?'.'+m[2]:'')+' '+currency,currency,payee||{name:''}):undefined}));
@@ -148,6 +155,7 @@ function verifyCommon(message,items,plan,accounts,payees){
   const fail=(validation,i=0)=>({validation,item:i+1,draftCreated:false});
   if(items.length!==rows.length)return fail('batch_count_mismatch');
   const spans=rows.map(r=>[r.start,r.quote.length]);
+  if(plan.missingAmounts)return {...fail('amount_or_currency_needs_clarification'),commonEvidence:{text:message,spans,item:1,field:'amountMinor'}};
   // A missing shared term can be supplied by a short reply applicable to the entire order.
   for(const [field,validation] of [['payeeId','recipient_needs_clarification'],['currency','amount_or_currency_needs_clarification'],
     ['accountId','source_account_needs_clarification'],['amountMinor','amount_or_currency_needs_clarification']]){
@@ -177,7 +185,7 @@ function verifyCommon(message,items,plan,accounts,payees){
   return {rows:result};
 }
 
-export function verifyBatch(message, items, accounts, payees, groundedRecipient, explicitAmountMinor) {
+export function verifyBatch(message, items, accounts, payees, groundedRecipient, explicitAmountMinor, sharedContinuation=false) {
   const invalid = (validation, item) => ({validation,...(item===undefined?{}:{item:item+1}),draftCreated:false});
   if(message.includes('?'))return invalid('unaccounted_batch_text');
   const signed=message.replace(/(?:^|\s)без\s+отправки(?!\p{L})/giu,' ').replace(/(?:первый|второй|третий|четв[её]ртый|пятый|шестой|седьмой|восьмой)(?:\s+(?:плат[её]ж|перевод))?\s+[—–]\s+(?=\d)/giu,' ');
@@ -186,6 +194,9 @@ export function verifyBatch(message, items, accounts, payees, groundedRecipient,
   // Locate the exact non-overlapping text for each row, independently of tool order.
   const common=commonOrder(message,accounts,payees,groundedRecipient,explicitAmountMinor);
   if(common)return verifyCommon(message,items,common,accounts,payees);
+  // A follow-up may fill shared slots, but cannot reassign individual rows
+  // or switch recipients by reinterpreting earlier turns as different payments.
+  if(sharedContinuation)return invalid('unaccounted_batch_text');
   const uses=new Map(),positions=[];
   for(const [index,{quote,...terms}] of items.entries()){
     const starts=positionsOf(message,quote),used=uses.get(quote)||0;
@@ -268,6 +279,7 @@ export function completeBatchEvidence(current,items,saved,isSlotReply){
 export function commonBatchReply(saved,text){
   if(!saved?.field || text.length>140)return false;
   const reply=normalize(text).replace(/[.!]$/u,'');
+  if(saved.field==='amountMinor')return /^(?:(?:на|по)\s+)?\d|^первый\s/u.test(reply);
   if(saved.field==='accountId')return /^(?:(?:оба|обе|все) )?(?:(?:с|со|из) )?(?:счета )?(?:основного|основы|резервного|валютного|main|reserve|usd)(?: счета)?$/u.test(reply);
   if(saved.field==='currency')return /^(?:в )?(?:byn|usd|рублях|долларах)$/u.test(reply) || /^(?:с|со|из) (?:счета )?(?:основного|резервного|валютного)(?: счета)?$/u.test(reply);
   if(saved.field==='payeeId')return !/[;:\n]/u.test(reply) && !/(?:^| )(?:не|вместо|платеж|перевод|подготовь|отправь|переведи)(?: |$)/u.test(reply);

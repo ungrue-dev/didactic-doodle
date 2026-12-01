@@ -826,7 +826,7 @@ export function makeHandler(env=process.env, request=fetch){
    const rawItems=batchDirectory?completeRowQuotes(calls[0].args.items,batchDirectory.rows):calls[0].args.items;
    const slotReply=savedBatch && (paymentSlots(body.message,accounts,payees) || payees.some(p=>[p.id,p.name].includes(body.message.trim())));
    const evidence=commonFollow?{text:batchText,items:rawItems,continued:true}:completeBatchEvidence(body.message,rawItems,savedBatch,slotReply);
-   const result=verifyBatch(evidence.text,evidence.items,accounts,payees,groundedRecipient,explicitAmountMinor);
+   const result=verifyBatch(evidence.text,evidence.items,accounts,payees,groundedRecipient,explicitAmountMinor,commonFollow);
    if(!result.rows){
      finish('terms_incomplete');
      const missing=result.commonEvidence || clarificationEvidence(evidence.text,evidence.items,result);

@@ -223,6 +223,19 @@ test('two drafts for one verified payee bind shared terms and each monetary occu
   assert(!units.drafts);assert.equal(lastTool.validation,'source_account_needs_clarification');
   const source=await send('основного счёта');
   assert.deepEqual(source.drafts.map(c=>c.draft.amountMinor),[20000,40000]);
+  for(const [reply,sums] of [['на 200 и на 400 BYN с основного',[20000,40000]],['по 200 BYN с основного',[20000,20000]]]){
+    const first=await send(stem+'получателю Бумага «Крапинка»');
+    assert(!first.draft && !first.drafts);assert.equal(lastTool.validation,'amount_or_currency_needs_clarification');
+    const before=await pending(),key=randomUUID(),second=await send(reply,key);
+    assert.deepEqual(second.drafts.map(c=>[c.draft.payeeId,c.draft.amountMinor,c.draft.accountId]),sums.map(sum=>['p3',sum,'main']));
+    assert.deepEqual((await send(reply,key)).drafts.map(c=>c.draft.id),second.drafts.map(c=>c.draft.id));
+    assert.equal((await pending()).length,before.length+2);
+  }
+  await send(stem+'получателю Бумага «Крапинка»');
+  const beforeConflict=await pending();
+  nomination=()=>[args(20000,'200'),args(40000,'400 BYN')];
+  const conflict=await send('на 200 и на 400 BYN с основного получателю '+payee);
+  assert(!conflict.draft && !conflict.drafts);assert.deepEqual(await pending(),beforeConflict);
   assert.deepEqual(await ledger(),initial);
   assert.deepEqual((await action({action:'getOverview'})).accounts,balance);
 });
