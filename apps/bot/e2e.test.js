@@ -1381,3 +1381,43 @@ test('first accepted message is visible during model work and an upstream error 
  const [,archive]=await post({action:'getChat',chatId:chat.id});assert.deepEqual(archive.messages,[{role:'user',text:body.message},{role:'notice',text:failure.error}]);
  await post(body);assert.deepEqual((await post({action:'getChat',chatId:chat.id}))[1].messages,archive.messages);
 });
+
+test('incomplete promise stays in its own chat after a malformed model clarification',async t=>{
+ const {start}=await import('../../scripts/loopback.mjs');
+ const startText='Добавь обещание, мне должны выплатить 100 бун 12 декабря';
+ const payer='Ромашка',firstId=crypto.randomUUID();
+ let rejectedTools=0;
+ const model=(_url,options)=>{
+   const {messages,tools,tool_choice}=JSON.parse(options.body),last=messages.at(-1);
+   const phrase=messages.findLast(m=>m.role==='user').content;
+   const call={id:'preview',type:'function',function:{name:'registerPromise',arguments:JSON.stringify({payer,amountMinor:10000,currency:'BYN',date:'12 декабря'})}};
+   let message;
+   if(phrase===startText){
+     assert.equal(tool_choice,'none');assert.equal(tools,undefined);
+     rejectedTools++;message={tool_calls:[call]};
+   }else if(last.role==='tool')message={content:'Проверьте карточку, затем примите решение.'};
+   else if(tool_choice?.function?.name==='registerPromise')message={tool_calls:[call]};
+   else message={content:'Что нужно сделать?'};
+   return Response.json({choices:[{message}]});
+ };
+ const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+ const jar=new Map();
+ async function action(body){
+   const response=await fetch(demo.url+'/api/chat',{method:'POST',headers:{Origin:demo.url,'Content-Type':'application/json',Cookie:[...jar.values()].join('; ')},body:JSON.stringify(body)});
+   for(const cookie of response.headers.getSetCookie()){const pair=cookie.split(';')[0];jar.set(pair.split('=')[0],pair)}
+   const data=await response.json();assert.equal(response.status,200,JSON.stringify(data));return data;
+ }
+ const [a,b]=[(await action({action:'newChat'})).chat.id,(await action({action:'newChat'})).chat.id];
+ const ask=(chatId,message,requestId=crypto.randomUUID())=>action({action:'chat',chatId,message,requestId});
+ const initial=await action({action:'listPromises'});
+ const clarification=await ask(a,startText,firstId);
+ assert.equal(clarification.code,'promise_clarification');assert.match(clarification.error,/кто|плательщик/iu);
+ assert.equal(rejectedTools,2);assert(!clarification.promiseReview);
+ assert(!(await ask(b,payer)).promiseReview);
+ await action({action:'getChat',chatId:a});
+ const completed=await ask(a,payer);
+ assert.equal(completed.promiseReview.terms.payer,payer);
+ assert.equal(completed.promiseReview.terms.amountMinor,10000);
+ assert(!(await ask(a,startText,firstId)).promiseReview);
+ assert.deepEqual((await action({action:'listPromises'})).records,initial.records);
+});
