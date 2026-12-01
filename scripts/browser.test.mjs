@@ -307,8 +307,16 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await checkArchiveRefresh({command,evaluate,waitFor,width,chatId:old.id});
   await openThreads();
   await waitFor('document.querySelector(".archive-entry")');
-  await clickControl('.archive-new');
+  await clickControl('.archive-entry');
+  await waitFor(ready+' && location.hash==="#chat" && document.querySelector("#log article")');
+  const savedChats=(await listChats()).map(chat=>chat.id);
+  const reservationsBeforeReset=chatReservations;
+  await clickControl('#assistant-new-chat');
+  await clickControl('#assistant-new-chat');
   await waitFor(ready+' && location.hash==="#chat"');
+  assert.equal(await evaluate('document.querySelector("#log").childElementCount'),0);
+  assert.deepEqual((await listChats()).map(chat=>chat.id),savedChats);
+  assert.equal(chatReservations,reservationsBeforeReset);
   assert.equal(await activeChat(),null);
   assert.equal((await api({action:'openArchive'})).chats.length,21);
   await reload();

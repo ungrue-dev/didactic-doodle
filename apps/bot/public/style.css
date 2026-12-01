@@ -153,7 +153,11 @@ main{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(320px,1fr);gap:2
 .overview-hero p{max-width:32ch;color:#dfede4;margin:0}
 .assistant-pane,#activity{min-width:0;border:1px solid var(--line);border-radius:17px;background:white;padding:18px}
 .assistant-pane{display:flex;flex-direction:column;max-height:100%;min-height:min(360px,100%)}
-.assistant-title{font-size:18px;letter-spacing:-.035em;margin:0;padding:0 0 14px;border-bottom:1px solid var(--line)}
+.assistant-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.assistant-title{font-size:18px;letter-spacing:-.035em;margin:0}
+#assistant-new-chat{display:none;flex:none;padding:7px 12px;border:1px solid var(--line);border-radius:9px;color:var(--deep);background:white;font:inherit;font-size:14px}
+body[data-page=chat] #assistant-new-chat{display:block}
+@media(max-width:800px){#assistant-new-chat{min-height:44px}}
 #intro{margin:0}#intro h3{font-size:18px;margin:24px 0 12px}
 #intro button{padding:8px 12px;border-color:var(--line);border-radius:9px;font-size:14px}
 #log{min-height:0;overflow:auto}.mine{background:#e8f3e9}

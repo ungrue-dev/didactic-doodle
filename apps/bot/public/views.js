@@ -187,6 +187,7 @@ export function installHistory({post,activate,blocked,showError}){
     if(thread.id || thread.creating)return thread.id;
     const id=saved();return id?select(id,true):null;
   }
+  document.querySelector('#assistant-new-chat').onclick=()=>fresh();
   return {
     get id(){return thread.id},get thread(){return thread},
     newDashboard(){fresh(true)},
