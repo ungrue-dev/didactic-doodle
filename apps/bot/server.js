@@ -14,7 +14,6 @@ export function app(api=handler,readActivity=activity){return http.createServer(
    '/navigation.css':['navigation.css','text/css'], '/navigation.js':['navigation.js','text/javascript'],
    '/workspace-review-labels.js':['workspace-review-labels.js','text/javascript'],
    '/workspace-review.js':['workspace-review.js','text/javascript'],
-   
    '/cashflow-chart.js':['cashflow-chart.js','text/javascript'],
    '/dashboard.js':['dashboard.js','text/javascript'],
    '/mark.svg':['mark.svg','image/svg+xml'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'],
