@@ -6,3 +6,4 @@ migration.sql
 test-fixtures/
 blob-sqlite.test.mjs
 taxes.test.mjs
+multi-draft.test.mjs

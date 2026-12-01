@@ -150,6 +150,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
             const existing=s.drafts[s.draftKeys?.['k:'+key]]
             if(existing){
               check(sameTerms(existing,b),409,'key_conflict')
+              check(existing.status!=='pending' || existing.expiresAt===undefined || clock()<existing.expiresAt,409,'draft_expired')
               return {status:200,result:reviewFloor(s,accounts,existing)}
             }
           }
