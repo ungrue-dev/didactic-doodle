@@ -324,3 +324,9 @@ header nav svg{display:none}
  *,*::before,*::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
 .promise-review time,.promise-review>small{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+
+.batch-drafts{display:grid;gap:.75rem;margin-top:.8rem}
+.batch-drafts aside,.pending-review aside{min-inline-size:0;overflow-wrap:anywhere}
+.pending-review{max-inline-size:min(34rem,92vw);max-block-size:85vh;overflow:auto}
+.pending-review aside>strong{display:block;margin-bottom:.6rem}
+.pending-review button,#activity .pending-source{margin:.4rem .3rem .1rem 0}

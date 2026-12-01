@@ -14,6 +14,20 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   function model(url,options){
     const {messages}=JSON.parse(options.body);
     const requested=messages?.findLast(m=>m.role==='user')?.content;
+    if(requested?.startsWith('Подготовь перевод 25 BYN с основного счёта получателю ')){
+      const last=messages.at(-1),result=last.role==='tool' && JSON.parse(last.content);
+      const directory=Array.isArray(result)?result:result?.payees;
+      const call=(name,args,id)=>({id,type:'function',function:{name,arguments:JSON.stringify(args)}});
+      let message;
+      if(last.role==='user')message={tool_calls:[call('payees',{},'directory')]};
+      else if(directory){
+        const clauses=requested.split('; ');
+        message={tool_calls:clauses.map((clause,i)=>call('propose',{
+          accountId:i===0?'main':'reserve',payeeId:directory.find(row=>clause.endsWith(row.name)).id,currency:'BYN',amountMinor:i===0?2500:4000
+        },'item-'+i))};
+      }else message={content:'Проверьте каждый черновик отдельно.'};
+      return Response.json({choices:[{message}]});
+    }
     if(requested==='Клиент Мост обещал 18 BYN завтра'){
       const message=messages.at(-1).role==='tool'?{content:'Проверьте поступление.'}:
         {tool_calls:[{id:'review-promise',type:'function',function:{name:'registerPromise',arguments:JSON.stringify({payer:'Мост',amountMinor:1800,currency:'BYN',date:'завтра'})}}]};
@@ -539,7 +553,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelector("dialog[open]")')
   assert.match(await evaluate('document.querySelector("dialog h2").textContent'),/12,34/)
   await evaluate(click('Закрыть'))
-  assert.ok(await evaluate('document.querySelector("aside:last-of-type").textContent.includes("После подтверждения изменить платёж нельзя")'))
+  assert.ok(await evaluate('document.getElementById('+JSON.stringify('draft-'+revisions[0])+').textContent.includes("После подтверждения изменить платёж нельзя")'))
   {
     // Hold a response after it was saved and switch to an existing chat before delivery.
     await evaluate(`window.previousHistoryId=localStorage.getItem('vadarod.activeChat');
@@ -668,7 +682,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await openThreads();
   await evaluate('document.querySelector("#new-chat").click()');
   await waitFor('!document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer")');
-  assert.equal(await evaluate('document.querySelectorAll("#intro nav button").length'),7);
+  assert.ok(await evaluate('document.querySelector("#intro nav [data-batch-example]")'));
   await evaluate('document.querySelector("#intro nav button").focus()');
   await key('Enter','Enter');
   await waitFor('document.querySelector("#log .mine")?.textContent==="Показать баланс" && document.querySelector("#intro").hidden && document.querySelector("#log .answer")');
@@ -712,4 +726,48 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelector("#log .archived")');
   assert.equal(await evaluate('document.querySelectorAll("[data-promise-decision]").length'),0);
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
+  // Resolve each immutable bank draft separately after changing chats and reloading.
+  await openThreads();
+  await evaluate('document.querySelector("#new-chat").click()');
+  await waitFor('!document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer")');
+  await evaluate('document.querySelector("[data-batch-example]").click()');
+  await waitFor('document.querySelectorAll(".batch-drafts aside").length===2');
+  const ids=await evaluate('[...document.querySelectorAll(".batch-drafts aside")].map(node=>node.id.slice(6))');
+  assert.equal(new Set(ids).size,2);
+  const receipts=()=>evaluate("fetch('/api/activity?view=receipts').then(r=>r.json()).then(data=>data.receipts)");
+  const receiptCount=(await receipts()).length;
+  await openThreads();
+  await evaluate('document.querySelector("#new-chat").click()');
+  await waitFor('!document.querySelector("#intro").hidden && !document.querySelector(".thread-drawer")');
+  await view('pending');
+  await command('Page.reload',{});
+  const pendingButton=id=>'#activity [data-review-draft="'+id+'"]';
+  const reviewButton=id=>'document.querySelector('+JSON.stringify(pendingButton(id))+')';
+  await waitFor(reviewButton(ids[0]));
+  const foreign=await fetch(demo.url+'/api/activity?view=draft&id='+ids[0]);
+  assert.equal(foreign.status,401);
+  assert.equal((await receipts()).length,receiptCount);
+  await evaluate(reviewButton(ids[0])+'.click()');
+  await waitFor('document.querySelector(".pending-review [data-action=confirm]")');
+  assert.ok(await evaluate('document.querySelector(".pending-review").textContent.includes("25,00")'));
+  await evaluate('document.querySelector(".pending-review [data-action=confirm]").click()');
+  await waitFor('document.querySelector("dialog[aria-label=Квитанция][open]")');
+  await key('Escape','Escape');await key('Escape','Escape');
+  await waitFor('!'+reviewButton(ids[0])+' && '+reviewButton(ids[1]));
+  const receipt=(await receipts()).filter(row=>row.draftId===ids[0]);
+  assert.equal(receipt.length,1);assert.equal(receipt[0].transaction.amountMinor,2500);
+  const sourceForSecond=reviewButton(ids[1])+'.closest("li").querySelector(".pending-source")';
+  await evaluate(sourceForSecond+'.click()');
+  const archiveButton='#log .archived [data-review-draft="'+ids[1]+'"]';
+  await waitFor('document.querySelector('+JSON.stringify(archiveButton)+')');
+  await evaluate('document.querySelector('+JSON.stringify(archiveButton)+').click()');
+  await waitFor('document.querySelector(".pending-review [data-action=cancel]")');
+  assert.ok(await evaluate('document.querySelector(".pending-review").textContent.includes("40,00")'));
+  await evaluate('document.querySelector(".pending-review [data-action=cancel]").click()');
+  await waitFor('document.querySelector(".pending-review").textContent.includes("Перевод отклонён")');
+  await key('Escape','Escape');
+  assert.equal((await receipts()).length,receiptCount+1);
+  const closedStatus=await evaluate('fetch("/api/activity?view=draft&id='+ids[1]+'").then(r=>r.status)');
+  assert.equal(closedStatus,409);
+
 })

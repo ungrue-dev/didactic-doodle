@@ -44,7 +44,7 @@ function emphasizeText(button){
   for(const animation of button.getAnimations())if(animation.id==='text-activation')animation.cancel();
   button.animate([{color:'#187653',offset:0},{color:'#187653',offset:.35},{color:getComputedStyle(button).color}],{id:'text-activation',duration:260,easing:'ease-out'});
 }
-export function installViews(openReceipt,historyUI,refreshDashboard){
+export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft){
   const panel=document.querySelector('#activity'),intro=document.querySelector('#intro'),log=document.querySelector('#log');
   const tabs=[...document.querySelectorAll('[data-view]')];
   let version=0,entrance,expiryTimer,activeView=null;
@@ -108,9 +108,13 @@ export function installViews(openReceipt,historyUI,refreshDashboard){
           const item=element(list,'li');
           const amount=new Intl.NumberFormat('ru-RU',{style:'currency',currency:row.currency}).format(row.amountMinor/100);
           const label=row.payeeName+' · '+amount;
+          const review=element(item,'button',label);
+          review.className='activity-text';review.dataset.reviewDraft=row.id;
+          review.setAttribute('aria-label','Проверить перевод: '+label);
+          review.onclick=()=>reviewDraft(row.id,review);
           const live=document.getElementById('draft-'+row.id);
           if(live || row.chatId){
-            const link=element(item,'button',label);link.className='activity-text pending-source';
+            const link=element(item,'button','Исходный чат');link.className='pending-source';
             link.setAttribute('aria-label',label+' — открыть исходный чат');
             link.onclick=async()=>{
               if(live?.isConnected){select('chat');live.focus();return}
@@ -118,7 +122,7 @@ export function installViews(openReceipt,historyUI,refreshDashboard){
                 status.textContent='Не удалось открыть исходный чат.';status.hidden=false;
               }
             };
-          }else element(item,'strong',label);
+          }
           element(item,'small','Счёт · '+row.accountName+' · '+new Date(row.at).toLocaleString('ru-RU'));
         }
         status.hidden=true;

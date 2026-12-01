@@ -35,8 +35,18 @@ function post(body){
  return result;
 }
 async function sendRequest(body){const r=await fetch('/api/chat',{...(body.action==='chat'?{signal:AbortSignal.timeout(60000)}:{}),method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Сервис недоступен.'),{code:d.code,status:r.status,actionLog:d.actionLog,historySaved:d.historySaved});return d}
-const fields={accountName:'Название счёта',payeeName:'Получатель',balanceAfterMinor:'Остаток',transaction:'Операция',draftId:'Черновик',at:'Время',direction:'Направление',eventKey:'Номер события',id:'Номер',accountId:'Счёт',payeeId:'Код получателя',amountMinor:'Сумма',currency:'Валюта',status:'Статус',feeMinor:'Комиссия'};
-function show(parent,obj){for(const [k,v] of Object.entries(obj)){const row=add(parent,'div','');if(v&&typeof v==='object'){add(row,'strong',fields[k]||k);show(row,v)}else row.textContent=(fields[k]||k)+' · '+(k.endsWith('Minor')?new Intl.NumberFormat('ru-RU',{style:'currency',currency:obj.currency||'BYN'}).format(v/100):({pending:'На проверке',cancelled:'Отклонён',confirmed:'Подтверждён',incoming:'Поступление',outgoing:'Списание'}[v]||String(v)))}}
+const fields={totalMinor:'Всего к списанию',expiresAt:'Действителен до',accountName:'Название счёта',payeeName:'Получатель',balanceAfterMinor:'Остаток',transaction:'Операция',draftId:'Черновик',at:'Время',direction:'Направление',eventKey:'Номер события',id:'Номер',accountId:'Счёт',payeeId:'Код получателя',amountMinor:'Сумма',currency:'Валюта',status:'Статус',feeMinor:'Комиссия'};
+function show(parent,obj){
+ const states={pending:'На проверке',cancelled:'Отклонён',confirmed:'Подтверждён',incoming:'Поступление',outgoing:'Списание'};
+ for(const [k,v] of Object.entries(obj)){
+   const row=add(parent,'div','');
+   if(v && typeof v==='object'){add(row,'strong',fields[k]||k);show(row,v);continue}
+   let value=states[v]||String(v);
+   if(k.endsWith('Minor'))value=new Intl.NumberFormat('ru-RU',{style:'currency',currency:obj.currency||'BYN'}).format(v/100);
+   if(k==='expiresAt')value=new Date(v).toLocaleString('ru-RU');
+   row.textContent=(fields[k]||k)+' · '+value;
+ }
+}
 function showReceipt(dialog,receipt,draft){
  const tx=receipt.transaction||receipt;
  const money=new Intl.NumberFormat('ru-RU',{style:'currency',currency:tx.currency});
@@ -148,9 +158,38 @@ function editDraft(el,d,edit,options){
  };
  dialog.showModal();amount.focus();
 }
-function card(d,el=add(log,'aside',''),heading='Учебный перевод'){el.id='draft-'+d.draft.id;el.tabIndex=-1;add(el,'strong',heading);const {balanceWarning,...terms}=d.draft;show(el,terms);showFloorWarning(el,balanceWarning);
+function card(d,el=add(log,'aside',''),heading='Учебный перевод'){
+ el.id=(log.contains(el)?'draft-':'review-')+d.draft.id;
+ el.tabIndex=-1;
+ el.setAttribute('aria-label',heading+' · '+d.draft.payeeName);
+ add(el,'strong',heading);
+ const {balanceWarning,...terms}=d.draft;
+ show(el,terms);showFloorWarning(el,balanceWarning);
  const edit=add(el,'button','Изменить');
- for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){const b=add(el,'button',label);b.dataset.action=action;b.onclick=async()=>{const buttons=[...el.querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);try{const r=await post({action,ticket:d.ticket});pendingChanged();refreshDashboard();add(el,'strong',action==='confirm'?'Квитанция':'Отмена');if(action==='confirm'){el.replaceChildren();add(el,'strong','Перевод выполнен');add(el,'p','После подтверждения изменить платёж нельзя.');if(el.isConnected)openReceipt(r.receipt,d.draft)}else show(el,r.receipt)}catch(e){add(el,'p',e.message);buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x.dataset.action==='confirm');if(e.code==='insufficient_funds')input.focus()}scroll()} }
+ for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){
+   const b=add(el,'button',label);
+   b.dataset.action=action;
+   b.onclick=async()=>{
+     const buttons=[...el.querySelectorAll('button')];
+     buttons.forEach(x=>x.disabled=true);
+     try{
+       const r=await post({action,ticket:d.ticket});
+       const message=action==='confirm'?'Перевод выполнен':'Перевод отклонён';
+       for(const item of new Set([el,document.getElementById('draft-'+d.draft.id)])){
+         if(!item)continue;
+         item.replaceChildren();add(item,'strong',message);
+         add(item,'p',action==='confirm'?'После подтверждения изменить платёж нельзя.':'Банк отменил этот черновик.');
+       }
+       pendingChanged();refreshDashboard();
+       if(action==='confirm' && el.isConnected)openReceipt(r.receipt,d.draft);
+     }catch(e){
+       add(el,'p',e.message);
+       buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x.dataset.action==='confirm');
+       if(e.code==='insufficient_funds' && log.contains(el))input.focus();
+     }
+     if(log.contains(el))scroll();
+   };
+ }
  edit.onclick=async()=>{
    const buttons=[...el.querySelectorAll('button')],prior=buttons.map(b=>b.disabled);
    buttons.forEach(b=>b.disabled=true);
@@ -164,6 +203,38 @@ function card(d,el=add(log,'aside',''),heading='Учебный перевод'){
      const note=add(el,'p',error.message);note.setAttribute('role','status');note.tabIndex=-1;note.focus();
    }
  };
+}
+async function reviewDraft(id,trigger){
+ const dialog=add(document.body,'dialog','');
+ dialog.className='pending-review';dialog.setAttribute('aria-label','Проверка отдельного перевода');
+ const panel=add(dialog,'aside','');
+ const status=add(panel,'p','Запрашиваем актуальные реквизиты у банка…');status.setAttribute('role','status');
+ const close=add(dialog,'button','Закрыть');close.onclick=()=>dialog.close();
+ dialog.onclose=()=>{dialog.remove();if(trigger.isConnected)trigger.focus()};
+ dialog.showModal();
+ try{
+   const response=await fetch('/api/activity?view=draft&id='+encodeURIComponent(id),{cache:'no-store'});
+   const data=await response.json();
+   if(!dialog.open)return;
+   if(!response.ok)throw Error(data.error||'Не удалось проверить черновик.');
+   panel.replaceChildren();
+   card(data,panel,'Проверьте реквизиты перевода');
+   panel.focus();
+ } catch(error){if(dialog.open)status.textContent=error.message}
+}
+function archivedPending(root,chatId){
+ // Archive text contains no credentials. Resolve the current bank list when this chat opens.
+ const section=add(root,'section','');
+ fetch('/api/activity?view=pending',{cache:'no-store'}).then(async response=>{
+   if(!response.ok || !section.isConnected)return;
+   const data=await response.json();
+   if(!section.isConnected)return;
+   for(const draft of data.pending.filter(row=>row.chatId===chatId)){
+     const amount=new Intl.NumberFormat('ru-RU',{style:'currency',currency:draft.currency}).format(draft.amountMinor/100);
+     const button=add(section,'button','Проверить перевод · '+draft.payeeName+' · '+amount);
+     button.dataset.reviewDraft=draft.id;button.onclick=()=>reviewDraft(draft.id,button);
+   }
+ }).catch(()=>{});
 }
 const sending=new Set();
 let navigating=false,preparing=false;
@@ -184,11 +255,13 @@ historyUI=installHistory({
  blocked(value){navigating=value;log.inert=value;updateComposer()},
  activate(messages,error,background){
    log.replaceChildren();input.value='';
+   const lastDraftAnswer=messages.findLast(m=>m.actionLog?.includes('draft_created'));
    for(const message of messages){
      const row=add(log,'article','');row.className='archived';
      if(message.role==='assistant'){markdown(row,message.text);renderActionLog(row,message.actionLog)}
      else if(message.role==='notice'){serviceNotice(row,message.text);renderActionLog(row,message.actionLog)}
      else {row.textContent=message.text;row.classList.add('mine')}
+     if(message===lastDraftAnswer)archivedPending(row,historyUI.id);
    }
    if(error)notifyError(error);
    if(!background)document.querySelector('[data-view=chat]').click();
@@ -197,7 +270,7 @@ historyUI=installHistory({
  showError:notifyError
 });
 const refreshDashboard=installDashboard(post);
-const pendingChanged=installViews(openReceipt,historyUI,refreshDashboard);
+const pendingChanged=installViews(openReceipt,historyUI,refreshDashboard,reviewDraft);
 function renderPromiseReview(line,review,chatId){
  const section=add(line,'section','');section.className='promise-review';
  add(section,'h3','Проверьте обещанное поступление');
@@ -273,7 +346,12 @@ async function submitChat(message,selection,sourceChat){
        log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
        if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
        if(d.promiseReview)renderPromiseReview(line,d.promiseReview,chatId);
-       if(d.draft)card(d);else if(Array.isArray(d.drafts))d.drafts.forEach(draft=>card(draft));
+       if(d.draft)card(d);
+       else if(d.drafts?.length){
+         const group=add(line,'section','');
+         group.className='batch-drafts';group.setAttribute('aria-label','Отдельные черновики переводов');
+         d.drafts.forEach((entry,index)=>card(entry,add(group,'aside',''),'Перевод '+(index+1)+' из '+d.drafts.length));
+       }
      }
      if(d.draft||d.drafts)pendingChanged();
      if(d.historySaved===false){
@@ -295,7 +373,21 @@ async function submitChat(message,selection,sourceChat){
  })();
  historyUI.track(chatId,work);
 };
-document.querySelectorAll('#intro nav button').forEach(b=>b.onclick=()=>{input.value=b.textContent;form.requestSubmit()});
+document.querySelector('[data-batch-example]').onclick=async event=>{
+ const button=event.currentTarget;
+ button.disabled=true;
+ try{
+   const {transactions}=await post({action:'getOverview'});
+   const recipients=[...new Set(transactions.map(row=>row.payeeName).filter(Boolean))];
+   if(recipients.length<2){
+     input.value='Подготовь два отдельных платежа';input.focus();return;
+   }
+   input.value='Подготовь перевод 25 BYN с основного счёта получателю '+recipients[0]+'; подготовь перевод 40 BYN с резервного счёта получателю '+recipients[1];
+   form.requestSubmit();
+ }catch(error){notifyError(error.message)}
+ finally{button.disabled=false}
+};
+document.querySelectorAll('#intro nav button:not([data-batch-example])').forEach(b=>b.onclick=()=>{input.value=b.textContent;form.requestSubmit()});
 
 document.querySelector('#incoming').onclick=event=>{
  const trigger=event.currentTarget;
