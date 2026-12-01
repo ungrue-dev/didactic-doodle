@@ -45,13 +45,16 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.equal(body.model,'deepseek/deepseek-v4-flash-0731');
    assert.deepEqual(body.provider,{require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
-   assert.deepEqual(body.tools.map(x=>x.function.name),['accounts','transactions','payees','status','propose']);
+   assert.deepEqual(body.tools.map(x=>x.function.name),['collect','accounts','transactions','payees','status','propose']);
    const user=body.messages.findLast(m=>m.role==='user').content;
-   if(['баланс','История','История USD','Список получателей'].includes(user))assert.equal(Object.hasOwn(body,'reasoning'),false);
+   assert.deepEqual(body.reasoning,{effort:'low'});
    if(user.includes('перевод') || user.includes('как обычно') || user.includes('сёв щас'))assert.deepEqual(body.reasoning,{effort:'low'});
    completionCount++;
    const tool=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:'t',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
    const last=body.messages.at(-1);
+   if(user==='кому ты можешь перевести деньги?' || user==='Список получателей')return last.role==='user'?tool('payees'):Response.json({choices:[{message:{content:JSON.parse(last.content).payees.map((p,i)=>(i+1)+'. '+p.name).join('\n')}}]});
+   if(user==='баланс')return last.role==='user'?tool('accounts'):Response.json({choices:[{message:{content:last.content}}]});
+   if(body.tool_choice==='none' && JSON.parse(last.content).status==='pending_human_review')return Response.json({choices:[{message:{content:'Черновик ожидает проверки.'}}]});
    if(body.tool_choice==='none'){
      assert.equal(JSON.parse(last.content).draftCreated,false);
      if(user.startsWith('Переведи получателю p0 с валютного 10 USD.'))assert.match(JSON.parse(last.content).reason,/10 или 42 USD/);
@@ -159,8 +162,8 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  };
  const chat=app(makeHandler(env,fake));env.APP_ORIGIN=await listen(chat);t.after(()=>chat.close());
  const post=(body,cookie='',origin=env.APP_ORIGIN)=>fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',cookie},body:JSON.stringify(body)});
- const balance=async cookie=>(await (await post({action:'chat',message:'баланс'},cookie)).json()).accounts[0].balanceMinor;
- const start=async()=>{const r=await post({action:'chat',message:'баланс'});assert.equal(r.status,200);return {cookie:r.headers.get('set-cookie').split(';')[0],initial:(await r.json()).accounts[0].balanceMinor}};
+ const balance=async cookie=>JSON.parse((await (await post({action:'chat',message:'баланс'},cookie)).json()).message).accounts[0].balanceMinor;
+ const start=async()=>{const r=await post({action:'chat',message:'баланс'});assert.equal(r.status,200);return {cookie:r.headers.get('set-cookie').split(';')[0],initial:JSON.parse((await r.json()).message).accounts[0].balanceMinor}};
  assert.match(await (await fetch(env.APP_ORIGIN)).text(),/Чем помочь/);
  const a=await start(),b=await start();
  const draft=async()=>{const r=await post({action:'chat',message:'Перевод 75 BYN с основного получателю p0'},a.cookie);assert.equal(r.status,200);return r.json()};
@@ -692,7 +695,6 @@ test('every fragment reaches the provider and only model-requested reviews can b
    const last=messages.at(-1);
    if(last.role==='tool' && JSON.parse(last.content).status==='pending_human_review')throw new DOMException('fixture','TimeoutError');
    let message={role:'assistant',content:'Ответ для проверки транспорта.'};
-   if(last.role==='user' && user==='мастерской')message=call('suggestPayees',{ids:['p0']});
    if(last.role==='user' && user!=='мастерской')message=call('collect',{mode:user==='отправь бабки'?'start':'update'});
    if(user==='с основного' && last.role==='tool' && JSON.parse(last.content).verifiedTerms)message=call('propose',requested);
    return Response.json({choices:[{message}]});
@@ -706,7 +708,6 @@ test('every fragment reaches the provider and only model-requested reviews can b
    if(response.headers.has('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];
    const data=await response.json();
    assert.equal(turns.at(-1),message);assert.equal(response.status,message==='сбой'?503:200,JSON.stringify(data));
-   if(message==='мастерской'){assert.deepEqual(data.counterpartyChoices.map(c=>c.id),['p0']);assert.match(data.counterpartyChoices[0].name,/Мастерская/)}
    if(message==='с основного'){assert.equal(data.code,'model_timeout');assert.equal(data.draft.amountMinor,600000);assert.equal(data.draft.status,'pending')}
    else assert.equal(draftPosts,0);
  }
