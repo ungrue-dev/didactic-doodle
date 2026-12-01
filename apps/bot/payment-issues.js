@@ -16,11 +16,13 @@ const textChecks = {
   insufficient_funds: ['Доступного остатка на счёте недостаточно.', 'Проверьте сумму и счёт списания.'],
 };
 const aliases = {source_account_unverified:'source_account_needs_clarification',amount_mismatch:'amount_or_currency_needs_clarification',amount_or_currency_unverified:'amount_or_currency_needs_clarification',recipient_unverified:'recipient_needs_clarification'};
+const accusativeFieldNames={получатель:'получателя',сумма:'сумму перевода',валюта:'валюту','счёт списания':'счёт списания'};
+const fieldList=new Intl.ListFormat('ru',{type:'conjunction'});
 export function localPaymentIssue(result) {
   const [detail,next]=textChecks[aliases[result.validation]||result.validation] || ['Не удалось проверить условия поручения.', 'Уточните условия перевода.'];
   const fields=result.missingFields;
   return {stage:'проверка условий',draftRequestSent:false,detail,
-    next:fields?.length?'Уточните '+fields.join(', ')+'.':next,...(fields?.length?{missingFields:fields}:{}),...(Number.isInteger(result.item)?{row:result.item}:{})};
+    next:fields?.length?'Укажите '+fieldList.format(fields.map(field=>accusativeFieldNames[field]??field))+'.':next,...(fields?.length?{missingFields:fields}:{}),...(Number.isInteger(result.item)?{row:result.item}:{})};
 }
 
 const draftStates = {

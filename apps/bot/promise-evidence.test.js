@@ -97,3 +97,29 @@ test('a negative amount can never authorize a positive incoming promise, includi
     assert.deepEqual(evidence([...change,'Сумма 12,30 BYN'],today).terms,{...positive,amountMinor:1230});
   }
 });
+
+test('ambiguous dates and amounts give the model and its fallback the same human-facing question',async()=>{
+  const {collectionPrompt,clarificationQuestion,inaccurateClarification}=await import('./promise-collection.js');
+  const date=evidence(['Добвь обещние, мне должны выплотить 120 бун 12 декабяр'],today);
+  const amount=evidence(['Запиши обещание: плательщик Ромашка, минус 10 BYN 12 декабря'],today);
+  assert.match(clarificationQuestion(date),/день и месяц/u);
+  assert.match(clarificationQuestion(amount),/положительную сумму в BYN/u);
+  for(const collection of [date,amount]){
+    const question=clarificationQuestion(collection);
+    assert.equal(collectionPrompt(collection).promiseCollection.clarification,question);
+    assert.equal(inaccurateClarification(question,collection),false);
+  }
+  for(const reply of ['Кто должен заплатить? Укажите год для 12 декабря. Сумма 120.00 BYN уже учтена.',
+      'Запишите день и месяц. Вы имеете в виду декабрь?', 'Укажите дату и год.']){
+    assert.ok(inaccurateClarification(reply,date),reply);
+  }
+  assert.equal(inaccurateClarification('Сумму 120.00 BYN учёл. Кто должен заплатить? Напишите число и месяц оплаты.',date),false);
+  for(const reply of ['Уточните, пожалуйста, сумму в копейках — чтобы подготовить карточку обещания.',
+    'Какую положительную сумму BYN указать в копейках?', 'Назовите положительную сумму в долларах.']){
+    assert.ok(inaccurateClarification(reply,amount),reply);
+  }
+  assert.equal(inaccurateClarification('Введите сумму больше нуля в белорусских рублях.',amount),false);
+  const usd=evidence(['Запиши обещание: плательщик Ромашка, минус 10 USD 12 декабря'],today);
+  assert.match(clarificationQuestion(usd),/положительную сумму в USD/u);
+  assert.ok(inaccurateClarification('Введите положительную сумму в рублях.',usd));
+});
