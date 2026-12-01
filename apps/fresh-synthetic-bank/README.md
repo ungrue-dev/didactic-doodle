@@ -1,27 +1,43 @@
-# Synthetic business bank
+# Симулятор бизнес-банка
 
-Use Node 22.13+ with built-in node:sqlite. Run `node --test bank.test.mjs`. Start with `node bank.mjs`. Supply distinct randomly generated printable ASCII BANK_SERVICE_KEY and BANK_APPROVAL_KEY (32–256 characters) through server environment. BANK_DB is the path to a persistent SQLite file, PORT defaults to 3000, HOST defaults to loopback. Keep internal HTTP on loopback or a private TLS-protected transport. The bank makes no outbound HTTP calls.
+Этот сервис владеет счетами, операциями, обещанными поступлениями, черновиками, квитанциями, документами и налоговым регистром. Бот обращается к нему по HTTP. У каждой демосессии собственная SQLite-запись, основный и резервный счета в BYN, валютный счёт в USD и закрытый счёт. Новая сессия начинается с 200 синтетических операций, 27 контрагентов и шести обещанных поступлений. [Контракт HTTP API](openapi.json)
 
-## Harness contract
+## Локальный запуск
 
-All routes require a bearer. POST /v1/sessions with the service credential returns sessionId, sessionToken (read), proposalToken (read and create/cancel drafts), and customer. Store credentials in the harness backend, mapped to its authenticated browser session. The agent should receive only scoped tool results. Session lifetime is 24 hours. Each gets main (BYN), reserve (BYN), usd (USD), archive (closed BYN), and 27 fictional counterparties. A new session starts with 200 posted movements over 144 days, 27 active counterparties and six incoming commitments across the two currencies. The latest posted debit is a 6,000 BYN workshop payment. Seeded commitments include open, overdue, matched and cancelled examples. GET /v1/accounts lists id, name, currency, status (open/closed) and balanceMinor for each. A draft POST optionally accepts Idempotency-Key (8–100 ASCII letters, digits, underscores or hyphens). Use a separate stable key for each proposed transfer. An identical retry returns the original draft (200); conflicting terms return 409. Use one explicit source and its currency per draft, including each leg of a multi-payment request. Currency conversion is unavailable. GET routes use sessionToken. All remaining POST routes use proposalToken. Collections are wrapped as accounts, transactions or payees. Read current field examples in the loopback test. A draft POST requires accountId, payeeId, amountMinor, currency (matching the source). Confirm and cancel are POST /v1/drafts/{id}/confirm and /cancel.
+Нужен Node.js 22.13+ ветки 22.x. Передайте процессу два разных случайных секрета `BANK_SERVICE_KEY` и `BANK_APPROVAL_KEY` длиной от 32 до 256 печатных ASCII-символов без пробелов. Те же значения понадобятся боту. Из корня репозитория выполните команды ниже.
 
-The harness's dedicated human-action handler checks its logged-in session, CSRF and the explicit structured button action against the immutable draft shown to that person. It signs only after this check. Never give that signing key or action to the chat model. The bank authenticates this assertion from the harness. It does not independently authenticate the browser user. Use the exported signature(secret,sessionId,action,key,expires), where action is "confirm:"+draft.id or "incoming", key is the Idempotency-Key header and expires is a Unix millisecond timestamp at most five minutes ahead. Signature is lowercase hexadecimal HMAC-SHA256 over UTF-8 JSON.stringify([sessionId,action,key,expires]). Send {approval:{expires,signature}}. The human must separately ask to generate a synthetic incoming event. Reuse the original key on retries. A successful confirm returns a receipt; an identical authorized retry returns the same receipt. New drafts expire five minutes after creation (expiresAt, Unix milliseconds). Older drafts retain their session lifetime and still require a current approval. Receipt balanceAfterMinor is the balance of transaction.accountId in transaction.currency. GET /v1/transactions accepts an optional accountId filter. Incoming demo events continue to credit main in BYN. Only the immutable draft id is signed because the API never updates its payment terms. The fixture seed and clock can be injected when constructing a service in tests.
+```sh
+npm ci --prefix apps/fresh-synthetic-bank
+PORT=3101 BANK_DB=./demo-bank.sqlite node apps/fresh-synthetic-bank/bank.mjs
+```
 
-## Storage and hosting
+Переменная `BANK_DB` задаёт путь относительно рабочего каталога процесса. При постоянном локальном диске SQLite сохраняется между перезапусками. Сервер по умолчанию слушает адрес `127.0.0.1`. Для полного локального примера с временным хранилищем подойдёт `npm start` в корне. [Настройка приложения](../../README.md)
 
-Use a single persistent host with both services and a local SQLite volume. SQLite WAL and BEGIN IMMEDIATE serialize writes across instances sharing that database on that host. Successful payments commit draft status, spent key, ledger event, balance and receipt together. Requests that fail validation roll back. Sessions allow 100 drafts and stop accepting new synthetic income once 248 movements have been posted after the opening statement; expired sessions are collected when a new session opens. New sessions carry per-account opening balances that reconcile with posted debits and credits. Previously opened sessions continue with their stored statement.
+## Доступ к операциям
 
-## Vercel release
+| Маршрут | Что делает банк |
+| --- | --- |
+| `POST /v1/sessions` | Принимает сервисный bearer бота и выдаёт серверу два токена конкретной сессии — для чтения и предложений |
+| `GET /v1/accounts`, `/v1/payees`, `/v1/transactions` | Возвращает счета, контрагентов и проведённые операции. Суммы хранятся в целых сотых долях валюты |
+| `POST /v1/drafts` | Создаёт черновик с неизменяемыми реквизитами. По стабильному `Idempotency-Key` повтор того же запроса возвращает исходный черновик |
+| `GET /v1/pending-drafts` | Перечисляет открытые черновики банковской сессии |
+| `POST /v1/drafts/{id}/confirm` | Проверяет подтверждение, срок, валюту, доступность счёта и остаток. Банк одной транзакцией фиксирует списание, баланс и квитанцию |
+| `GET /v1/documents`, `GET /v1/documents/{id}` | Показывает список учебных документов и содержимое выбранной ревизии |
+| `POST /v1/documents/{id}/sign` | Сохраняет подтверждённую версию, подписанта и квитанцию. Повтор с исходным ключом идемпотентности возвращает тот же результат |
+| `GET /v1/taxes`, `POST /v1/taxes` | Читает налоговую оценку либо сохраняет введённые показатели. При конкурентном изменении регистра сервер вернёт конфликт версий |
 
-Deploy this package as its own Vercel project (Other, Node.js 22.x, npm ci). The /v1 rewrite points to api/bank.mjs. Configure BANK_SERVICE_KEY and BANK_APPROVAL_KEY as separate server secrets and connect a **private Vercel Blob** store to this project. The SDK uses BLOB_STORE_ID with Vercel OIDC or a BLOB_READ_WRITE_TOKEN. The bot uses the bank deployment origin. The production bank runs SQLite and needs no PostgreSQL URL or migrations.
+Для подтверждения платежа или документа нужен отдельный билет действия. Бот проверяет браузерную сессию и нажатие кнопки, затем передаёт банку HMAC-SHA256 и ключ идемпотентности. Подпись связывает сессию банка, вид действия, объект, ключ и срок. Для документа она также связывает ревизию. Банк проверяет HMAC, статус объекта и разрешённые учётные данные. Только затем выполняется запись. Завершившаяся ошибкой транзакция откатывается. После потери ответа используйте исходный ключ запроса. Для чтения результата можно вновь открыть документ или квитанцию.
 
-Each hosted session has one SQLite file under synthetic-bank/v1/. Each request restores only the requested session into a disposable local directory. Both bearer credentials are verified against digests in that database. Writes close SQLite before publishing the database with an ETag precondition. A concurrent writer rereads the latest version and reapplies the transaction, including its idempotency checks. Exhausting retries returns 409 session_conflict. A failed storage read or write returns 503 bank_storage_unavailable. After an uncertain response, retry a confirmation with its original idempotency key. The 24-hour session expiration is checked in SQLite, and expired objects are collected using Blob TTL.
+## Хранение на Vercel
 
-## Reproduce verification
+Корень проекта — `apps/fresh-synthetic-bank`, runtime Node.js 22.x, preset Other. Установите зависимости с помощью `npm ci`. Путь `/v1/*` переписывается на `api/bank.mjs`. Укажите оба банковских секрета в переменных проекта и подключите **приватное Vercel Blob** с доступом на чтение и запись. Для идентификации SDK используются учётные данные Blob, например `BLOB_READ_WRITE_TOKEN`, или соответствующая настройка `BLOB_STORE_ID` с Vercel OIDC.
 
-Run npm ci and npm test under Node 22. The SQLite contract runs on a local volume and on independent hosted-store instances with an in-memory Blob transport. The PostgreSQL variant activates with NODE_ENV=test and BANK_TEST_LOOPBACK_URL pointing at a migrated disposable PostgreSQL database on 127.0.0.1. Alternatively run npm ci --prefix local-pg-test --ignore-scripts followed by node local-pg-test/run.mjs. This test helper starts an ephemeral real PostgreSQL server on loopback port 24567. It uses a generated password, applies the migration and runs the shared contract suite through two independent Vercel handler instances. The helper and native test binaries are excluded from deployment.
+На каждую сессию банк сохраняет SQLite-файл под префиксом `synthetic-bank/v1/`. Функция восстанавливает его во временный каталог, выполняет операцию и закрывает SQLite до сохранения. Запись в Blob использует предыдущий ETag. При конфликте обработчик перечитывает актуальный снимок и повторяет транзакцию с проверками идемпотентности. Если попытки исчерпаны, клиент получает HTTP 409. Временный каталог удаляется после запроса. Доступ к банковской сессии истекает через 24 часа. За сохранность банковского файла между вызовами отвечает Blob.
 
-### Список «На подтверждении»
+## Налоги в симуляторе
 
-Бот читает `GET /v1/pending-drafts` с банковским токеном текущей демо-сессии. При выпуске раздела сначала нужен отдельный деплой синтетического банка. Список строится по состоянию банка и его серверным часам. У черновиков, созданных до появления привязки к чату, переход может отсутствовать. Архив открывается в режиме чтения. Билеты в списке и архиве не сохраняются и не перевыпускаются.
+Регистр за выбранный период хранит в BYN признанный доход, доход для проверки порога, расходы, доступные вычеты, уже начисленный и уплаченный налог. Расчёт относится к общей системе ИП за 2026 год и использует документально подтверждённые расходы. За другие годы и режимы API возвращает признак отсутствия поддерживаемого расчёта. Раздел показывает налог, изменение начисления за период и сумму к резервированию. Сохранение регистра само по себе не создаёт платёж. [Правила расчёта и ссылки МНС](../../README.md#границы-налоговой-оценки)
+
+## Проверка
+
+Из корня репозитория запустите `npm test`. Банковские тесты проверяют изоляцию сессий, идемпотентные подтверждения, откаты операций и конкурентные изменения SQLite-снимков с локальным двойником Blob. Тесты налогового регистра находятся в `taxes.test.mjs`, тест подписи документа с перезапуском SQLite — в `scripts/documents.test.mjs`. Отдельная проверка PostgreSQL использует тестовую локальную базу и выполняется при заданном `BANK_TEST_LOOPBACK_URL`.

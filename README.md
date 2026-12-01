@@ -1,14 +1,44 @@
-# Vadarod local candidate
+# VADAROD — помощник бизнес-банка для ИП
 
-With Node 22 and Google Chrome installed, run `npm run verify`. Set CHROME_BIN to a Chromium executable when required. Set SCREENSHOT_DIR to save both desktop and mobile screenshots. The local verification uses synthetic data and a deterministic provider fixture. Bank and harness communicate over real loopback HTTP. Neither credentials nor hosted services are needed.
+Прототип модуля для СберБизнес. Предприниматель может найти проведённую операцию, подготовить повторный платёж, посмотреть прогноз по счёту и подписать учебный документ. Экран «Обзор» использует данные отдельного симулятора банка. Все контрагенты, остатки и операции вымышлены.
 
-The tests check seeded history, exact balances, human confirmation and rejection, retry receipts, incoming credits, and the receipt drawer with default and reduced motion. Use npm start for a loopback UI without model access. Local ledger and sessions expire when the runner stops.
+## Запуск на своём компьютере
 
-The bank project root is apps/fresh-synthetic-bank. For PostgreSQL integration instructions see its README and migration.sql. The hosted bank requires a shared transactional PostgreSQL service. The hosted harness requires protected human access and an authorized shared session store. See apps/bot/README.md. Keep automatic Git deployment disabled until storage, account allowance, private Git access, security review, and authenticated live smoke tests are verified.
+Нужен Node.js 22.13 или новее в ветке 22.x. Из корня репозитория выполните команды ниже.
 
-## Hosted setup after access and allowance are established
+```sh
+npm ci
+npm ci --prefix apps/fresh-synthetic-bank
+npm start
+```
 
-1. Use the private ungrue-dev/vadarod-hackathon repository and the two project roots above.
-2. Confirm existing no-extra-cost PostgreSQL capacity for both services, using separate least-privileged logins. Apply the supplied migration with a migration identity and grant the runtime identity the documented table permissions. Keep migrations separate from runtime startup.
-3. Configure the bank's BANK_DATABASE_URL, BANK_SERVICE_KEY and BANK_APPROVAL_KEY as managed server secrets. Configure the bot's BANK_URL with the exact HTTPS bank origin and APP_ORIGIN with the exact protected bot origin. Supply matching bank keys, separate SESSION_SECRET, and SESSION_DATABASE_URL for the restricted chat login after applying apps/bot/session-migration.sql. Provision OPENROUTER_API_KEY and ALLOWED_KEY_CAP_USD only under an established provider allowance. Use Vercel Authentication for the bot and verify its protection scope covers the deployed URL. Protect every sensitive banking route using its application credential.
-4. Check the exact Git revision, deploy each guarded project deliberately, and verify unauthenticated access denial and the synthetic approval flows on the hosted URLs before enabling access. Local verification does not exercise provider billing or production identity and routing.
+Откройте [локальное приложение](http://127.0.0.1:3000). Команда поднимает интерфейс и банк на разных локальных HTTP-портах, создаёт временную SQLite и локальную имитацию Redis. После остановки демосессии сбрасываются. В этом режиме доступны обзор, документы и банковские формы. Для свободного диалога с OpenRouter запустите банк и бот отдельными процессами с серверным ключом. [Настройка бота](apps/bot/README.md)
+
+Для проверки API запустите `npm test`. Команда `npm run verify` также прогоняет интерфейс в Chrome на настольном и мобильном экранах. Если Chromium установлен под другим именем, укажите путь, например `CHROME_BIN=/usr/bin/chromium npm run verify`. Тесты используют управляемые ответы модели.
+
+## Что попробовать
+
+- Откройте историю операций и выберите исходящий платёж. В помощнике запросите повтор, проверьте получателя, счёт, валюту и сумму. Банк проводит списание после отдельного нажатия кнопки подтверждения. Результат появляется в квитанциях.
+- Добавьте обещанное поступление. В прогнозе видно влияние ожидаемых денег на счёт. После сверки с фактической операцией поступление учитывается один раз. BYN и USD показываются раздельно.
+- Откройте «Документы», прочитайте акт и перейдите к подписи. Следующая кнопка подтверждает показанную версию. Учебная квитанция содержит дату, подписанта и идентификатор. Действие сохраняется в банке и не изменяет баланс.
+- Посмотрите регистр налогов ИП в обзоре. Суммы доходов, расходов и начислений вносятся нарастающим итогом за выбранный период. Приложение показывает основания расчёта, срок и оценку остатка к уплате.
+- В разделе сохранённых чатов можно вернуться к разговору. Раздел «На подтверждении» показывает открытые черновики банковской сессии. Журнал в ответах помощника поясняет действия с данными.
+
+## Архитектура
+
+| Сервис | Назначение | Хранение при размещении на Vercel |
+| --- | --- | --- |
+| [Бот](apps/bot/README.md) | Интерфейс, вызовы OpenRouter, сессия пользователя и подтверждение действий | Закрытый Redis REST для сессий, истории и кратковременного контекста |
+| [Симулятор банка](apps/fresh-synthetic-bank/README.md) | Реестр счетов, движения, черновики, документы и налоговый регистр | SQLite по одной базе на демосессию в приватном Vercel Blob |
+
+Каждый сервис разворачивается отдельным проектом с корнем в соответствующем подкаталоге. Таблицы переменных окружения и порядок запуска находятся в README сервисов. Для встраивания используйте маршрут бота `/embed` и настройте точные HTTPS-адреса родительского приложения в `EMBED_PARENT_ORIGINS`. Доступ к промышленным системам СберБизнес в поставку прототипа не входит.
+
+## Границы налоговой оценки
+
+Расчёт охватывает подоходный налог белорусского ИП на общей системе за 2026 год с документально подтверждёнными расходами. Годовой доход для проверки порога и облагаемый доход в регистре задаются отдельно. Обычная ставка составляет 20%. При превышении 500 000 BYN предпринимательского дохода с начала года ставка 30% применяется ко всей соответствующей базе. Предыдущие начисления и фактические платежи учитываются раздельно. [Ставки и периоды МНС](https://nalog.gov.by/entrepreneurs/taxes/tax_systems/income_tax/) · [Форма декларации](https://nalog.gov.by/documents/36373/)
+
+Для расчёта нужны правильно признанные доходы и расходы в BYN. Авансы, льготы и валютные операции требуют данных первичных документов. Оценка использует введённые вычеты. Выбор нормативных расходов, применение льгот, зачёт иностранного налога и подача декларации остаются за пределами калькулятора. [Налоговая база](https://nalog.gov.by/entrepreneurs/taxes/tax_systems/income_tax/income_tax_base/) · [Вычеты](https://nalog.gov.by/entrepreneurs/taxes/tax_systems/income_tax/tax_deductions/) · [Сроки](https://nalog.gov.by/entrepreneurs/taxes/tax_systems/income_tax/payment_and_reporting/)
+
+## Дизайн
+
+В файле Figma «Сальдо» сохранены три редактируемых компонента раннего прототипа — пункт навигации, быстрый вопрос и строка операции. Размещение полноразмерных экранов в этом файле остановил лимит тарифа Starter. Актуальный интерфейс VADAROD находится в `apps/bot/public`. [Компоненты в Figma](https://www.figma.com/design/1KHR2H0aVdJGp3lJYapptA?node-id=2-9)
