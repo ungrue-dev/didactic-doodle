@@ -28,7 +28,9 @@ export function fixtureRedis(){
      }else if(args[1].includes('table.insert(turns')){
        if(!hash.has(id))return Response.json({result:0});
        const turns=JSON.parse(hash.get(id)),turn=JSON.parse(args[5]);
-       if(!turns.some(x=>x.id===turn.id)){
+       const previous=turns.find(x=>x.id===turn.id);
+       if(previous && turn.workspaceReview && previous.workspaceReview?.id!==turn.workspaceReview.id)return Response.json({result:0});
+       if(!previous){
          if(turns.length>=100)return Response.json({result:0});
          turns.push(turn);hash.set(id,JSON.stringify(turns));
          const chat=index.splice(index.findIndex(x=>x.id===id),1)[0];

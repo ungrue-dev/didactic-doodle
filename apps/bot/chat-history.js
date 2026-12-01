@@ -15,7 +15,12 @@ local raw=redis.call('HGET',KEYS[1],ARGV[1])
 if not raw then return 0 end
 local turns=cjson.decode(raw)
 local turn=cjson.decode(ARGV[2])
-for _,v in ipairs(turns) do if v.id==turn.id then return 1 end end
+for _,v in ipairs(turns) do
+ if v.id==turn.id then
+  if turn.workspaceReview and (not v.workspaceReview or v.workspaceReview.id~=turn.workspaceReview.id) then return 0 end
+  return 1
+ end
+end
 if #turns>=100 then return 0 end
 table.insert(turns,turn)
 local index=cjson.decode(redis.call('HGET',KEYS[1],'index'))
