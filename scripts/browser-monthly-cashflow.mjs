@@ -50,8 +50,7 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     await evaluate("window.previousForecast=document.querySelector('#dashboard').firstElementChild")
     for(const route of ['chats','overview']){
       const tab=element('[data-view="'+route+'"]')
-      await evaluate(tab+'.focus({preventScroll:true})')
-      for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+      await evaluate(tab+'.click()')
       await waitFor(`document.body.dataset.page==='${route}'`)
     }
     await waitFor('!window.previousForecast.isConnected')
