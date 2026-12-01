@@ -342,6 +342,46 @@ test('payer list follows the current promise question and preserves its amount a
   }
 });
 
+test('empty model narration keeps the current bank payer question and the resulting human review',async t=>{
+  const {action,modelCalls,writes}=await intentHttp(t,'on',input=>{
+    if(input.tool_choice?.function?.name==='registerPromise'){
+      const {promiseCollection}=input.messages.filter(m=>m.role==='system' && m.content.startsWith('{'))
+        .map(m=>JSON.parse(m.content)).find(c=>c.promiseCollection);
+      return call('registerPromise',promiseCollection.terms);
+    }
+    return {role:'assistant',content:null};
+  });
+  const chatId=(await action('newChat')).chat.id;
+  const ask=(message,fields={},status)=>action('chat',{message,chatId,requestId:randomUUID(),...fields},status);
+  const before=(await action('listPromises')).records;
+  const declaration='Добавь план-поступление на 100 BYN 12 декабря';
+  const initial=await ask(declaration);
+  assert.equal(initial.code,'promise_clarification');assert.equal(initial.source,'system');
+  assert.match(initial.error,/кто должен вам заплатить/iu);
+  assert.equal(initial.payerDirectory.source,'bank');assert.ok(initial.payerDirectory.questionId);
+  assert.equal(initial.promiseReview,undefined);
+  const archive=await action('openArchive',{chatId});
+  assert.equal(archive.messages.at(-1).role,'notice');
+  assert.equal(archive.messages.at(-1).payerDirectoryAvailable,true);
+  const current=await ask('Покажи список');
+  assert.deepEqual(current.payerDirectory.payers,initial.payerDirectory.payers);
+  assert.notEqual(current.payerDirectory.questionId,initial.payerDirectory.questionId);
+  const payer=current.payerDirectory.payers[0].name,selection='Плательщик: '+payer;
+  const stale=await ask(selection,{payerQuestionId:initial.payerDirectory.questionId},409);
+  assert.equal(stale.code,'payer_question_changed');
+  const review=await ask(selection,{payerQuestionId:current.payerDirectory.questionId});
+  assert.equal(review.source,'system');assert.equal(review.code,'promise_review_status');
+  assert.ok(review.promiseReview.ticket && review.actionLog.includes('promise_preview'));
+  assert.deepEqual(review.promiseReview.terms,{payer,amountMinor:10000,date:'2026-12-12',currency:'BYN'});
+  assert.match(review.error,/Записать план-поступление/u);
+  assert.equal(review.payerDirectory,undefined);
+  const correction=await ask('Нет, не 12 декабря, а 19 декабря');
+  assert.deepEqual(correction.promiseReview.terms,{...review.promiseReview.terms,date:'2026-12-19'});
+  assert(!(await action('openArchive',{chatId})).messages.some(m=>m.payerDirectoryAvailable));
+  assert.equal(modelCalls.filter(m=>m.tool_choice?.function?.name==='registerPromise').length,2);
+  assert.deepEqual(writes,[]);assert.deepEqual((await action('listPromises')).records,before);
+});
+
 test('misclassified incoming typos, negative money and invented save claims stay out of the bank and the visible answer',async t=>{
   const negative='Запиши обещание: плательщик Ромашка, минус 10 BYN 12 декабря.';
   const misspelled='Добвь обещние, мне должны выплотить 120 бун 12 декабяр';
