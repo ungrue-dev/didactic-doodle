@@ -7,7 +7,7 @@ const dateTokens=new RegExp(boundary+'(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\.\\d{1,2
 const declaration=/(?:обеща(?:л[аои]?|ют|ет)(?!\p{L})|(?:добав(?:ь|ить)|запи(?:ши|сать)|зарегистрируй|созда(?:й|ть)|подготовь|внеси|оформи)(?:те)?[^.!?]{0,40}обеща?ни[ея])/iu;
 // The debt is explicitly incoming even when the Russian word for "promise" is mistyped.
 const incomingDebt=/(?:^|[,;:.!]\s*|(?<!\p{L})обеща?ни[ея]\s+)(?:мне|нам)\s+должны\s+(?:выпл[ао]тить|заплатить|перечислить)(?!\p{L})/iu;
-const creationPrefix=/^(?:добавь|запиши|зарегистрируй|создай|подготовь|внеси|оформи)(?:те)?\s+(?:новое\s+)?обеща?ни[ея](?!\p{L})[,.!;:\s]*/iu;
+const creationPrefix=/^(?:(?:(?:добавь|запиши|зарегистрируй|создай|подготовь|внеси|оформи)(?:те)?|давай(?:те)?\s+добавим|хочу\s+добавить)\s+(?:новое\s+)?|новое\s+)обеща?ни[ея](?!\p{L})[,.!;:\s]*/iu;
 const promisedBy=/^(.+?)\s+обеща(?:л[аои]?|ет|ют)(?=\s|[,.]|$)/iu;
 const normalize=text=>text.normalize('NFKC').toLowerCase().replace(/ё/g,'е').trim();
 const blocked=/(?:^|\s)(?:не|отмени|отмена|если|какие|сколько|покажи|какой|перечисли|прогноз|почему|объясни|оплати|переведи|подпиши|открой|спасибо|подтверждаю|подтверди|отказываюсь|готово|согласен|согласна|окей|привет|приветствую|пока|баланс|документы|операции|платеж|погода|как дела|отчёт|отчет|расскажи|проверь|забудь|помоги)(?=[\s,.!?]|$)|\?/iu;
@@ -115,7 +115,7 @@ export function promiseEvidence(messages,today=minsk.format(Date.now())){
     }
     const replacing=corrections.test(text);
     text=text.replace(corrections,'').replace(/^не\s+[^,]+,\s*а\s+/iu,'');
-    const declared=declaration.test(text) || incomingDebt.test(text);
+    const declared=creationPrefix.test(text) || declaration.test(text) || incomingDebt.test(text);
     if(!text || blocked.test(text.replace(/сч[её]т\s+не\s+указан/giu,''))){active=false;continue}
     if(declared){
       for(const field of Object.keys(terms))delete terms[field];
