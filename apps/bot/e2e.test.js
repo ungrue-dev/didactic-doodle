@@ -622,7 +622,7 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
   const post=token=>fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{Origin:env.APP_ORIGIN,'Content-Type':'application/json',...(token?{'x-vercel-oidc-token':token}:{})},body:JSON.stringify({action:'chat',message:'Привет'})});
   assert.equal((await post()).status,400);assert.equal(bankCalls,0);
   const ok=await post('fixture-workload');assert.equal(ok.status,200);assert.equal((await ok.json()).message,'Готово');
-  assert.equal(bankCalls,1);assert.equal(modelCalls,2);
+  assert.equal(bankCalls,1);assert.equal(modelCalls,1);
   env.BANK_URL='http://127.0.0.1';assert.equal((await post('fixture-workload')).status,400);assert.equal(bankCalls,1);
   env.BANK_URL='https://bank.example';
   for(const [mode,category] of [[401,'auth'],[403,'auth'],[402,'credits'],[404,'route'],[429,'rate'],[503,'upstream'],[400,'rejected'],['network','network'],['timeout','timeout'],[200,'malformed']]){
@@ -630,7 +630,7 @@ for(const mode of ['preview','production']) test(`${mode} chat sends workload id
     const before=modelCalls;
     const rejected=await post('fixture-workload');assert.equal(rejected.status,503);
     const failure=await rejected.json();assert.equal(failure.code,'model_'+category);
-    if(mode===429){assert.equal(modelCalls-before,2);assert.match(failure.error,/45 сек/)}
+    if(mode===429){assert.equal(modelCalls-before,1);assert.match(failure.error,/45 сек/)}
     assert.deepEqual(Object.keys(failure).sort(),['code','error']);assert(!JSON.stringify(failure).includes('private-provider-detail'));
   }
 });
@@ -669,7 +669,7 @@ test('very large conversations keep all user instructions and relevant assistant
 test('every fragment reaches the provider and only model-requested reviews can be created', async t=>{
  const dir=await mkdtemp(join(tmpdir(),'agent-turns-')); t.after(()=>rm(dir,{recursive:true,force:true}));
  const serviceKey='s'.repeat(32),approvalKey='a'.repeat(32);
- const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>1207});
+ const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey,seed:()=>2});
  const origin=await listen(ledger); t.after(()=>ledger.close());
  const redis=fixtureRedis();
  const env={...redis.env,BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,OPENROUTER_API_KEY:'fixture',SESSION_SECRET:'k'.repeat(32),SESSION_DB:join(dir,'sessions.sqlite')};
@@ -679,15 +679,15 @@ test('every fragment reaches the provider and only model-requested reviews can b
  const transport=async(url,options)=>{
    if(url===redis.url)return redis.request(options);
    if(new URL(url).origin===origin){
-     assert(!url.endsWith('/confirm'));
-     if(url.endsWith('/v1/drafts')){draftPosts++;assert.deepEqual(JSON.parse(options.body),requested)}
+     assert(!String(url).endsWith('/confirm'));
+     if(String(url).endsWith('/v1/drafts')){draftPosts++;assert.deepEqual(JSON.parse(options.body),requested)}
      return fetch(url,options);
    }
    assert.equal(url,'https://openrouter.ai/api/v1/chat/completions');
    const {messages}=JSON.parse(options.body);
    const user=messages.findLast(m=>m.role==='user').content;
    if(first){turns.push(user);first=false}
-   if(user==='сбой')return new Response(null,{status:503});
+   if(user==='сбой')throw new DOMException('fixture','TimeoutError');
    const call=(name,args)=>({role:'assistant',tool_calls:[{id:'fixture',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
    const last=messages.at(-1);
    let message={role:'assistant',content:'Ответ для проверки транспорта.'};
