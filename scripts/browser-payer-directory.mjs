@@ -2,16 +2,36 @@ import assert from 'node:assert/strict';
 
 const request='Добавь обещание на 187 BYN завтра';
 const element=selector=>'document.querySelector('+JSON.stringify(selector)+')';
-export function payerDirectoryModel(url,messages){
-  if(!new URL(url).pathname.endsWith('/chat/completions') || !messages?.some(m=>m.role==='user' && m.content===request))return;
-  const last=messages.at(-1);
-  const context=messages.findLast(m=>m.role==='system' && m.content.startsWith('{"promiseCollection":'));
-  const collection=context && JSON.parse(context.content).promiseCollection;
+const newPromise='Добавь обещание';
+const standaloneName='ООО «Медовый сад»';
+const typedName='ИП Зелёное поле';
+const activeName='ООО «Речной берег»';
+const declinedName='ИП Озёрный залив';
+const declinedInChat='ИП Тихая пристань';
+
+export function payerDirectoryModel(url,input){
+  const {messages,tools,tool_choice}=input;
+  if(!new URL(url).pathname.endsWith('/chat/completions'))return;
+  const response=message=>Response.json({choices:[{message}]});
+  const contexts=messages.filter(m=>m.role==='system' && /^\{"(?:counterpartyForm|counterpartyRequestDeclined|promiseCollection)"/u.test(m.content))
+    .map(m=>JSON.parse(m.content));
+  if(contexts.some(context=>context.counterpartyRequestDeclined)){
+    assert.equal(tool_choice,'none');assert.equal(tools,undefined);
+    return response({content:'Хорошо, контрагент не добавлен.'});
+  }
+  if(contexts.some(context=>context.counterpartyForm)){
+    assert.equal(tool_choice,'none');assert.equal(tools,undefined);
+    return response({content:'Проверьте название в форме и сохраните его отдельной кнопкой.'});
+  }
+  if(!messages.some(m=>m.role==='user' && [request,newPromise,'Новое обещание'].includes(m.content)))return;
+  const collection=contexts.findLast(context=>context.promiseCollection)?.promiseCollection;
   if(!collection)return;
-  const message=!collection.complete?{content:'Кто должен вам заплатить?'}:last.role==='tool'
-    ? {content:'Проверьте карточку обещания.'}
-    : {tool_calls:[{id:'review',type:'function',function:{name:'registerPromise',arguments:JSON.stringify(collection.terms)}}]};
-  return Response.json({choices:[{message}]});
+  if(!collection.complete){
+    return response({content:collection.missing.includes('payer')?'Кто должен вам заплатить? Выберите плательщика.'
+      :'Укажите сумму, валюту и дату обещанного поступления.'});
+  }
+  return response(messages.at(-1).role==='tool'?{content:'Проверьте карточку обещания.'}
+    :{tool_calls:[{id:'review',type:'function',function:{name:'registerPromise',arguments:JSON.stringify(collection.terms)}}]});
 }
 
 export async function checkPayerDirectory({evaluate,waitFor,view,press,api}){
@@ -98,4 +118,92 @@ export async function checkPayerDirectory({evaluate,waitFor,view,press,api}){
   await search(savedName);assert.deepEqual(await rows(),[savedName]);
   await search('Тестовые луга');assert.deepEqual(await rows(),[]);
   assert.deepEqual(await portfolio(),original);
+}
+
+export async function checkCounterpartyChat({evaluate,waitFor,view,press,api,command}){
+  const picker='#log .payer-directory',editor=picker+' .payer-editor:not([hidden])';
+  const nameInput=element(editor+' input'),ready='!document.querySelector("footer form button").disabled';
+  const button=(scope,label)=>`[...document.querySelectorAll(${JSON.stringify(scope+' button')})].find(b=>b.textContent===${JSON.stringify(label)})`;
+  const records=async()=>(await api({action:'listPromises'})).records;
+  const accounts=async()=>(await api({action:'getOverview'})).accounts.map(({id,balanceMinor})=>({id,balanceMinor}));
+  const before=await records(),balances=await accounts();
+  await evaluate(`window.counterpartyCalls=[];window.counterpartyFetch=window.fetch;
+    window.fetch=async(...args)=>{
+      if(args[0]==='/api/chat' && args[1]?.body){
+        const body=JSON.parse(args[1].body);
+        if(['chat','createCounterparty'].includes(body.action))window.counterpartyCalls.push(body);
+      }
+      return window.counterpartyFetch(...args);
+    };true`);
+  async function fresh(){
+    await view('chats');await press(element('.archive-new'));
+    await waitFor('location.hash==="#chat" && !document.querySelector("#log article") && '+ready);
+  }
+  async function send(text){
+    await waitFor(ready);await press(element('#msg'));await command('Input.insertText',{text});
+    await press(element('footer form button'));
+  }
+  async function openEditor(commandText,expected){
+    await send(commandText);await waitFor(nameInput+' && '+ready);
+    assert.equal(await evaluate(nameInput+'.value'),expected);
+  }
+  async function save(label){
+    await press(button(editor,label));
+  }
+  async function search(text){
+    const search=element(picker+' input[type=search]');
+    return evaluate(`(()=>{const e=${search};e.value=${JSON.stringify(text)};e.dispatchEvent(new Event('input'));
+      return [...document.querySelectorAll(${JSON.stringify(picker+' li button')})].map(b=>b.textContent)})()`);
+  }
+  const writes=() => evaluate("window.counterpartyCalls.filter(c=>c.action==='createCounterparty')");
+  const chats=() => evaluate("window.counterpartyCalls.filter(c=>c.action==='chat')");
+  async function standalone(commandText,name,initial){
+    await fresh();
+    const previous=(await writes()).length;
+    await openEditor(commandText,initial);
+    if(!initial){
+      await save('Сохранить контрагента');assert.equal((await writes()).length,previous);
+      await press(nameInput);await command('Input.insertText',{text:name});
+    }
+    const turns=(await chats()).length;
+    assert.equal((await writes()).length,previous);
+    await save('Сохранить контрагента');
+    await waitFor(`[...document.querySelectorAll('#log [role=status]')].some(s=>s.textContent.includes(${JSON.stringify(name)}))`);
+    const sent=await writes();assert.equal(sent.length,previous+1);
+    assert.equal(sent.at(-1).name,name);assert.equal(sent.at(-1).confirmed,true);assert.ok(sent.at(-1).requestId);
+    assert.equal((await chats()).length,turns,'Standalone save must not choose a payer in chat');
+    assert.deepEqual(await records(),before);
+  }
+  try{
+    await standalone('Создай контрагента '+standaloneName,standaloneName,standaloneName);
+    await standalone('Добавь контрагента',typedName,'');
+    await fresh();await openEditor('Добавь контрагента '+declinedName,declinedName);
+    await save('Отмена');await waitFor('!'+nameInput);assert.equal((await writes()).length,2);
+
+    await fresh();await press(element('#intro [data-counterparty-start]'));
+    await waitFor(nameInput+' && '+ready);assert.equal(await evaluate(nameInput+'.value'),'');
+    await openEditor(declinedInChat,declinedInChat);
+    await send('Не надо');await waitFor('!'+nameInput+' && '+ready);
+    assert.equal((await writes()).length,2);
+
+    await fresh();await send(newPromise);await waitFor(element(picker+' li button')+' && '+ready);
+    for(const name of [standaloneName,typedName])assert.deepEqual(await search(name),[name]);
+    for(const name of [declinedName,declinedInChat])assert.deepEqual(await search(name),[]);
+    assert.deepEqual(await search(standaloneName),[standaloneName]);
+    await press(button(picker+' li',standaloneName));
+    await waitFor(`document.querySelector('#log article:last-child')?.textContent.includes('сумму') && ${ready}`);
+    const choice=(await chats()).at(-1);assert.equal(choice.message,'Плательщик: '+standaloneName);assert.ok(choice.payerQuestionId);
+    assert.equal(await evaluate('Boolean(document.querySelector("#log .promise-review"))'),false);
+    await send('187 BYN завтра');
+    await waitFor(element('#log .promise-review')+'?.textContent.includes('+JSON.stringify(standaloneName)+')');
+    assert.deepEqual(await records(),before,'A promise is recorded only on human approval');
+
+    await fresh();await send(request);await waitFor(element(picker+' li button')+' && '+ready);
+    await openEditor('Создай контрагента '+activeName,activeName);
+    await save('Сохранить и выбрать');
+    await waitFor(element('#log .promise-review')+'?.textContent.includes('+JSON.stringify(activeName)+')');
+    const active=(await chats()).at(-1);assert.equal(active.message,'Плательщик: '+activeName);assert.ok(active.payerQuestionId);
+    assert.deepEqual((await writes()).map(c=>c.name),[standaloneName,typedName,activeName]);
+    assert.deepEqual(await records(),before);assert.deepEqual(await accounts(),balances);
+  }finally{await evaluate('window.fetch=window.counterpartyFetch;delete window.counterpartyFetch;delete window.counterpartyCalls;true')}
 }

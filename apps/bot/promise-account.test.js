@@ -422,3 +422,54 @@ test('starting in chat offers bank payers immediately and keeps the selected nam
     assert.ok(modelCalls.some(input=>input.messages.findLast(m=>m.role==='user')?.content===text),'model receives '+text);
   }
 });
+
+test('chat counterparty requests prepare a human form and only its explicit save changes the bank',async t=>{
+  const company='ООО „Лён“';
+  let falseClaim=true;
+  const {action,modelCalls,writes}=await intentHttp(t,'off',input=>{
+    const contexts=input.messages.filter(m=>m.role==='system' && m.content.startsWith('{')).map(m=>JSON.parse(m.content));
+    const ui=contexts.find(m=>m.counterpartyForm || m.counterpartyRequestDeclined);
+    if(ui){
+      assert.equal(input.tool_choice,'none');assert.equal(input.tools,undefined);assert.equal(ui.bankChanged,false);
+      if(falseClaim){falseClaim=false;return say('Я уже добавил контрагента.')}
+      return say(ui.counterpartyRequestDeclined?'Хорошо, добавление отменено.':'Проверьте название в форме и сохраните его отдельной кнопкой.');
+    }
+    const collection=contexts.find(m=>m.promiseCollection)?.promiseCollection;
+    if(input.tool_choice?.function?.name==='registerPromise')return call('registerPromise',collection.terms);
+    return say(collection?.missing.includes('payer')?question:'Проверьте ответ в чате.');
+  });
+  const newChat=async()=>(await action('newChat')).chat.id;
+  const ask=(chatId,message,extra={})=>action('chat',{chatId,message,requestId:randomUUID(),...extra});
+  const chat=await newChat(),other=await newChat();
+  const original=(await action('listPromises')).records;
+  for(const entry of ['Добавить контрагента','Создать контрагента']){
+    const otherEntry=await ask(other,entry);
+    assert.deepEqual(otherEntry.counterpartyForm,{mode:'standalone',name:''},entry);
+    await ask(other,'не надо');
+  }
+  const empty=await ask(chat,'Создай контрагента');
+  assert.deepEqual(empty.counterpartyForm,{mode:'standalone',name:''});
+  assert.equal(empty.source,'model');assert(!empty.message.includes('уже добавил'));
+  assert.equal((await ask(other,company)).counterpartyForm,undefined);
+  assert.deepEqual((await ask(chat,company)).counterpartyForm,{mode:'standalone',name:company});
+  assert.deepEqual((await ask(chat,'Добавь нового контрагента '+company)).counterpartyForm,{mode:'standalone',name:company});
+  assert.equal((await ask(chat,'не добавляй нового контрагента '+company)).counterpartyForm,undefined);
+  await ask(chat,'Создай контрагента');assert.equal((await ask(chat,'не надо')).counterpartyForm,undefined);
+  await ask(chat,'Создай контрагента');assert.equal((await ask(chat,'покажи счета')).counterpartyForm,undefined);
+  assert.equal((await ask(chat,company)).counterpartyForm,undefined);
+  const placeholder=await ask(chat,'мне пообещали 100 руб 20 декабря');
+  const offered=await ask(chat,'Добавь нового контрагента '+company);
+  assert.deepEqual(offered.counterpartyForm,{mode:'promise',name:company,questionId:offered.payerDirectory.questionId});
+  assert.notEqual(offered.counterpartyForm.questionId,placeholder.payerDirectory.questionId);
+  assert(!offered.payerDirectory.payers.some(p=>p.name===company));
+  assert.equal(offered.promiseReview,undefined);assert.equal(offered.draft,undefined);assert.deepEqual(writes,[]);
+  const name=(await action('createCounterparty',{name:company,requestId:randomUUID(),confirmed:true})).counterparty.name;
+  const selected='Плательщик: '+name;
+  await action('chat',{chatId:other,message:selected,requestId:randomUUID(),payerQuestionId:offered.counterpartyForm.questionId},409);
+  const result=await ask(chat,selected,{payerQuestionId:offered.counterpartyForm.questionId});
+  assert.deepEqual(result.promiseReview?.terms,{payer:name,date:'2026-12-20',amountMinor:10000,currency:'BYN'});
+  assert.deepEqual((await action('listPromises')).records,original);
+  assert.deepEqual(writes,['/v1/promise-payers']);
+  for(const text of ['Создай контрагента',company,'Добавь нового контрагента '+company,'не добавляй нового контрагента '+company,'не надо',selected])
+    assert(modelCalls.some(input=>input.messages.findLast(m=>m.role==='user')?.content===text));
+});

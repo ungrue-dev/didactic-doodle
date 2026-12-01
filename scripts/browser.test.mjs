@@ -9,7 +9,7 @@ import {join} from 'node:path'
 import {start} from './loopback.mjs'
 
 import {fixtureModel} from './model-fixture.mjs'
-import {payerDirectoryModel,checkPayerDirectory} from './browser-payer-directory.mjs'
+import {payerDirectoryModel,checkPayerDirectory,checkCounterpartyChat} from './browser-payer-directory.mjs'
 import {recipientBatchScenario} from './browser-recipient-batch.mjs'
 import {checkMarkdown,markdownRequest,markdownSample} from './browser-markdown.mjs'
 import {checkArchiveRefresh} from './browser-archive-refresh.mjs'
@@ -26,8 +26,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const firstReply=new Promise(resolve=>{releaseFirstReply=resolve});
 
   function model(url,options){
-    const {messages}=JSON.parse(options.body);
-    const payerResponse=payerDirectoryModel(url,messages);if(payerResponse)return payerResponse;
+    const input=JSON.parse(options.body),{messages}=input;
+    const payerResponse=payerDirectoryModel(url,input);if(payerResponse)return payerResponse;
     const batchResponse=samePayee.model(url,messages);if(batchResponse)return batchResponse;
     const actionResponse=assistantActionModel(url,messages);if(actionResponse)return actionResponse;
     const requested=messages?.findLast(m=>m.role==='user')?.content;
@@ -900,6 +900,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await t.test('independent drafts for the same recipient remain unexecuted',
     ()=>samePayee.check({evaluate,waitFor,view,press,api}));
   await t.test('suggested or typed payer names continue only the active promise',()=>checkPayerDirectory({evaluate,waitFor,view,press,api}));
+  await t.test('counterparties are saved by hand in chat and selectable before promising an amount',
+    ()=>checkCounterpartyChat({evaluate,waitFor,view,press,api,command}));
   await t.test('manual promise fields accept real input and save one expected payment after reload',
     ()=>checkManualPromise({evaluate,waitFor,command,view,press,api,reload}));
   await checkDocumentReview({evaluate,waitFor,key,view,api,motion});
