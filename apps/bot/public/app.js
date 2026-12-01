@@ -168,23 +168,48 @@ historyUI=installHistory({
  },
  showError:notifyError
 });
-form.onsubmit=async event=>{
- event.preventDefault();
- const message=input.value.trim();
+function renderPayeeDirectory(line,directory,chatId){
+ const section=add(line,'section','');section.className='payee-directory';
+ const label=add(section,'label','Поиск получателя');
+ const search=add(label,'input','');search.type='search';search.placeholder='Название или ID';search.autocomplete='off';
+ const list=add(section,'ul','');
+ const empty=add(section,'p','');empty.setAttribute('role','status');
+ function filter(){
+   const query=search.value.trim().toLocaleLowerCase('ru');
+   list.replaceChildren();
+   for(const payee of directory.payees){
+     if(!(payee.name+' '+payee.id).toLocaleLowerCase('ru').includes(query))continue;
+     const button=add(add(list,'li',''),'button',payee.name+' · '+payee.id);button.type='button';
+     button.onclick=async()=>{
+       if(historyUI.id!==chatId || !line.isConnected || sending.has(chatId) || navigating || preparing)return;
+       const message='Выбираю получателя: '+payee.name+' ('+payee.id+')';
+       await submitChat(message,{listId:directory.listId,id:payee.id},chatId);
+     };
+   }
+   empty.textContent=list.childElementCount?'':query?'Совпадений нет.':'В справочнике пока нет получателей.';
+ }
+ search.oninput=filter;
+ search.onkeydown=event=>{if(event.key==='ArrowDown'){event.preventDefault();list.querySelector('button')?.focus()}};
+ filter();
+}
+form.onsubmit=event=>{event.preventDefault();return submitChat(input.value.trim())};
+async function submitChat(message,selection,sourceChat){
  if(!message||navigating||preparing||sending.has(historyUI.id))return;
  preparing=true;updateComposer();
  let chatId;
  try{chatId=await historyUI.ensure()}finally{preparing=false;updateComposer()}
- if(!chatId)return;
- sending.add(chatId);updateComposer();input.value='';
+ if(!chatId || (selection && chatId!==sourceChat))return;
+ sending.add(chatId);updateComposer();if(!selection)input.value='';
  document.querySelector('#intro').hidden=true;
  add(log,'article',message).className='mine';
  const line=add(log,'article','Проверяю…');line.className='waiting';scroll();
  const work=(async()=>{
    try{
-     const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID()});
+     const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{})});
      if(line.isConnected){
        markdown(line,d.message||'');line.className='answer';
+       log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
+       if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
        if(d.draft)card(d);else if(Array.isArray(d.drafts))d.drafts.forEach(draft=>card(draft));
      }
      if(d.historySaved===false){
@@ -197,7 +222,7 @@ form.onsubmit=async event=>{
      await historyUI.changed();
    }catch(error){
      line.classList.remove('waiting');line.textContent=error.message;historyUI.failed(chatId,error.message);
-     if(line.isConnected && historyUI.id===chatId && !input.value)input.value=message;
+     if(!selection && line.isConnected && historyUI.id===chatId && !input.value)input.value=message;
    }finally{
      sending.delete(chatId);updateComposer();
      if(line.isConnected && !log.hidden){scroll();if(!document.querySelector('dialog[open]') && document.activeElement===document.body)input.focus()}

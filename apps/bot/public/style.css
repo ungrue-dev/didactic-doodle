@@ -178,3 +178,11 @@ main:has(#activity:not([hidden])){display:block}main:has(#activity:not([hidden])
 #activity{max-width:960px;margin:auto}
 @media(max-width:1000px){main{grid-template-columns:minmax(0,1fr) minmax(300px,1.1fr)}}
 @media(max-width:800px){main{display:flex;flex-direction:column;align-items:stretch;gap:14px;padding:14px}.overview h1{font-size:25px;margin-bottom:12px}.overview-hero{padding:16px 20px}.overview-hero h2{margin:8px 0;font-size:27px}.assistant-pane{flex:1;min-height:0}main:has(#intro[hidden]) .overview{display:none}}
+
+.payee-directory { max-width:32rem; margin-top:.75rem; }
+.payee-directory label { display:grid; gap:.35rem; }
+.payee-directory input,.payee-directory button { width:100%; min-height:44px; box-sizing:border-box; padding:.5rem .75rem; border:1px solid currentColor; border-radius:.5rem; color:inherit; background:transparent; font:inherit; }
+.payee-directory ul { display:grid; gap:.3rem; max-height:16rem; overflow:auto; list-style:none; padding:0; margin:.5rem 0; }
+.payee-directory button { text-align:left; overflow-wrap:anywhere; cursor:pointer; }
+.payee-directory :focus-visible { outline:2px solid currentColor; outline-offset:-3px; }
+.payee-directory p:empty { display:none; }

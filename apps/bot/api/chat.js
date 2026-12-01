@@ -8,12 +8,13 @@ const deepseek = 'deepseek/deepseek-v4-flash-0731';
 const id = {type:'string', pattern:'^[a-zA-Z0-9_-]{1,80}$'};
 const accountId={type:'string',enum:['main','reserve','usd','archive']};
 const proposal = {accountId,payeeId:id,amountMinor:{type:'integer',minimum:1,maximum:1000000000},currency:{type:'string',enum:['BYN','USD']}};
-const specs = {transactionReference:{accountId,transactionId:id,mode:{type:'string',enum:['inspect','repeat']}},collect:{mode:{type:"string",enum:["start","update","clear","resume"]}},accounts:{},transactions:{accountId},payees:{},status:{draftId:id},propose:proposal};
+const specs = {transactionReference:{accountId,transactionId:id,mode:{type:'string',enum:['inspect','repeat']}},collect:{mode:{type:"string",enum:["start","update","clear","resume"]}},accounts:{},transactions:{accountId},payees:{offerSelection:{type:"boolean"}},status:{draftId:id},propose:proposal};
 const descriptions={transactionReference:'Проверить исходящую операцию по ID из истории и доступные средства. inspect сохраняет ссылку, repeat перепроверяет условия для явно запрошенного повторения.',collect:'Проверить поля текущего поручения по словам пользователя. start начинает новое поручение, update дополняет активное. Не создаёт черновик.',accounts:'Прочитать счета, валюты и остатки.',transactions:'Прочитать историю операций, при необходимости по счёту.',payees:'Прочитать справочник доступных получателей.',status:'Проверить фактическое состояние указанного черновика.',propose:'Только по просьбе подготовить новый перевод. Указать проверяемые условия и сумму в сотых долях валюты. Создаёт черновик для проверки человеком.'};
-const tools = Object.entries(specs).map(([name,properties])=>({type:'function',function:{name,description:descriptions[name],parameters:{type:'object',properties,required:name==='transactions'?[]:Object.keys(properties),additionalProperties:false}}}));
+const tools = Object.entries(specs).map(([name,properties])=>({type:'function',function:{name,description:descriptions[name],parameters:{type:'object',properties,required:['transactions','payees'].includes(name)?[]:Object.keys(properties),additionalProperties:false}}}));
 function check(ok){if(!ok)throw Error('invalid')}
 function validate(name,args){
  check(Object.hasOwn(specs,name)&&args&&typeof args==='object'&&!Array.isArray(args));
+ if(name==='payees'){check(!Object.keys(args).length || (exactFields(args,['offerSelection']) && typeof args.offerSelection==='boolean'));return}
  const fields=specs[name];if(name==='transactions' && !Object.keys(args).length)return;check(Object.keys(args).length===Object.keys(fields).length);
  for(const [k,r] of Object.entries(fields)){const x=args[k];check(r.pattern?typeof x==='string'&&new RegExp(r.pattern).test(x):r.enum?r.enum.includes(x):Number.isSafeInteger(x)&&x>=r.minimum&&x<=r.maximum)}
 }
@@ -195,7 +196,7 @@ export function makeHandler(env=process.env, request=fetch){
  const body=typeof raw==='string'?JSON.parse(raw):raw;check(body&&Buffer.byteLength(JSON.stringify(body))<=8192);
  const isChat=body.action==='chat',prepare=body.action==='prepareIncoming';
  const historyAction=['listChats','newChat','getChat','openArchive'].includes(body.action);
- if(isChat)check(Object.keys(body).every(k=>['action','message','requestId','chatId'].includes(k)) && (!Object.hasOwn(body,'chatId') || threadId(body.chatId)) && (!Object.hasOwn(body,'requestId') || (typeof body.requestId==='string' && /^[a-f0-9-]{36}$/i.test(body.requestId)))&&typeof body.message==='string'&&body.message.trim()&&body.message.length<=1200);
+ if(isChat)check(Object.keys(body).every(k=>['action','message','requestId','chatId','selection'].includes(k)) && (!Object.hasOwn(body,'selection') || (threadId(body.chatId) && body.selection && exactFields(body.selection,['listId','id']) && threadId(body.selection.listId) && typeof body.selection.id==='string' && new RegExp(id.pattern).test(body.selection.id))) && (!Object.hasOwn(body,'chatId') || threadId(body.chatId)) && (!Object.hasOwn(body,'requestId') || (typeof body.requestId==='string' && /^[a-f0-9-]{36}$/i.test(body.requestId)))&&typeof body.message==='string'&&body.message.trim()&&body.message.length<=1200);
  else if(historyAction){
    const withThread=body.action==='getChat'||(body.action==='openArchive' && Object.hasOwn(body,'chatId'));
    const fields=withThread?['action','chatId']:['action'];
@@ -371,13 +372,26 @@ export function makeHandler(env=process.env, request=fetch){
  const verified=savedTransfer?.binding===binding?savedTransfer.terms:null;
  const ordinal=recipientReference(body.message);
  const target=session.listedUntil>Date.now()?session.recipients?.[ordinal]:undefined;
- const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. Используй только справочник и не запрашивай реквизиты. Явное поручение с полными условиями — propose, до трёх отдельных черновиков. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики.'},...conversation,{role:'system',content:JSON.stringify({ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
+ let selectedPayee;
+ if(body.selection){
+   const offer=session.payeeOffer;
+   if(offer?.until>Date.now() && offer.listId===body.selection.listId && offer.ids.includes(body.selection.id)){
+     const {payees}=await bank('payees');
+     selectedPayee=payees.find(p=>p.id===body.selection.id);
+   }
+   if(!selectedPayee || body.message!=='Выбираю получателя: '+selectedPayee.name+' ('+selectedPayee.id+')')return send(409,{code:'choice_unavailable',error:'Список устарел. Запросите актуальный справочник.'});
+   active={...active,payeeId:selectedPayee.id,key:active?.key||randomUUID(),until:Date.now()+120000};
+   delete active.recipientHint;delete active.confirmPayee;
+
+ }
+ const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. При просьбе об оплате без получателя вызови payees с offerSelection:true и попроси выбрать из показанного справочника. После выбора используй точный ID. Используй только справочник и не запрашивай реквизиты. Явное поручение с полными условиями — propose, до трёх отдельных черновиков. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики.'},...conversation,{role:'system',content:JSON.stringify({selectedPayee:selectedPayee?{id:selectedPayee.id,name:selectedPayee.name}:undefined,ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
  let collectedThisTurn=false, cards=[], sealed=false, checkedRecipient, accountRows;
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
  const providerFailure=(code,error)=>cards.length?send(200,{...cardData(),code,message:error}):send(503,{code,error});
  const feedback=(calls,result)=>{for(const c of calls)messages.push({role:'tool',tool_call_id:c.id,content:JSON.stringify(result)})};
  const clarifyTerms=async(calls,validation)=>feedback(calls,{draftCreated:false,validation});
- let retriedToolFormat=false;
+ let retriedToolFormat=false, directory;
+
  modelLoop: for(let round=0;round<5;round++){
  let m,category='network';
  const roundStarted=performance.now();
@@ -434,7 +448,10 @@ export function makeHandler(env=process.env, request=fetch){
        active={...active,confirmPayee:Boolean(asks)};await remember({...session,collection:active});
      }
    }
-   return send(200,{message:answer,...(accountRows?{accounts:accountRows}:{}),...cardData()});
+   if(selectedPayee){await remember({...session,collection:active,payeeOffer:undefined});transferUpdate={binding,operation:active.key,terms:Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]]))}}
+   if(!selectedPayee && !directory && session.payeeOffer)await remember({...session,payeeOffer:undefined});
+   if(directory && !cards.length){await remember({...session,payeeOffer:{listId:directory.listId,ids:directory.payees.map(p=>p.id),until:Date.now()+120000}})}
+   return send(200,{message:answer,...(directory && !cards.length?{payeeDirectory:directory}:{}),...(accountRows?{accounts:accountRows}:{}),...cardData()});
  }
  check(!sealed && round<4);
  check(m.tool_calls.length<=3);messages.push(m);
@@ -443,6 +460,7 @@ export function makeHandler(env=process.env, request=fetch){
    validate(name,args);
    return {name,args,id:call.id};
  });
+ if(selectedPayee && calls.some(c=>c.name==='propose'||c.name==='collect')){feedback(calls,{selectedPayeeId:selectedPayee.id,status:'selection_recorded',verifiedTerms:Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]]))});continue}
  if(calls.some(c=>c.name==='transactionReference')){
    if(calls.length!==1){feedback(calls,{validation:'reference_separately'});continue}
    const {accountId,transactionId,mode}=calls[0].args;
@@ -586,6 +604,11 @@ export function makeHandler(env=process.env, request=fetch){
  if(name==='accounts')accountRows=result.accounts;
  if(name==='payees'){
    const rows=result.payees.slice(0,10);
+   if(args.offerSelection && body.chatId){
+     const items=rows.map(({id:payeeId,name})=>{check(typeof payeeId==='string' && new RegExp(id.pattern).test(payeeId) && typeof name==='string' && name.length>0 && name.length<=100);return {id:payeeId,name}});
+     check(new Set(items.map(p=>p.id)).size===items.length);
+     directory={listId:randomUUID(),payees:items};
+   }
    await remember({...session,recipients:rows.map(p=>p.id),listedUntil:Date.now()+120000});
  }
  const content=JSON.stringify(name==='transactions'?transactionPage(result.transactions):result);

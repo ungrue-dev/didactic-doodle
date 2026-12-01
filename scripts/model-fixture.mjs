@@ -6,6 +6,14 @@ export function fixtureModel(url, options) {
   const {messages}=JSON.parse(options.body);
   const last=messages.at(-1);
   const current=messages.findLast(m=>m.role==='user').content;
+  if(current==='Оплати'){
+    const message=last.role==='user'?{tool_calls:[{id:'catalog',type:'function',function:{name:'payees',arguments:'{"offerSelection":true}'}}]}:{content:'Кому подготовить платёж?'};
+    return Response.json({choices:[{message}]});
+  }
+  if(current.startsWith('Выбираю получателя:')){
+    const selected=JSON.parse(messages.findLast(m=>m.role==='system').content).selectedPayee;
+    return Response.json({choices:[{message:{content:'Выбран '+selected.name+' ('+selected.id+'). Какую сумму указать?'}}]});
+  }
   const say=content=>Response.json({choices:[{message:{content}}]});
   const call=(name,args={})=>Response.json({choices:[{message:{tool_calls:[{id:name,type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
   const result=last.role==='tool'?JSON.parse(last.content):null;

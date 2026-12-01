@@ -260,6 +260,21 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const missing=await chat('слушай кинь пж 13 рублей с резервного, как обычно')
   assert.equal(await evaluate('Boolean(responses['+missing+'].data.draft)'),false)
   assert.match(await evaluate('responses['+missing+'].data.message'),/Уточните получателя/)
+  const offer=await chat('Оплати');
+  await waitFor('document.querySelector(".payee-directory input")');
+  const rows=await evaluate('responses['+offer+'].data.payeeDirectory.payees');
+  assert.equal(rows.length,3);
+  await evaluate(`const search=document.querySelector('.payee-directory input');search.focus();search.value='Неизвестный';search.dispatchEvent(new Event('input'))`);
+  assert.equal(await evaluate('document.querySelector(".payee-directory [role=status]").textContent'),'Совпадений нет.');
+  await evaluate("search.value='';search.dispatchEvent(new Event('input'))");
+  assert.equal(await evaluate('document.querySelectorAll(".payee-directory li").length'),rows.length);
+  await evaluate("search.value='p1';search.dispatchEvent(new Event('input'));search.focus()");
+  await key('ArrowDown','ArrowDown');
+  assert.equal(await evaluate('document.activeElement.textContent'),rows[1].name+' · '+rows[1].id);
+  await key('Enter','Enter');
+  await waitFor('!document.querySelector(".payee-directory") && responses.at(-1)?.body.selection');
+  assert.equal(await evaluate('responses.at(-1).body.selection.id'),rows[1].id);
+  assert.equal(await evaluate('responses.at(-1).data.draft'),undefined);
   const propose=await chat('Перевод 75 BYN с основного получателю p0')
   assert.equal(await evaluate('responses['+propose+'].data.draft.amountMinor'),7500)
   assert.equal(await balance(),first)

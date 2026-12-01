@@ -844,3 +844,48 @@ test('a slow second completion can finish past 18s; the 30s deadline keeps the v
  }
  await Promise.all([scenario('нет, лучше 6к',200),scenario('нет, пусть будет 6к',503)]);
 });
+
+test('model-requested directory resolves same-name IDs only in the issuing chat',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'payee-directory-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const serviceKey='s'.repeat(32),approvalKey='a'.repeat(32);
+ const ledger=bank({filename:join(dir,'ledger.sqlite'),serviceKey,approvalKey});const origin=await listen(ledger);t.after(()=>ledger.close());
+ const redis=fixtureRedis(),env={...redis.env,BANK_URL:origin,BANK_SERVICE_KEY:serviceKey,BANK_APPROVAL_KEY:approvalKey,SESSION_SECRET:'h'.repeat(32),OPENROUTER_API_KEY:'fixture',SESSION_DB:join(dir,'sessions.sqlite')};
+ let rows=[{id:'p0',name:'Одно имя'},{id:'p1',name:'Одно имя'}],unavailable=false;
+ const server=app(makeHandler(env,async(url,o)=>{
+   if(url===redis.url)return redis.request(o);
+   if(new URL(url).origin===origin){
+     assert(o.method==='GET' || new URL(url).pathname==='/v1/sessions');
+     const response=await fetch(url,o);
+     return response.ok && new URL(url).pathname==='/v1/payees'?Response.json({payees:rows}):response;
+   }
+   assert.equal(String(url),'https://openrouter.ai/api/v1/chat/completions');
+   if(unavailable)return new Response(null,{status:503});
+   const {messages}=JSON.parse(o.body), last=messages.at(-1);
+   const pick=JSON.parse(messages.findLast(m=>m.role==='system').content).selectedPayee;
+   const message=pick?{content:'Выбран '+pick.id}:last.role==='user'?{tool_calls:[{id:'directory',function:{name:'payees',arguments:'{"offerSelection":true}'}}]}:{content:'Кого выбрать?'};
+   return Response.json({choices:[{message}]});
+ }));
+ env.APP_ORIGIN=await listen(server);t.after(()=>server.close());
+ function client(){
+   const jar=new Map();
+   return async body=>{
+     const r=await fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers:{origin:env.APP_ORIGIN,cookie:[...jar.values()].join('; '),'content-type':'application/json'},body:JSON.stringify(body)});
+     for(const c of r.headers.getSetCookie()){const pair=c.split(';')[0];jar.set(pair.split('=')[0],pair)}
+     return [r.status,await r.json()];
+   };
+ }
+ const owner=client(),other=client();
+ const create=async post=>(await post({action:'newChat'}))[1].chat.id;
+ const one=await create(owner),two=await create(owner),foreign=await create(other);
+ const ask={action:'chat',chatId:one,message:'оплати'};
+ unavailable=true;const failed=await owner(ask);assert.equal(failed[0],503);assert(!failed[1].payeeDirectory && !failed[1].message);
+ unavailable=false;const [,offer]=await owner(ask);assert.deepEqual(offer.payeeDirectory.payees,rows);
+ const selection={id:'p1',listId:offer.payeeDirectory.listId},click={...ask,message:'Выбираю получателя: Одно имя (p1)',selection};
+ for(const [post,chatId] of [[owner,two],[other,foreign]])assert.equal((await post({...click,chatId}))[0],409);
+ assert.equal((await owner({...click,selection:{...selection,id:'missing'}}))[0],409);
+ rows=rows.slice(0,1);assert.equal((await owner(click))[0],409);rows.push({id:'p1',name:'Одно имя'});
+ unavailable=true;assert.equal((await owner(click))[0],503);
+ unavailable=false;const [status,selected]=await owner(click);assert.equal(status,200);assert.equal(selected.message,'Выбран p1');assert(!selected.draft && !selected.ticket);
+ assert.equal((await owner(click))[0],409);
+ rows=[];assert.deepEqual((await owner(ask))[1].payeeDirectory.payees,[]);
+});
