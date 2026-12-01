@@ -73,6 +73,7 @@ function completionCategory(status){
  if(status>=500)return 'upstream';
  return ({401:'auth',403:'auth',402:'credits',404:'route',429:'rate'})[status]||'rejected';
 }
+class PaymentDirectoryUnavailable extends Error {}
 class InsufficientFunds extends Error {
  constructor(detail,terms){
    super('insufficient_funds');
@@ -477,7 +478,8 @@ export function makeHandler(env=process.env, request=fetch){
        const offer=snapshot.payeeOffer;
        payeeQuestion=offer?.listId===body.selection.listId && offer.until>Date.now()?offer.questionId:'expired';
      }
-     const accepted=await history.accept(body.chatId,requestId,body.message,body.payerQuestionId,currentBinding,payeeQuestion);
+     // Use the turn accepted by the atomic write. A replica read immediately afterwards can lag.
+     const accepted=await history.accept(body.chatId,requestId,body.message,body.payerQuestionId,currentBinding,payeeQuestion,true);
      if(accepted===-4)return send(409,{code:'choice_unavailable',error:'Список устарел. Откройте список получателей заново.'});
      if(accepted===-3)return send(409,{code:'payer_question_changed',error:'В этом чате уже другой вопрос. Откройте актуальный список плательщиков.'});
      if(accepted===-1)return send(404,{error:'Чат не найден.'});
@@ -487,8 +489,8 @@ export function makeHandler(env=process.env, request=fetch){
        body.selection?.listId??null,body.selection?.id??null,body.payerQuestionId??null])).digest('hex');
      record=response=>history.append(body.chatId,requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide,promiseBinding,counterpartyTurn,
        reviewedKeys.length?{binding:originalBinding,requestProof,keys:reviewedKeys}:undefined);
-     const window=await history.conversation(body.chatId,requestId,body.message);
-     if(!window)return send(404,{error:'Чат не найден.'});
+     if(typeof accepted!=='string')throw new MemoryUnavailable();
+     const window=await history.conversation(body.chatId,requestId,body.message,accepted);
      replay=window.replay;
      if(replay){
        record=undefined;
@@ -587,6 +589,17 @@ export function makeHandler(env=process.env, request=fetch){
    issue('vsession',tokens.seal({sid,kind:'session',until}),86400);
  }
  const bank=(path,payload,extra)=>bankRequest(path,payload===undefined?session.sessionToken:session.proposalToken,payload,extra);
+ async function paymentDirectory(){
+   async function read(resource){
+     for(let attempt=0;attempt<2;attempt++){
+       try{return await bank(resource)}catch(error){
+         const transient=error.bankStatus>=500 || error.bankStatus===408 || error.name==='TimeoutError' || error instanceof TypeError;
+         if(attempt || !transient || client.signal.aborted)throw new PaymentDirectoryUnavailable();
+       }
+     }
+   }
+   return Promise.all([read('accounts'),read('payees')]);
+ }
  if(refreshPayees){
    const save=await chatMemory(env,scopedRequest,sid+':'+body.chatId,session,timing);
    const checkpoint=await payeeHistory.payeeQuestion(body.chatId,body.questionId,conversationBinding(sid+':'+body.chatId));
@@ -895,7 +908,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  let writtenFields,writtenTerms;
  if(!counterparty && !collection && !repeating && !declinedRepeat && !body.selection && paymentOrder.test(body.message.trim()) && !explicitBatchRequest(body.message)){
-   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   const [{accounts},{payees}]=await paymentDirectory();
    writtenFields=writtenPaymentFields(body.message,accounts,payees);
    if(writtenFields && Object.keys(proposal).every(key=>writtenFields[key]!==undefined) &&
       accounts.some(a=>a.id===writtenFields.accountId && a.currency===writtenFields.currency)){
@@ -1022,6 +1035,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  const providerFailure=(code,error)=>{
    if(code.startsWith('model_')){
+     if(decision?.bankStatus)return send(200,{source:'bank',message:decision.bankStatus});
      if(promiseReview)return sendPromiseStatus();
      if(counterparty)return sendCounterpartyResult({code:'counterparty_form_status',error:counterpartyStatus(counterpartyForm)});
      if(collection && !collection.complete)return sendPromiseQuestion();
@@ -1056,16 +1070,25 @@ export function makeHandler(env=process.env, request=fetch){
  let correctedDraftAmounts=false, rejectedPaymentNarration;
  let needsDirectory=Boolean(!collection && barePayment && body.chatId);
  let decision, retriedNarration=false, retriedPromise=false;
- if(lastReview && !collection && !repeating && /^(?:да|(?:да[, ]+)?(?:подтверди(?:те)?|подтверждаю)(?:\s+(?:(?:этот|это)\s+)?(?:плат[её]ж|перевод|(?:обещание|план-поступление)))?)[.!]?$/iu.test(body.message.trim())){
+ const reviewedCurrency=lastReview==='payment' && !active && fragment && Object.keys(fragment).length===1 && fragment.currency;
+ if(lastReview && !collection && !repeating && (reviewedCurrency || /^(?:да|(?:да[, ]+)?(?:подтверди(?:те)?|подтверждаю)(?:\s+(?:(?:этот|это)\s+)?(?:плат[её]ж|перевод|(?:обещание|план-поступление)))?)[.!]?$/iu.test(body.message.trim()))){
    reviewReminder=lastReview;
    if(lastReview==='payment'){
      const finish=actions.begin('status_unknown');
      const {pending}=await bank('pending-drafts');
      check(Array.isArray(pending));
-     const count=pending.filter(d=>d.chatId===body.chatId).length;
+     const inChat=pending.filter(d=>d.chatId===body.chatId);
+     const count=inChat.length;
      finish('status_read');
      decision={kind:'paymentDecision',pendingInThisChat:count,recordedByText:false,
        actions:count?draftActions:[],location:'На подтверждении'};
+     if(reviewedCurrency){
+       const currencies=[...new Set(inChat.map(d=>d.currency))];
+       const status=count?'Валюта '+(count===1?'черновика':'черновиков')+' в разделе «На подтверждении» — '+currencies.join(', ')+'.':
+         'В этом чате сейчас нет переводов на подтверждении.';
+       decision.bankStatus=status+(count && !currencies.includes(reviewedCurrency)?' Чтобы поменять валюту, выберите «Изменить» и совместимый счёт.':'');
+       decision.requestedCurrency=reviewedCurrency;
+     }
    }else if(lastReview.startsWith('workspace:')){
      const guide=lastReviewGuide||{kind:lastReview.slice('workspace:'.length)};
      decision={kind:'workspaceDecision',reviewKind:guide.kind,recordedByText:false,presentation:reviewPresentation(guide),
@@ -1084,7 +1107,7 @@ export function makeHandler(env=process.env, request=fetch){
      const {collection,...rest}=session;await remember(rest);active=null;transferUpdate=null;
      finish('terms_cleared');sealed=true;return {cleared:true};
    }
-   const [{accounts},{payees}]=await Promise.all([bank('accounts'),bank('payees')]);
+   const [{accounts},{payees}]=await paymentDirectory();
    const resume=mode==='resume' && /^продолж(?:и|им)(?: этот)? перевод[.!]?$/iu.test(body.message.trim());
    const yes=mode==='update' && active?.confirmPayee && /^да[.!]?$/iu.test(body.message.trim());
    const options=amountChoices(accounts,payees);
@@ -1755,7 +1778,8 @@ export function makeHandler(env=process.env, request=fetch){
  check(Buffer.byteLength(content)<=4000);
  messages.push({role:'tool',tool_call_id:callId,content})}}
  return providerFailure('model_malformed',completionErrors.malformed);
- }catch(error){if(error instanceof MemoryUnavailable)return send(503,{code:'memory_unavailable',error:'Память диалога недоступна. Повторите поручение позже.'});
+ }catch(error){if(error instanceof PaymentDirectoryUnavailable)return send(503,{code:'bank_read_unavailable',error:'Не удалось получить счета или справочник получателей из банка. Повторите последнее сообщение.'});
+ if(error instanceof MemoryUnavailable)return send(503,{code:'memory_unavailable',error:'Память диалога недоступна. Повторите поручение позже.'});
  if(error instanceof MemoryChanged)return send(409,{code:'memory_changed',error:'Поступил другой ответ. Повторите уточнение.'});
  if(error.editCode==='promise_decided')return send(409,{code:'promise_decided',error:'Решение по этой карточке уже принято. Проверьте раздел «План-поступления».'});
  if(error.editCode==='draft_unavailable')return send(409,{code:error.editCode,error:'Эта версия уже закрыта, изменена или истекла.'});

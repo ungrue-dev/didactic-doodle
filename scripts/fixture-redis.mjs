@@ -37,7 +37,7 @@ export function fixtureRedis(){
          if(previous.user!==turn.user)return Response.json({result:-2});
          if(!turn.pending && previous.pending){turns[position]=turn;hash.set(id,JSON.stringify(turns))}
          else if(!turn.pending && turn.workspaceReview && previous.workspaceReview?.id!==turn.workspaceReview.id)return Response.json({result:0});
-         return Response.json({result:1});
+         return Response.json({result:args[12]==='snapshot'?hash.get(id):1});
        }
        if(args[11] && (args[11]==='expired' || !last || last.pending || last.id!==args[11] || last.transferContext?.binding!==args[10]))return Response.json({result:-4});
        if(turns.length>=100)return Response.json({result:0});
@@ -54,7 +54,7 @@ export function fixtureRedis(){
          meta?JSON.stringify(meta):cache.get(reservation)||'',hash.get(id)||(cache.has(reservation)?'[]':'')]});
      }
      hash.set('index',JSON.stringify(index));cache.set(key,hash);
-     return Response.json({result:1});
+     return Response.json({result:args[12]==='snapshot'?hash.get(id):1});
    }
    if(args[0]==='SET' && args[3]==='EX' && args[5]==='NX'){
      if(cache.has(key))return Response.json({result:null});

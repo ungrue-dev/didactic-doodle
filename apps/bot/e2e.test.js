@@ -21,6 +21,8 @@ test('named payment survives an account question and archive expiry, and accepts
  const model=(_url,options)=>{
    const {messages,tool_choice}=JSON.parse(options.body),name=tool_choice?.function?.name;
    const last=messages.at(-1),reply=content=>Response.json({choices:[{message:{content}}]});
+   if(['в BYN','в USD'].includes(messages.findLast(m=>m.role==='user')?.content))
+     return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:null}}]});
    if(name==='collect')return Response.json({choices:[{message:{tool_calls:[{id:'one',type:'function',function:{name,arguments:'{"mode":"start"}'}}]}}]});
    if(name==='propose'){
      const user=messages.findLast(m=>m.role==='user').content;
@@ -69,6 +71,14 @@ test('named payment survives an account question and archive expiry, and accepts
  const grouped=await open();
  assert.equal((await ask(grouped,'Переведи 1 050,25 белорусских рублей получателю '+recipient)).draft,undefined);
  assert.equal((await ask(grouped,'основной')).draft?.amountMinor,105025);
+ for(const currency of ['BYN','USD']){
+   const status=await ask(grouped,'в '+currency);
+   assert.equal(status.source,'bank');
+   assert.match(status.message,/черновика.*BYN/u);
+   if(currency==='USD')assert.match(status.message,/Изменить/u);
+   assert.ok(status.actionLog.includes('status_read'));
+   assert.equal(status.draft,undefined);
+ }
  const groupedBare=await open();
  await ask(groupedBare,'Переведи с основного счёта получателю '+recipient);
  assert.equal((await ask(groupedBare,'1 050,25')).draft?.amountMinor,105025);
@@ -1785,4 +1795,36 @@ test('opening the directory preserves a fully specified amount and source until 
   assert(card.actionLog.includes('draft_created'));
   assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
   assert.deepEqual(await activity('transactions'),ledger);
+});
+
+test('the accepted archive snapshot survives a stale replica without losing isolation or duplicating the draft',async t=>{
+ const {start}=await import('../../scripts/loopback.mjs');
+ const redis=fixtureRedis(),originalRequest=redis.request;
+ let staleReads=0;
+ redis.request=options=>{
+   const args=JSON.parse(options.body);
+   if(args[0]==='HGET' && args[1].includes(':history:v2:')){staleReads++;return Response.json({result:null})}
+   return originalRequest(options);
+ };
+ const demo=await start(0,{redis,seed:()=>42,model:async()=>Response.json({choices:[{message:{content:'Проверьте карточку перевода.'}}]})});t.after(demo.close);
+ function client(){
+   const jar=new Map();
+   return async body=>{
+     const res=await fetch(demo.url+'/api/chat',{method:'POST',headers:{origin:demo.url,'content-type':'application/json',cookie:[...jar.values()].join('; ')},body:JSON.stringify(body)});
+     for(const cookie of res.headers.getSetCookie()){const pair=cookie.split(';')[0];jar.set(pair.split('=')[0],pair)}
+     return [res.status,await res.json()];
+   };
+ }
+ const owner=client(),other=client();
+ await owner({action:'getOverview'});
+ const [, {chat}]=await owner({action:'newChat'});
+ const first={action:'chat',chatId:chat.id,requestId:randomUUID(),message:'Подготовь перевод 5 BYN с основного счёта получателю Бумага «Крапинка»'};
+ const [status,created]=await owner(first);
+ assert.equal(status,200);assert.equal(created.draft?.amountMinor,500);assert(created.ticket);
+ const [,retried]=await owner(first);assert.equal(retried.draft?.id,created.draft.id);
+ const [,history]=await owner({action:'getChat',chatId:chat.id});assert.deepEqual(history.messages.map(m=>m.role),['user','assistant']);
+ await other({action:'newChat'});
+ assert.equal((await other({...first,requestId:randomUUID()}))[0],404);
+ assert.equal((await owner({...first,chatId:randomUUID()}))[0],404);
+ assert.equal(staleReads,0);
 });
