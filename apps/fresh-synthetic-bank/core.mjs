@@ -38,9 +38,10 @@ function sameTerms(draft,terms) {
   return termFields.every(field=>draft[field]===terms[field])
 }
 function validateTerms(state,accounts,terms) {
-  sourceAccount(accounts,terms.accountId,terms.currency)
+  const account=sourceAccount(accounts,terms.accountId,terms.currency)
   check(state.payees.some(p=>p.id===terms.payeeId) && Number.isSafeInteger(terms.amountMinor) &&
     terms.amountMinor>0 && terms.amountMinor<=1000000000,400,'invalid_payment')
+  return account
 }
 const draftLifetimeMs=300000
 function createDraft(state,{accountId,payeeId,currency,amountMinor},now) {
@@ -144,7 +145,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           }))
           result={pending,refreshAfterMs:active.length ? Math.min(...active.map(deadline))-now : null}
         } else if(method==='POST' && resource==='drafts' && !id){
-          validateTerms(s,accounts,b)
+          const account=validateTerms(s,accounts,b)
           if(key!==null){
             check(/^[A-Za-z0-9_-]{8,100}$/.test(key),400,'invalid_idempotency_key')
             const existing=s.drafts[s.draftKeys?.['k:'+key]]
@@ -153,6 +154,9 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
               check(existing.status!=='pending' || existing.expiresAt===undefined || clock()<existing.expiresAt,409,'draft_expired')
               return {status:200,result:reviewFloor(s,accounts,existing)}
             }
+          }
+          if(headers.get('x-check-draft-funds')==='1'){
+            check(account.balanceMinor>=paymentCost(b.amountMinor).totalMinor,409,'insufficient_funds')
           }
           const chatId=headers.get('x-source-chat')
           check(chatId===null || /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(chatId),400,'invalid_source_chat')

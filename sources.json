@@ -9,5 +9,13 @@
       "destination": "apps/fresh-synthetic-bank"
     }
   },
-  "integrationChange": "Both vercel.json files add git.deploymentEnabled=false."
+  "sourceRepository": "https://github.com/ungrue-dev/vadarod-hackathon",
+  "integratedRevisions": {
+    "botBaseline": "8e7208e",
+    "bankBaseline": "1d1cc53",
+    "initialFeatures": "7f2c8016aee5c71be8b58f76b1239bd640bbd0f8",
+    "repeatPayment": "37b7921c399518370706c67798a64c1b3ddfff3c",
+    "pendingDrafts": "2fdfe5820f82f4b9138a1e409bef3ad40cd9b249",
+    "agentActions": "7fc473c9def845c7e59c33939c0541a89c226562"
+  }
 }
