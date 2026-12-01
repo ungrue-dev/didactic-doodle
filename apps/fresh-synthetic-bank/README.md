@@ -21,3 +21,7 @@ Each mutation checks the authenticated session under SELECT FOR UPDATE and commi
 ## Reproduce verification
 
 Run npm ci and npm test under Node 22. The PostgreSQL variant activates with NODE_ENV=test and BANK_TEST_LOOPBACK_URL pointing at a migrated disposable PostgreSQL database on 127.0.0.1. Alternatively run npm ci --prefix local-pg-test --ignore-scripts followed by node local-pg-test/run.mjs. This test helper starts an ephemeral real PostgreSQL server on loopback port 24567. It uses a generated password, applies the migration and runs the shared contract suite through two independent Vercel handler instances. The helper and native test binaries are excluded from deployment.
+
+### Список «На подтверждении»
+
+Бот читает `GET /v1/pending-drafts` с банковским токеном текущей демо-сессии. При выпуске раздела сначала нужен отдельный деплой синтетического банка. Список строится по состоянию банка и его серверным часам. У черновиков, созданных до появления привязки к чату, переход может отсутствовать. Архив открывается в режиме чтения. Билеты в списке и архиве не сохраняются и не перевыпускаются.

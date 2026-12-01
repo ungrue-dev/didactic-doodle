@@ -323,7 +323,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  async function review(args,account,payee,requestId,i){
        const draftKey=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify(['draft',memoryScope,requestId,i])).digest('hex');
-       const draft=await bank('drafts',args,{'Idempotency-Key':draftKey});
+       const draft=await bank('drafts',args,{'Idempotency-Key':draftKey,...(body.chatId?{'X-Source-Chat':body.chatId}:{})});
        return reviewCard(draft,args,account,payee);
  }
  function reviewCard(draft,args,account,payee){

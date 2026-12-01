@@ -57,7 +57,7 @@ function notifyIncome(tx){
  }
  notice.hidden=false;
 }
-installViews(openReceipt);
+
 function editDraft(el,d,edit,options){
  const dialog=add(document.body,'dialog','');
  dialog.className='draft-editor';
@@ -102,7 +102,7 @@ function editDraft(el,d,edit,options){
    for(const node of [amount,account,payee,save,back])node.disabled=true;
    try{
      const next=await post({action:'replaceDraft',ticket:d.ticket,terms:attempt});
-     dialog.close();el.replaceChildren();card(next,el,'Изменённый перевод — проверьте условия');
+     pendingChanged();dialog.close();el.replaceChildren();card(next,el,'Изменённый перевод — проверьте условия');
      const title=el.querySelector('strong');title.tabIndex=-1;title.focus();
    }catch(error){
      if(error.code==='draft_unavailable'){dialog.close();el.replaceChildren();const note=add(el,'p',error.message);note.tabIndex=-1;note.focus();return}
@@ -127,9 +127,9 @@ function editDraft(el,d,edit,options){
  };
  dialog.showModal();amount.focus();
 }
-function card(d,el=add(log,'aside',''),heading='Учебный перевод'){add(el,'strong',heading);const {balanceWarning,...terms}=d.draft;show(el,terms);showFloorWarning(el,balanceWarning);
+function card(d,el=add(log,'aside',''),heading='Учебный перевод'){el.id='draft-'+d.draft.id;el.tabIndex=-1;add(el,'strong',heading);const {balanceWarning,...terms}=d.draft;show(el,terms);showFloorWarning(el,balanceWarning);
  const edit=add(el,'button','Изменить');
- for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){const b=add(el,'button',label);b.dataset.action=action;b.onclick=async()=>{const buttons=[...el.querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);try{const r=await post({action,ticket:d.ticket});add(el,'strong',action==='confirm'?'Квитанция':'Отмена');if(action==='confirm'){el.replaceChildren();add(el,'strong','Перевод выполнен');add(el,'p','После подтверждения изменить платёж нельзя.');if(el.isConnected)openReceipt(r.receipt,d.draft)}else show(el,r.receipt)}catch(e){add(el,'p',e.message);buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x.dataset.action==='confirm');if(e.code==='insufficient_funds')input.focus()}scroll()} }
+ for(const [action,label] of [['confirm','Подтвердить'],['cancel','Отклонить']]){const b=add(el,'button',label);b.dataset.action=action;b.onclick=async()=>{const buttons=[...el.querySelectorAll('button')];buttons.forEach(x=>x.disabled=true);try{const r=await post({action,ticket:d.ticket});pendingChanged();add(el,'strong',action==='confirm'?'Квитанция':'Отмена');if(action==='confirm'){el.replaceChildren();add(el,'strong','Перевод выполнен');add(el,'p','После подтверждения изменить платёж нельзя.');if(el.isConnected)openReceipt(r.receipt,d.draft)}else show(el,r.receipt)}catch(e){add(el,'p',e.message);buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x.dataset.action==='confirm');if(e.code==='insufficient_funds')input.focus()}scroll()} }
  edit.onclick=async()=>{
    const buttons=[...el.querySelectorAll('button')],prior=buttons.map(b=>b.disabled);
    buttons.forEach(b=>b.disabled=true);
@@ -157,7 +157,7 @@ let historyUI;
 historyUI=installHistory({
  post,
  blocked(value){navigating=value;updateComposer()},
- activate(messages,error){
+ activate(messages,error,initial){
    log.replaceChildren();input.value='';
    for(const message of messages){
      const row=add(log,'article','');row.className='archived';
@@ -165,10 +165,11 @@ historyUI=installHistory({
      else {row.textContent=message.text;row.classList.add('mine')}
    }
    if(error)notifyError(error);
-   document.querySelector('[data-view=chat]').click();scroll();
+   if(!initial || document.querySelector('[data-view=chat][aria-current]')){document.querySelector('[data-view=chat]').click();scroll()}
  },
  showError:notifyError
 });
+const pendingChanged=installViews(openReceipt,historyUI);
 function renderPayeeDirectory(line,directory,chatId){
  const section=add(line,'section','');section.className='payee-directory';
  const label=add(section,'label','Поиск получателя');
@@ -213,6 +214,7 @@ async function submitChat(message,selection,sourceChat){
        if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
        if(d.draft)card(d);else if(Array.isArray(d.drafts))d.drafts.forEach(draft=>card(draft));
      }
+     if(d.draft||d.drafts)pendingChanged();
      if(d.historySaved===false){
        const warning=d.historyError==='archive_limit'
          ?'Ответ не сохранён: достигнут предел истории чата.'

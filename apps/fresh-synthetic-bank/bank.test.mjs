@@ -47,6 +47,11 @@ for(const engine of ['sqlite','postgres']) test(engine+' isolated HTTP payment, 
   assert.equal((await call('drafts',a.sessionToken,pay))[0],403)
   const [,draft]=await req('drafts',pay), path='drafts/'+draft.id
   assert.equal((await call(path,other.sessionToken))[0],404)
+  const list=async()=>{const [status,data]=await req('pending-drafts');assert.equal(status,200);return data.pending}
+  assert.deepEqual((await call('pending-drafts',other.sessionToken))[1],{pending:[],refreshAfterMs:null})
+  const [listed]=await list()
+  assert.deepEqual(listed,{id:draft.id,accountName:'Основной',payeeName:(await req('payees'))[1].payees.find(p=>p.id===pay.payeeId).name,
+    amountMinor:3300,currency:'BYN',at:new Date(draft.expiresAt-300000).toISOString()})
   const key='confirm-demo'
   const envelope=(action,key)=>{const expires=Date.now()+60000;return {approval:{expires,signature:signature(human,a.sessionId,action,key,expires)}}}
   assert.equal((await req(path+'/confirm',{},key))[0],403)
@@ -58,6 +63,7 @@ for(const engine of ['sqlite','postgres']) test(engine+' isolated HTTP payment, 
   const [,cancel]=await req('drafts',pay)
   assert.equal((await req('drafts/'+cancel.id+'/cancel',{}))[1].status,'cancelled')
   assert.equal((await req('drafts/'+cancel.id+'/confirm',envelope('confirm:'+cancel.id,'cancelled-key'),'cancelled-key'))[0],409)
+  assert.deepEqual(await list(),[]) // confirmed and cancelled are terminal
   const [,overdrawn]=await req('drafts',{...pay,amountMinor:1000000000})
   const retryKey='rolled-back'
   assert.equal((await req('drafts/'+overdrawn.id+'/confirm',envelope('confirm:'+overdrawn.id,retryKey),retryKey))[0],409)
@@ -117,6 +123,8 @@ for(const engine of ['sqlite','postgres']) test(engine+' isolated HTTP payment, 
   const edited=edits[0][1]
   assert.deepEqual(edits[1][1],edited)
   assert.notEqual(edited.id,original.id)
+  const ids=(await list()).map(row=>row.id)
+  assert(ids.includes(edited.id) && ids.includes(unrelated.id) && !ids.includes(original.id))
   assert.deepEqual((await req('drafts/'+original.id))[1],{...original,status:'cancelled',replacedBy:edited.id})
   assert.equal((await replace(original,pay))[1].error,'replacement_conflict')
   assert.equal((await confirm(original,'obsolete-card',server))[1].error,'draft_cancelled')
@@ -149,7 +157,9 @@ for(const engine of ['sqlite','postgres']) test(engine+' isolated HTTP payment, 
   const afterRace=await balances()
   if(engine==='sqlite'){
     const [,stale]=await req('drafts',pay)
+    assert((await list()).some(row=>row.id===stale.id))
     now=stale.expiresAt
+    assert.deepEqual(await list(),[])
     assert.equal((await replace(stale,revised))[1].error,'draft_expired')
     const exp=now+1000, retry='expiry-test'
     const approval={expires:exp,signature:signature(human,a.sessionId,'confirm:'+stale.id,retry,exp)}

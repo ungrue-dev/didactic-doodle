@@ -146,8 +146,8 @@ dialog.thread-drawer[open]{animation:rail-entry var(--motion-panel) var(--motion
 
 #income-prompt[open]{position:fixed;inset:0;margin:auto;height:fit-content;width:min(355px,calc(100% - 32px));padding:16px 18px;background:white;border:1px solid #d9dadf;border-inline-start:3px solid #d80957;border-radius:12px;box-shadow:0 6px 24px #12131d16;animation:message-arrival var(--motion-quick) var(--motion-ease)}
 #income-prompt [data-action=generate]{background:#ba104a;color:white}
-header nav button:is([data-view=transactions],[data-view=receipts]),#activity .activity-text{background:transparent;border:0;border-radius:0;text-underline-offset:4px}
-header nav button:is([data-view=transactions],[data-view=receipts])[aria-current],header nav button:is([data-view=transactions],[data-view=receipts]):hover,#activity .activity-text:hover{text-decoration:underline}
+header nav button:is([data-view=transactions],[data-view=receipts],[data-view=pending]),#activity .activity-text{background:transparent;border:0;border-radius:0;text-underline-offset:4px}
+header nav button:is([data-view=transactions],[data-view=receipts],[data-view=pending])[aria-current],header nav button:is([data-view=transactions],[data-view=receipts],[data-view=pending]):hover,#activity .activity-text:hover{text-decoration:underline}
 #activity .activity-text{display:block;min-height:36px;padding:4px 0;font:inherit;font-weight:550;text-align:start;color:#292631;text-decoration:underline;text-decoration-color:#b5a8ad}
 @media(max-width:640px){#activity .activity-text{min-height:44px}}
 
@@ -203,3 +203,6 @@ main:has(#activity:not([hidden])){display:block}main:has(#activity:not([hidden])
 .balance-floor-warning{padding:.5rem .75rem;border-left:3px solid #976100;background:#fff5da;color:#553800}
 
 .promised-incoming{background:#f3f4f5;color:#202326;padding:1.25rem;border-radius:1rem}.promised-incoming article{margin-block:1rem;padding-block:.75rem;border-top:1px solid #c7cbd0}.promised-incoming form,.promised-incoming label{display:grid;gap:.4rem}.promised-incoming form{max-width:28rem}.promised-incoming button,.promised-incoming select{margin:.25rem;max-width:100%}
+@media(max-width:640px){header nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:801px) and (max-width:1170px){header{flex-wrap:wrap}}
+#activity .pending-source{color:var(--green)}
