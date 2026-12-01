@@ -282,7 +282,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(kind==='desktop'?geometry.side:geometry.stack,true);
   assert.equal(geometry.hero,'rgb(18, 58, 54)');
   await capture('start')
-  await checkMonthlyCashflow({evaluate,waitFor,command,api,kind})
+  await checkMonthlyCashflow({evaluate,waitFor,command,api,kind,capture})
   await evaluate(`window.responses=[];
     const originalFetch=window.fetch.bind(window);
     window.fetch=async (...args)=>{
@@ -822,7 +822,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const closedStatus=await evaluate('fetch("/api/activity?view=draft&id='+ids[1]+'").then(r=>r.status)');
   assert.equal(closedStatus,409);
   await t.test('assistant review actions require the user to open and confirm verified bank data',
-    ()=>checkAssistantActions({evaluate,waitFor,view,press,api,key,command}));
+    ()=>checkAssistantActions({evaluate,waitFor,view,press,api,key,command,capture}));
   await checkDocumentReview({evaluate,waitFor,key,view,api,motion});
   await checkSectionNavigation({command,evaluate,waitFor,view,press,click:clickControl,width,height});
 

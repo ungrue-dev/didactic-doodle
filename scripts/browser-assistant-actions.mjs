@@ -17,7 +17,10 @@ export function assistantActionModel(url,messages){
   if(!new URL(url).pathname.endsWith('/chat/completions') || !messages)return;
   const text=messages.findLast(m=>m.role==='user')?.content;
   const promise=/^Отмени обещание ([\w-]+)$/.exec(text||'');
-  const entry=promise?['preparePromiseReview',{mode:'cancel',id:promise[1]}]:requests.get(text);
+  const reserveChart=/^Открой график резервного счёта на (\d{4}-\d{2}-\d{2})\.$/.exec(text||'');
+  let entry=requests.get(text);
+  if(promise)entry=['preparePromiseReview',{mode:'cancel',id:promise[1]}];
+  if(reserveChart)entry=['reviewDestination',{kind:'cashflow',accountId:'reserve',date:reserveChart[1]}];
   if(!entry)return;
   if(text===floorRequest && messages.at(-1).role==='tool')return new Response(null,{status:503});
   const [name,args]=entry;
@@ -27,7 +30,7 @@ export function assistantActionModel(url,messages){
   return Response.json({choices:[{message}]});
 }
 
-export async function checkAssistantActions({evaluate,waitFor,view,press,api,key,command}){
+export async function checkAssistantActions({evaluate,waitFor,view,press,api,key,command,capture}){
   const element=selector=>'document.querySelector('+JSON.stringify(selector)+')';
   const count=selector=>'document.querySelectorAll('+JSON.stringify(selector)+').length';
   const card='.workspace-review';
@@ -115,6 +118,22 @@ export async function checkAssistantActions({evaluate,waitFor,view,press,api,key
   await press(cancelPromise);
   await waitFor('!('+cancelPromise+')');
   assert.equal((await records()).find(row=>row.id===promise.id).status,'cancelled');
+
+  await view('chat');
+  const chart=(await api({action:'getOverview'})).monthlyCashflow;
+  const target=chart.today===chart.endInclusive?chart.start:chart.endInclusive;
+  last=await ask('Открой график резервного счёта на '+target+'.');
+  await openReview(last);
+  const reserve='#dashboard .account-forecast[data-account-id="reserve"]';
+  await waitFor(`location.hash==='#overview' && document.activeElement===${element(reserve+' [role=slider]')}`);
+  const visibleDates=await evaluate("Object.fromEntries(Array.from(document.querySelectorAll('#dashboard .account-forecast'),card=>[card.dataset.accountId,card.querySelector('time').dateTime]))");
+  const expected=Object.fromEntries(chart.accounts.map(row=>[row.accountId,row.accountId==='reserve'?target:chart.today]));
+  assert.deepEqual(visibleDates,expected);
+  assert.equal(await evaluate(`${element(reserve+' [role=slider]')}.getAttribute('aria-valuenow')`),String(Number(target.slice(-2))));
+  assert.equal(await evaluate(`(()=>{const r=${element(reserve)}.getBoundingClientRect();return r.top>=-1 && r.top<innerHeight && r.bottom>0})()`),true);
+  await evaluate("Promise.all(Array.from(document.querySelectorAll('.cashflow-plot')).flatMap(plot=>plot.getAnimations().map(animation=>animation.finished))).then(()=>true)");
+  await capture('reserve-from-chat');
+  await view('chats');await waitFor(element('.archive-panel')+'?.checkVisibility()');
 
   await view('chat');last=await ask(badDocumentRequest,false);
   assert.equal(await evaluate(last+`.querySelector('${card}')!==null`),false);
