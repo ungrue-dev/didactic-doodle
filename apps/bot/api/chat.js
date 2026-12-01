@@ -341,6 +341,8 @@ export function makeHandler(env=process.env, request=fetch){
  const target=session.listedUntil>Date.now()?session.recipients?.[ordinal]:undefined;
  const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Если условий недостаточно, спроси только о недостающем. Используй только справочник и не запрашивай реквизиты. Явное поручение с полными условиями — propose, до трёх отдельных черновиков. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики.'},...conversation,{role:'system',content:JSON.stringify({verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
  let collectedThisTurn=false, cards=[], sealed=false;
+ const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
+ const providerFailure=(code,error)=>cards.length?send(200,{...cardData(),code,message:error}):send(503,{code,error});
  const feedback=(calls,result)=>{for(const c of calls)messages.push({role:'tool',tool_call_id:c.id,content:JSON.stringify(result)})};
  const clarifyTerms=async(calls,validation)=>feedback(calls,{draftCreated:false,validation});
  modelLoop: for(let round=0;round<5;round++){
@@ -355,7 +357,7 @@ export function makeHandler(env=process.env, request=fetch){
        const error=/^[1-9]\d{0,3}$/.test(delay) && Number(delay)<=3600
          ? 'OpenRouter ограничил частоту запросов. Повторите через '+Number(delay)+' сек.'
          : completionErrors.rate;
-       return send(503,{code:'model_rate',error});
+       return providerFailure('model_rate',error);
      }
      await response.body?.cancel();
      throw Error();
@@ -369,12 +371,11 @@ export function makeHandler(env=process.env, request=fetch){
  }catch(error){
    if(signal.aborted || error?.name==='TimeoutError')category='timeout';
    else if(category==='malformed' && error instanceof TypeError)category='network';
-   return send(503,{code:'model_'+category,error:completionErrors[category]});
+   return providerFailure('model_'+category,completionErrors[category]);
  }
  if(!m.tool_calls?.length){
-   if(!m.content?.trim())return send(503,{code:'model_malformed',error:completionErrors.malformed});
-   const cardData=cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
-   return send(200,{message:m.content.slice(0,2400),...cardData});
+   if(!m.content?.trim())return providerFailure('model_malformed',completionErrors.malformed);
+   return send(200,{message:m.content.slice(0,2400),...cardData()});
  }
  check(!sealed && round<4);
  check(m.tool_calls.length<=3);messages.push(m);
@@ -458,12 +459,12 @@ export function makeHandler(env=process.env, request=fetch){
      feedback(calls,{validation:'insufficient_funds'});continue;
    }
    const requestId=body.requestId||randomUUID();
-   const drafts=[];
    for(const [i,{args}] of calls.entries()){
      const account=accounts.find(a=>a.id===args.accountId);
-     drafts.push(await review(args,account,recipients[i],requestId,i));
+     try{cards.push(await review(args,account,recipients[i],requestId,i))}
+     catch(error){if(!cards.length)throw error;return send(200,{...cardData(),code:'bank_partial',message:'Банк прервал подготовку следующих черновиков.'})}
    }
-   cards=drafts;feedback(calls,{status:'pending_human_review'});sealed=true;continue;
+   feedback(calls,{status:'pending_human_review'});sealed=true;continue;
  }
  for(const {name,args,id:callId} of calls){
  if(['accounts','transactions','status'].includes(name))financialRead=true;
@@ -475,7 +476,7 @@ export function makeHandler(env=process.env, request=fetch){
  const content=JSON.stringify(name==='transactions'?transactionPage(result.transactions):result);
  check(Buffer.byteLength(content)<=4000);
  messages.push({role:'tool',tool_call_id:callId,content})}}
- return send(503,{code:'model_malformed',error:completionErrors.malformed});
+ return providerFailure('model_malformed',completionErrors.malformed);
  }catch(error){if(error instanceof MemoryUnavailable)return send(503,{code:'memory_unavailable',error:'Память диалога недоступна. Повторите поручение позже.'});
  if(error instanceof MemoryChanged)return send(409,{code:'memory_changed',error:'Поступил другой ответ. Повторите уточнение.'});
  if(error.editCode==='draft_unavailable')return send(409,{code:error.editCode,error:'Эта версия уже закрыта, изменена или истекла.'});

@@ -690,6 +690,7 @@ test('every fragment reaches the provider and only model-requested reviews can b
    if(user==='сбой')throw new DOMException('fixture','TimeoutError');
    const call=(name,args)=>({role:'assistant',tool_calls:[{id:'fixture',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
    const last=messages.at(-1);
+   if(last.role==='tool' && JSON.parse(last.content).status==='pending_human_review')throw new DOMException('fixture','TimeoutError');
    let message={role:'assistant',content:'Ответ для проверки транспорта.'};
    if(last.role==='user' && user!=='мастерской')message=call('collect',{mode:user==='отправь бабки'?'start':'update'});
    if(user==='с основного' && last.role==='tool' && JSON.parse(last.content).verifiedTerms)message=call('propose',requested);
@@ -704,7 +705,7 @@ test('every fragment reaches the provider and only model-requested reviews can b
    if(response.headers.has('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];
    const data=await response.json();
    assert.equal(turns.at(-1),message);assert.equal(response.status,message==='сбой'?503:200,JSON.stringify(data));
-   if(message==='с основного'){assert.equal(data.draft.amountMinor,600000);assert.equal(data.draft.status,'pending')}
+   if(message==='с основного'){assert.equal(data.code,'model_timeout');assert.equal(data.draft.amountMinor,600000);assert.equal(data.draft.status,'pending')}
    else assert.equal(draftPosts,0);
  }
  assert.equal(draftPosts,1);
