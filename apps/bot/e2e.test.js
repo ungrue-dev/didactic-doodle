@@ -46,7 +46,11 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.equal(new URL(url).origin,'https://openrouter.ai');
    assert.notEqual(new URL(url).pathname,'/api/v1/key');
    const body=JSON.parse(o.body);
-   if(url.endsWith('/decisions')){if(slowJev){slowJev=false;return new Promise((_,reject)=>o.signal.addEventListener('abort',()=>reject(o.signal.reason),{once:true}))}assert(!body.state.includes('7500'));return Response.json({answers:{intent:{type:'choice',choice:'transfer'}}})}
+   if(url.endsWith('/decisions')){
+     assert.equal(body.state.message,'баланс');
+     assert.equal(slowJev,true);slowJev=false;
+     return new Promise((_,reject)=>o.signal.addEventListener('abort',()=>reject(o.signal.reason),{once:true}));
+   }
    assert.equal(body.service_tier,'default');
    assert.equal(body.model,'deepseek/deepseek-v4-flash-0731');
    assert.deepEqual(body.provider,{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
@@ -338,7 +342,9 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.deepEqual(await (await post(incoming,a.cookie)).json(),credit);
  assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);
  const ask=async(message,cookie=a.cookie)=>(await post({action:'chat',message},cookie)).json();
- slowJev=true;const started=Date.now();assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);assert(Date.now()-started<5000);
+ env.JEV_ENABLED='true';slowJev=true;
+ const started=Date.now();assert.equal(await balance(a.cookie),a.initial-7500+credit.receipt.amountMinor);
+ assert.equal(slowJev,false);assert(Date.now()-started<5000);delete env.JEV_ENABLED;
  assert.equal((await ask('Помоги разобраться в записях')).message,'Готово');
  const flow=await start();
  const rows=(await ask('кому ты можешь перевести деньги?',flow.cookie)).message;

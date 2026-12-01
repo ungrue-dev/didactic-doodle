@@ -1,7 +1,14 @@
+import {isJevIntent} from './jev-intent.js';
+
 // Each sample covers a complete upstream operation, including the response body.
 // Sums can exceed wall time when bank or Redis requests run concurrently.
 export function chatTiming(started) {
   const calls={model:[],bank:[],redis:[]};
+  let jev='jev;dur=0.0;desc="skipped"';
+  function recordJev(duration,status,intent){
+    const detail=status==='ok' && isJevIntent(intent)?'ok intent='+intent:status==='skipped'?'skipped':'degraded';
+    jev='jev;dur='+duration.toFixed(1)+';desc="'+detail+'"';
+  }
   function begin(stage) {
     const call={start:performance.now()};
     calls[stage].push(call);
@@ -22,7 +29,7 @@ export function chatTiming(started) {
   }
   function header() {
     const now=performance.now(),duration=c=>(c.end??now)-c.start;
-    const metrics=['chat;dur='+(now-started).toFixed(1)];
+    const metrics=['chat;dur='+(now-started).toFixed(1),jev];
     for(const [stage,samples] of Object.entries(calls)){
       const sum=samples.reduce((value,sample)=>value+duration(sample),0);
       metrics.push(stage+';dur='+sum.toFixed(1)+';desc="'+samples.length+(stage==='model'?' calls':' calls summed')+'"');
@@ -32,5 +39,5 @@ export function chatTiming(started) {
     }
     return metrics.join(', ');
   }
-  return {begin,header};
+  return {begin,header,recordJev};
 }
