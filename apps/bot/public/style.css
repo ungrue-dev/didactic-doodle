@@ -359,3 +359,8 @@ header nav svg{display:none}
 }
 
 @media(max-width:400px){header {grid-template-columns:auto minmax(0,1fr) auto}.header-brand {min-width:0}}
+
+.answer-sections {display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.answer-sections button {background:#f4f8f4;border:1px solid var(--line);border-radius:8px;color:#18553d;font-size:13px;font-weight:550;line-height:1.35;padding:6px 10px}
+.answer-sections button:hover {background:#e4efe6}
+@media(max-width:800px){.answer-sections button{min-height:44px}}

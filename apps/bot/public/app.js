@@ -206,6 +206,32 @@ async function reviewDraft(id,trigger){
    panel.focus();
  } catch(error){if(dialog.open)status.textContent=error.message}
 }
+const readSections=new Map([
+ ['documents_read','documents'],['document_read','documents'],
+ ['pending_drafts_read','pending'],
+ ['receipts_read','receipts'],['receipt_read','receipts'],
+ ['balance_floors_read','floor']
+]);
+function renderAssistantAnswer(row,text,events){
+ markdown(row,text);
+ renderActionLog(row,events);
+ if(!Array.isArray(events))return;
+ const destinations=new Set(events.map(code=>readSections.get(code)).filter(Boolean));
+ if(!destinations.size)return;
+ const group=add(row,'div','');group.className='answer-sections';
+ group.setAttribute('role','group');group.setAttribute('aria-label','Перейти к данным ответа');
+ for(const destination of destinations){
+   if(destination==='floor'){
+     const panel=document.querySelector('#balance-floor'),summary=panel.querySelector('summary');
+     const button=add(group,'button',summary.textContent);button.type='button';
+     button.onclick=()=>{panel.open=true;summary.focus();summary.scrollIntoView({block:'nearest'});};
+   }else{
+     const tab=document.querySelector('[data-view="'+destination+'"]');
+     const button=add(group,'button',tab.textContent);button.type='button';
+     button.onclick=()=>tab.click();
+   }
+ }
+}
 function archivedPending(root,chatId){
  // Archive text contains no credentials. Resolve the current bank list when this chat opens.
  const section=add(root,'section','');
@@ -242,7 +268,7 @@ historyUI=installHistory({
    const lastDraftAnswer=messages.findLast(m=>m.actionLog?.includes('draft_created'));
    for(const message of messages){
      const row=add(log,'article','');row.className='archived';
-     if(message.role==='assistant'){markdown(row,message.text);renderActionLog(row,message.actionLog)}
+     if(message.role==='assistant')renderAssistantAnswer(row,message.text,message.actionLog);
      else if(message.role==='notice'){serviceNotice(row,message.text);renderActionLog(row,message.actionLog)}
      else {row.textContent=message.text;row.classList.add('mine')}
      if(message===lastDraftAnswer)archivedPending(row,historyUI.id);
@@ -324,9 +350,8 @@ async function submitChat(message,selection,sourceChat){
    try{
      const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{})});
      if(line.isConnected){
-       if(d.source==='system')serviceNotice(line,d.error);
-       else{markdown(line,d.message);line.className='answer'}
-       renderActionLog(line,d.actionLog);
+       if(d.source==='system'){serviceNotice(line,d.error);renderActionLog(line,d.actionLog)}
+       else{renderAssistantAnswer(line,d.message,d.actionLog);line.className='answer'}
        log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
        if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
        if(d.promiseReview)renderPromiseReview(line,d.promiseReview,chatId);
