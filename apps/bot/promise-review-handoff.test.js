@@ -88,3 +88,13 @@ test('invalid arguments cannot access or mutate the bank',async()=>{
     assert.deepEqual(calls,[]);
   }
 });
+
+test('a promise assigned to one BYN account cannot match another account’s receipts',async()=>{
+  const assigned={...one,accountId:'reserve'};
+  const main={...receipt,accountId:'main'},reserve={...receipt,id:'t6',accountId:'reserve'};
+  const prepare=(incoming,args={mode:'match'},message='Сверь обещание Колос')=>setup([assigned],incoming).generate(args,message);
+  assert.equal((await prepare([main])).reason,'no_matching_incoming');
+  const valid=await prepare([main,reserve]);assert.equal(valid.preview.transactionId,'t6');assert.equal(valid.preview.matchCount,1);
+  assert.equal(valid.preview.accountId,'reserve');
+  assert.equal((await prepare([main,reserve],{mode:'match',transactionId:'t5'},'Сверь обещание Колос с t5')).reason,'transfer_does_not_match');
+});

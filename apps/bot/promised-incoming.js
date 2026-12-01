@@ -75,13 +75,16 @@ export function promiseRead(snapshot,kind,taxes){
     if(taxes)for(const key of ['taxBase','accrued','remaining','reserve','priorOutstanding','due']){
       tax[key]=money(taxes[key+'Minor'],taxes.currency);
     }
-    return {today:snapshot.today,timezone:snapshot.zone,tax,periods:snapshot.periods.map(p=>({...p,
-      currencies:p.currencies.map(c=>({currency:c.currency,received:money(c.actualMinor,c.currency),
-        promised:money(c.promisedMinor,c.currency),expectedTotal:money(c.totalMinor,c.currency),
-        taxDueInPeriod:money(c.taxDueMinor,c.currency),netAfterTax:money(c.netMinor,c.currency)}))})),
-      assumption:'Обещания поступят вовремя. Просроченные, сверенные и отменённые исключены; обещания не входят в доступный остаток. Налог к уплате учитывается в периоде его срока; резерв отдельно, null означает отсутствие расчёта.'};
+    return {today:snapshot.today,timezone:snapshot.zone,tax,taxAccountId:snapshot.taxAccountId??null,
+      periods:snapshot.periods.map(p=>({kind:p.kind,start:p.start,endInclusive:p.endInclusive,
+        accounts:(p.accounts??[]).map(c=>({accountId:c.accountId,accountName:c.accountName,currency:c.currency,
+          received:money(c.actualMinor,c.currency),promised:money(c.promisedMinor,c.currency),expectedTotal:money(c.totalMinor,c.currency),
+          taxDueInPeriod:money(c.taxDueMinor,c.currency),netAfterTax:money(c.netMinor,c.currency)})),
+        unassigned:(p.unassigned??[]).map(c=>({currency:c.currency,promised:money(c.promisedMinor,c.currency)}))
+      })),
+      assumption:'Прогноз поступлений по каждому счёту предполагает своевременную оплату открытых обещаний. Не распределённые по счетам суммы показаны отдельно. Просроченные, отменённые и сверенные обещания исключены. Налог показан у счёта уплаты, null означает отсутствие расчёта.'};
   }
   return {today:snapshot.today,timezone:snapshot.zone,records:snapshot.records.map(r=>({
-    payer:r.payer,amount:money(r.amountMinor,r.currency),dueDate:r.dueDate,status:r.status
+    payer:r.payer,amount:money(r.amountMinor,r.currency),dueDate:r.dueDate,status:r.status,accountId:r.accountId??null
   }))};
 }

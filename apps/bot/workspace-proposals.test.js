@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {start} from '../../scripts/loopback.mjs';
+import {fixtureRedis} from '../../scripts/fixture-redis.mjs';
+import {workspaceProposals} from './workspace-proposals.js';
 
 function client(url){
   const cookies=new Map();
@@ -201,4 +203,27 @@ test('review guidance uses the human controls of each actual screen',async()=>{
   assert(conflatesReviewButtons('Нажмите «Проверить изменение порога» — именно она сохранит и вносит изменение.',floor));
   assert(!conflatesReviewButtons('«Проверить изменение порога» откроет форму. Эта кнопка не вносит изменения. Для сохранения нажмите «Сохранить порог».',floor));
   assert(!conflatesReviewButtons('«Проверить изменение порога» откроет форму. В ней нажмите «Сохранить порог» — именно она вносит изменение.',floor));
+});
+
+test('stored currency-only chart action can reopen only on one bank-confirmed account',async()=>{
+  const redis=fixtureRedis(),owner=randomUUID(),chatId=randomUUID(),bankSessionId=randomUUID();
+  const day='2026-07-14';
+  const accounts=[['main','Основной','BYN'],['reserve','Резервный','BYN'],['usd','Валютный','USD']]
+    .map(([accountId,accountName,currency])=>({accountId,accountName,currency,days:[{date:day}]}));
+  const read=async(path,...rest)=>{
+    assert.deepEqual(rest,[]);assert.equal(path,'monthly-cashflow');
+    return {accountId:null,month:'2026-07',start:'2026-07-01',endInclusive:'2026-07-31',today:day,accounts};
+  };
+  const request=(url,options)=>{assert.equal(url,redis.url);return redis.request(options)};
+  const proposals=workspaceProposals(redis.env,request,owner,chatId,bankSessionId,Date.now()+60000,read);
+  for(const currency of ['BYN','USD']){
+    const id=randomUUID();
+    const saved={decisionKey:randomUUID(),bankSessionId,name:'reviewDestination',args:{kind:'cashflow',currency,date:day},
+      userMessage:'Открой график в '+currency+' на '+day,preview:{kind:'cashflow',label:'Открыть график',currency,date:day}};
+    const key='vadarod:workspace-review:v1:local:'+owner+':'+chatId+':'+id;
+    const resp=await redis.request({body:JSON.stringify(['SET',key,JSON.stringify(saved),'EX',60,'NX'])});
+    assert.equal((await resp.json()).result,'OK');
+    if(currency==='BYN')await assert.rejects(proposals.open(id,false),e=>e.code==='review_stale');
+    else assert.deepEqual((await proposals.open(id,false)).preview,{...saved.preview,accountId:'usd',accountName:'Валютный'});
+  }
 });

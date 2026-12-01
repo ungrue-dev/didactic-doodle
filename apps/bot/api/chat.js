@@ -22,7 +22,7 @@ const id = {type:'string', pattern:'^[a-zA-Z0-9_-]{1,80}$'};
 const accountId={type:'string',enum:['main','reserve','usd','archive']};
 const proposal = {accountId,payeeId:id,amountMinor:{type:'integer',minimum:1,maximum:1000000000},currency:{type:'string',enum:['BYN','USD']}};
 const specs = {transactionReference:{accountId,transactionId:id,mode:{type:'string',enum:['inspect','repeat']}},collect:{mode:{type:"string",enum:["start","update","clear","resume"]}},accounts:{},transactions:{accountId,payeeId:id,direction:{type:'string',enum:['incoming','outgoing']},order:{type:'string',enum:['newest','oldest']}},payees:{offerSelection:{type:"boolean"}},status:{draftId:id},propose:proposal,promises:{},incomeForecast:{},registerPromise:{accountId:{type:'string',enum:['main','reserve','usd'],description:'Счёт зачисления только при явном указании пользователя. Иначе опусти поле.'},payer:{type:"string",maxLength:80},amountMinor:proposal.amountMinor,currency:proposal.currency,date:{type:"string",maxLength:80}}};
-const descriptions={promises:'Прочитать обещанные поступления, плательщиков, сроки и статусы из банка.',incomeForecast:'Прогноз на календарные неделю и месяц с налогом ИП, резервом, сроками и источниками. Банк считает по каждой валюте фактические/обещанные поступления и сумму после налога.',registerPromise:'Только по сообщению о конкретном обещании: подготовить карточку для проверки человеком. Запись обещания этим инструментом невозможна. Если не хватает имени, даты или суммы с валютой, спроси. Передай дату так, как её написал пользователь; сумму — в сотых долях.',transactionReference:'Проверить исходящую операцию по ID из истории и доступные средства. inspect сохраняет ссылку, repeat перепроверяет условия для явно запрошенного повторения.',collect:'Проверить поля текущего поручения по словам пользователя. start начинает новое поручение, update дополняет активное. Не создаёт черновик.',accounts:'Прочитать счета, валюты и остатки.',transactions:'Прочитать выписку с фильтрами по счёту, получателю и направлению; для самых ранних операций укажи order=oldest.',payees:'Прочитать справочник доступных получателей.',status:'Проверить фактическое состояние указанного черновика.',propose:'Только по просьбе подготовить новый перевод. Указать проверяемые условия и сумму в сотых долях валюты. Создаёт черновик для проверки человеком.'};
+const descriptions={promises:'Прочитать обещанные поступления, плательщиков, сроки и статусы из банка.',incomeForecast:'Прогноз на календарные неделю и месяц с налогом ИП, резервом, сроками и источниками. Банк считает фактические/обещанные поступления и сумму после налога по каждому открытому счёту; неназначенные обещания показаны отдельно.',registerPromise:'Только по сообщению о конкретном обещании: подготовить карточку для проверки человеком. Запись обещания этим инструментом невозможна. Если не хватает имени, даты или суммы с валютой, спроси. Передай дату так, как её написал пользователь; сумму — в сотых долях.',transactionReference:'Проверить исходящую операцию по ID из истории и доступные средства. inspect сохраняет ссылку, repeat перепроверяет условия для явно запрошенного повторения.',collect:'Проверить поля текущего поручения по словам пользователя. start начинает новое поручение, update дополняет активное. Не создаёт черновик.',accounts:'Прочитать счета, валюты и остатки.',transactions:'Прочитать выписку с фильтрами по счёту, получателю и направлению; для самых ранних операций укажи order=oldest.',payees:'Прочитать справочник доступных получателей.',status:'Проверить фактическое состояние указанного черновика.',propose:'Только по просьбе подготовить новый перевод. Указать проверяемые условия и сумму в сотых долях валюты. Создаёт черновик для проверки человеком.'};
 const tools = Object.entries(specs).map(([name,properties])=>({type:'function',function:{name,description:descriptions[name],parameters:{type:'object',properties,required:['transactions','payees'].includes(name)?[]:Object.keys(properties).filter(k=>name!=='registerPromise'||k!=='accountId'),additionalProperties:false}}}));
 tools.push(batchTool(proposal),...workspaceReadTools,...proposalTools);
 function check(ok){if(!ok)throw Error('invalid')}
@@ -591,7 +591,7 @@ export function makeHandler(env=process.env, request=fetch){
    ?{kind:'document',lastReadId:previousDocument.id,readRevision:previousDocument.revision}:undefined;
  const offeredDestination=session.destinationChoice;
  const destinationChoice=offeredDestination?.until>Date.now() && isDestinationChoiceReply(body.message,offeredDestination)
-   ?{kind:offeredDestination.kind,ids:offeredDestination.ids}:undefined;
+   ?{kind:offeredDestination.kind,ids:offeredDestination.ids,...(offeredDestination.kind==='cashflow'?{date:offeredDestination.date}:{})}:undefined;
  if(offeredDestination || (previousDocument && !readReference))await remember({...session,destinationChoice:undefined,lastReadDocument:readReference?previousDocument:undefined});
  const reviewRoute=referringToDocument?{name:'reviewDestination',kind:'document'}:destinationChoice?{name:'reviewDestination',kind:destinationChoice.kind}:requestedWorkspaceReview(body.message);
  if(reviewRoute)messages.splice(-1,0,{role:'system',content:JSON.stringify({
@@ -791,7 +791,7 @@ export function makeHandler(env=process.env, request=fetch){
        await reviewChat.prepare(c.name,c.args,body.message,body.requestId,readReference||destinationChoice);
      if(c.name==='reviewDestination' && outcome.result.status==='clarify' && Array.isArray(outcome.result.choices)){
        const ids=outcome.result.choices.slice(0,8).map(row=>row.id);
-       if(ids.length)await remember({...session,destinationChoice:{kind:c.args.kind,ids,until:Date.now()+120000}});
+       if(ids.length)await remember({...session,destinationChoice:{kind:c.args.kind,ids,...(c.args.kind==='cashflow' && outcome.result.date?{date:outcome.result.date}:{}),until:Date.now()+120000}});
      }
      workspaceReview=outcome.review;finish(workspaceReview?'workspace_review_ready':'workspace_review_unavailable');
      const result=workspaceReview?{...outcome.result,presentation:reviewPresentation(workspaceReview.preview)}:outcome.result;
@@ -1085,7 +1085,7 @@ export function makeHandler(env=process.env, request=fetch){
    const finish=actions.begin('promises_unknown');
    try{
      const snapshot=await bank('promises');
-     const withTax=name==='incomeForecast' && snapshot.periods.some(p=>p.currencies.some(v=>Object.hasOwn(v,'taxDueMinor')));
+     const withTax=name==='incomeForecast' && snapshot.periods.some(p=>(p.accounts??p.currencies??[]).some(v=>Object.hasOwn(v,'taxDueMinor')));
      const result=promiseRead(snapshot,name,withTax?await bank('taxes'):null);
      messages.push({role:'tool',tool_call_id:callId,content:JSON.stringify(result)});
      finish(name==='incomeForecast'?'forecast_read':'promises_read');

@@ -44,8 +44,8 @@ export function requestedPromiseTool(message){
   if(/^(?:подготовь(?:те)? карточку|запиши(?:те)?|добавь(?:те)?|зарегистрируй(?:те)?) обещани/u.test(text))return 'registerPromise';
 }
 const live=row=>row.status==='open' || row.status==='overdue';
-function summary({id,version,status,payer,currency,amountMinor,dueDate}){
-  return {id,version,status,payer,currency,amountMinor,dueDate};
+function summary({id,version,status,payer,currency,amountMinor,dueDate,accountId}){
+  return {id,version,status,payer,currency,amountMinor,dueDate,...(accountId?{accountId}:{})};
 }
 function payerMention(text,payer){
   const normalized=words(payer);
@@ -106,7 +106,7 @@ export async function preparePromiseProposal(name,args,userMessage,bank){
     preview.proposedAmountMinor=args.amountMinor;preview.proposedCurrency=args.currency;
   }
   if(args.mode==='match'){
-    const matches=incoming.filter(tx=>tx.currency===row.currency && tx.amountMinor===row.amountMinor);
+    const matches=incoming.filter(tx=>tx.currency===row.currency && tx.amountMinor===row.amountMinor && (!row.accountId || tx.accountId===row.accountId));
     if(!matches.length)return {status:'unavailable',reason:'no_matching_incoming',promise:summary(row)};
     const txReferences=incoming.filter(tx=>mentions(text,words(tx.id)));
     const txIds=message.match(/\bt\d+\b/gi)??[];

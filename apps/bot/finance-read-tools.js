@@ -9,7 +9,8 @@ function tool(name,description,properties) {
 }
 
 export const financeReadTools = [
-  tool('monthlyCashflow','Прочитать банковский график остатков и движений за текущий календарный месяц в Минске. Есть фактическое закрытие, обещанные поступления, оценка повторных расходов, налог и прогноз закрытия по каждой валюте. Можно указать одну date ИЛИ период from/to включительно. Без дат вернётся весь месяц.',{
+  tool('monthlyCashflow','Прочитать банковский график остатков и движений за текущий календарный месяц в Минске. Есть фактическое закрытие, обещанные поступления, оценка повторных расходов, налог и прогноз закрытия по каждому открытому счёту отдельно, включая счета в одной валюте. accountId выбирает конкретный счёт; currency фильтрует валюту нескольких счетов. Неназначенные обещания показаны отдельно. Можно указать одну date ИЛИ период from/to включительно. Без дат вернётся весь месяц.',{
+    accountId:{type:'string',pattern:'^[a-z][a-z0-9_-]{0,40}$'},
     currency:{type:'string',enum:currencies},
     date:{type:'string',pattern:'^(?:\\d{4}-\\d{2}-\\d{2}|today|tomorrow|monthEnd)$',description:'Дата YYYY-MM-DD либо today, tomorrow, monthEnd по календарю банка.'},
     from:calendarDate,to:calendarDate,
@@ -30,7 +31,7 @@ export function validateFinanceTool(name,args) {
   const spec = financeReadTools.find(tool => tool.function.name === name);
   if (!spec || !args || typeof args !== 'object' || Array.isArray(args) ||
       Object.keys(args).some(key => !Object.hasOwn(spec.function.parameters.properties,key))) throw Error('invalid');
-  if (Object.hasOwn(args,'accountId') && !accountIds.includes(args.accountId) ||
+  if (Object.hasOwn(args,'accountId') && (name==='balanceFloors'?!accountIds.includes(args.accountId):typeof args.accountId!=='string' || !/^[a-z][a-z0-9_-]{0,40}$/.test(args.accountId)) ||
       Object.hasOwn(args,'currency') && !currencies.includes(args.currency)) throw Error('invalid');
   if (Object.hasOwn(args,'date') && (!isDate(args.date) && !relativeDates.includes(args.date) || 'from' in args || 'to' in args)) throw Error('invalid');
   if (Object.hasOwn(args,'from') && !isDate(args.from) || Object.hasOwn(args,'to') && !isDate(args.to) ||
@@ -50,25 +51,38 @@ const movements = ['actualIncoming','actualOutgoing','actualClose','expectedInco
 
 function monthly(snapshot,args) {
   const {month,today,zone,start,endInclusive,method} = snapshot;
-  if (!isDate(today) || !isDate(start) || !isDate(endInclusive) || !Array.isArray(snapshot.currencies)) throw Error('invalid_bank_finance_data');
+  if (!isDate(today) || !isDate(start) || !isDate(endInclusive)) throw Error('invalid_bank_finance_data');
   let date = args.date;
   if (date === 'today') date = today;
   if (date === 'tomorrow') date = new Date(Date.parse(today + 'T00:00:00Z') + 86400000).toISOString().slice(0,10);
   if (date === 'monthEnd') date = endInclusive;
   const from = date ?? args.from ?? start, to = date ?? args.to ?? endInclusive;
   const result = {month,today,zone,start,endInclusive,requested:{from:date ?? args.from ?? null,to:date ?? args.to ?? null},units,method};
-  if (from > endInclusive || to < start) return {...result,status:'outside_month',currencies:[]};
-  const series = snapshot.currencies.filter(line => !args.currency || args.currency === line.currency);
-  if (args.currency && !series.length) return {...result,status:'currency_unavailable',currencies:[]};
+  const empty={accounts:[],unassigned:[]};
+  if (from > endInclusive || to < start) return {...result,status:'outside_month',...empty};
+  if (!Array.isArray(snapshot.accounts))return {...result,status:'account_forecast_unavailable',...empty};
+  let series=snapshot.accounts;
+  if(args.accountId){
+    series=series.filter(line=>line.accountId===args.accountId);
+    if(!series.length)return {...result,status:'account_unavailable',...empty};
+  }
+  if(args.currency){
+    series=series.filter(line=>line.currency===args.currency);
+    if(!series.length)return {...result,status:'currency_unavailable',...empty};
+  }
+  const inRange=day=>day.date>=from && day.date<=to;
   return {...result,status:from < start || to > endInclusive ? 'partial_range' : 'ok',
-    columns:['date',...movements],
-    interpretation:'Сегодня actualClose — текущий остаток, projectedClose учитывает также ещё ожидаемые сегодня движения. Нулевые суммы известны; null обозначает неизвестное или неприменимое значение. При taxKnown=false прогноз дан до неизвестного налога.',
-    currencies:series.map(line => {
-      if (!Array.isArray(line.days) || typeof line.taxKnown !== 'boolean') throw Error('invalid_bank_finance_data');
-      return {currency:line.currency,currentBalance:money(line.currentBalanceMinor),taxKnown:line.taxKnown,
-        days:line.days.filter(day => day.date >= from && day.date <= to)
-          .map(day => [day.date,...movements.map(key => money(day[key + 'Minor']))])};
+    columns:['date',...movements],taxAccountId:snapshot.taxAccountId??null,
+    interpretation:'Каждая строка accounts относится к одному счёту. Сегодня actualClose — текущий остаток. projectedClose учитывает ещё ожидаемые сегодня движения. Неназначенные обещания исключены из остатков счетов. null обозначает неизвестное или неприменимое значение; при taxKnown=false прогноз дан до неизвестного налога.',
+    accounts:series.map(line=>{
+      if(!Array.isArray(line.days) || typeof line.taxKnown!=='boolean')throw Error('invalid_bank_finance_data');
+      return {accountId:line.accountId,accountName:line.accountName,currency:line.currency,currentBalance:money(line.currentBalanceMinor),taxKnown:line.taxKnown,
+        days:line.days.filter(inRange).map(day=>[day.date,...movements.map(key=>money(day[key+'Minor']))])};
     }),
+    unassigned:(snapshot.unassigned??[]).filter(row=>!args.accountId && (!args.currency || args.currency===row.currency)).map(row=>({
+      currency:row.currency,days:row.days.filter(inRange).filter(day=>day.expectedIncomingMinor!==0)
+        .map(day=>({date:day.date,expectedIncoming:money(day.expectedIncomingMinor)}))
+    }))
   };
 }
 

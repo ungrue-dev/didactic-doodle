@@ -117,8 +117,16 @@ export function workspaceProposals(env,request,owner,chatId,bankSessionId,until,
     const {name,args,userMessage,preview}=saved;
     if(await command(['GET',base+id+':used']))throw stale();
     const result=await handlers.get(name).prepare(name,args,userMessage,bankGet,saved.priorChoice);
-    if(result.status!=='review' || !isDeepStrictEqual(result.preview,preview) || !isDeepStrictEqual(result.proof,saved.proof))throw stale();
-    if(!apply)return preview.kind==='incoming'?{preview,actionTicket:issueIncoming(saved.decisionKey)}:{preview};
+    if(result.status!=='review' || !isDeepStrictEqual(result.proof,saved.proof))throw stale();
+    let comparable=result.preview;
+    // The old chart action stored a currency/date. Preparing it again can bind it
+    // to an account only if the original request still selects a unique chart.
+    if(preview.kind==='cashflow' && !preview.accountId && result.preview.accountId){
+      const {accountId,accountName,...legacy}=result.preview;
+      comparable=legacy;
+    }
+    if(!isDeepStrictEqual(comparable,preview))throw stale();
+    if(!apply)return preview.kind==='incoming'?{preview,actionTicket:issueIncoming(saved.decisionKey)}:{preview:result.preview};
     if(!['taxUpdate','balanceFloor'].includes(preview.kind))throw problem(400,'human_action_required','Используйте действие в соответствующем разделе.');
     // One claim per proposal, even if a response was lost or the user later restores the old values.
     if(await command(['SET',base+id+':used','1','EX',lifetime(),'NX'])!=='OK')throw stale();

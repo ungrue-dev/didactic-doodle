@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {financeReadTools,readFinanceTool,validateFinanceTool} from './finance-read-tools.js';
 import {monthlyCashflow} from '../fresh-synthetic-bank/monthly-cashflow.mjs';
 import {createDemoTaxRegister,taxSnapshot} from '../fresh-synthetic-bank/taxes.mjs';
+import {promiseSnapshot} from '../fresh-synthetic-bank/promises.mjs';
+import {promiseRead} from './promised-incoming.js';
 import {listFloors} from '../fresh-synthetic-bank/balance-floor.mjs';
 
 // UTC is still July 21; Minsk has crossed midnight and the half-year tax is due.
@@ -48,18 +50,20 @@ test('per-date facts preserve bank actuals, negative closing forecast, the due t
   const {bank,calls,state}=fixture();
   const result=await readFinanceTool('monthlyCashflow',{date:'today',currency:'BYN'},bank);
   assert.equal(result.today,'2026-07-22');
-  assert.equal(result.currencies.length,1);
-  assert.equal(result.currencies[0].currentBalance,'13.23');
-  const row=Object.fromEntries(result.columns.map((key,i)=>[key,result.currencies[0].days[0][i]]));
+  assert.deepEqual(result.accounts.map(a=>[a.accountId,a.accountName,a.currency,a.currentBalance]),
+    [['main','Основной','BYN','13.23'],['reserve','Резервный','BYN','0.00']]);
+  assert.equal(result.taxAccountId,'main');
+  assert.deepEqual(result.unassigned,[{currency:'BYN',days:[{date:'2026-07-22',expectedIncoming:'1.27'}]}]);
+  const row=Object.fromEntries(result.columns.map((key,i)=>[key,result.accounts[0].days[0][i]]));
   assert.deepEqual(row,{date:'2026-07-22',actualIncoming:'0.00',actualOutgoing:'0.00',actualClose:'13.23',
-    expectedIncoming:'1.27',estimatedOutgoing:'0.00',taxDue:'1900.00',projectedClose:'-1885.50'});
+    expectedIncoming:'0.00',estimatedOutgoing:'0.00',taxDue:'1900.00',projectedClose:'-1886.77'});
   const before=structuredClone(state);
   state.taxRegister.inputs.regime='other';
   const unknown=await readFinanceTool('monthlyCashflow',{date:'today'},bank);
-  assert.equal(unknown.currencies[0].taxKnown,false);
-  assert.equal(unknown.currencies[0].days[0][result.columns.indexOf('taxDue')],null);
-  assert.equal(unknown.currencies[1].taxKnown,true);
-  assert.equal(unknown.currencies[1].currentBalance,'18.02');
+  assert.equal(unknown.accounts[0].taxKnown,false);
+  assert.equal(unknown.accounts[0].days[0][result.columns.indexOf('taxDue')],null);
+  assert.ok(unknown.accounts.slice(1).every(row=>row.taxKnown));
+  assert.equal(unknown.accounts[2].currentBalance,'18.02');
   assert.deepEqual(calls,[['monthly-cashflow'],['monthly-cashflow']]);
   assert.deepEqual(state,{...before,taxRegister:{...before.taxRegister,inputs:{...before.taxRegister.inputs,regime:'other'}}});
 });
@@ -68,15 +72,15 @@ test('returns complete, partial and outside-month ranges without inventing closi
   const {bank}=fixture();
   const get=args=>readFinanceTool('monthlyCashflow',args,bank);
   const full=await get({});
-  assert.deepEqual(full.currencies.map(c=>[c.currency,c.days.length]),[['BYN',31],['USD',31]]);
-  assert.ok(JSON.stringify(full).length<7000,'Month has compact rows and one column header.');
-  assert.equal((await get({date:'monthEnd'})).currencies[0].days[0][0],'2026-07-31');
-  assert.equal((await get({date:'tomorrow'})).currencies[0].days[0][0],'2026-07-23');
+  assert.deepEqual(full.accounts.map(c=>[c.accountId,c.days.length]),[['main',31],['reserve',31],['usd',31]]);
+  assert.ok(JSON.stringify(full).length<9500,'Month has compact rows and one column header.');
+  assert.equal((await get({date:'monthEnd'})).accounts[0].days[0][0],'2026-07-31');
+  assert.equal((await get({date:'tomorrow'})).accounts[0].days[0][0],'2026-07-23');
   const partial=await get({from:'2026-06-29',to:'2026-07-02'});
   assert.equal(partial.status,'partial_range');
-  assert.deepEqual(partial.currencies[0].days.map(day=>day[0]),['2026-07-01','2026-07-02']);
+  assert.deepEqual(partial.accounts[0].days.map(day=>day[0]),['2026-07-01','2026-07-02']);
   const outside=await get({date:'2026-08-03'});
-  assert.equal(outside.status,'outside_month');assert.deepEqual(outside.currencies,[]);
+  assert.equal(outside.status,'outside_month');assert.deepEqual(outside.accounts,[]);
   const lastDay=fixture(Date.parse('2026-07-31T12:00Z'));
   assert.equal((await readFinanceTool('monthlyCashflow',{date:'tomorrow'},lastDay.bank)).status,'outside_month');
 });
@@ -114,4 +118,28 @@ test('failed reads and invalid bank amounts never become zero-valued results',as
   await assert.rejects(readFinanceTool('balanceFloors',{},async()=>({accounts:[{floorMinor:NaN}]})),/invalid_bank_finance_data/);
   await assert.rejects(readFinanceTool('taxEstimate',{},async()=>({supported:true})),/invalid_bank_finance_data/);
   await assert.rejects(readFinanceTool('monthlyCashflow',{},async()=>({})),/invalid_bank_finance_data/);
+});
+
+test('a specific account scopes the monthly tool, the unassigned bucket and weekly income forecasts',async()=>{
+  const {bank,state}=fixture();
+  state.promises.second={status:'open',currency:'BYN',accountId:'reserve',dueDate:'2026-07-22',amountMinor:250};
+  const get=args=>readFinanceTool('monthlyCashflow',{date:'today',...args},bank);
+  const reserve=await get({accountId:'reserve',currency:'BYN'});
+  assert.equal(reserve.accounts.length,1);
+  assert.equal(reserve.accounts[0].accountName,'Резервный');
+  assert.deepEqual(reserve.unassigned,[]);
+  assert.equal(reserve.accounts[0].days[0][reserve.columns.indexOf('projectedClose')],'2.50');
+  assert.equal((await get({currency:'USD'})).accounts[0].accountId,'usd');
+  assert.equal((await get({accountId:'archive'})).status,'account_unavailable');
+  assert.equal((await get({accountId:'reserve',currency:'USD'})).status,'currency_unavailable');
+  const legacy=await readFinanceTool('monthlyCashflow',{},async()=>({today:'2026-07-22',start:'2026-07-01',
+    endInclusive:'2026-07-31',currencies:[]}));
+  assert.equal(legacy.status,'account_forecast_unavailable');
+  const periods=promiseRead(promiseSnapshot(state,now,accounts),'incomeForecast',taxSnapshot(state,now)).periods;
+  for(const period of periods){
+    assert.equal(period.accounts.find(a=>a.accountId==='reserve').promised,'2.50 BYN');
+    assert.equal(period.accounts.find(a=>a.accountId==='main').promised,'0.00 BYN');
+    assert.deepEqual(period.unassigned,[{currency:'BYN',promised:'1.27 BYN'}]);
+    assert.equal('currencies' in period,false);
+  }
 });
