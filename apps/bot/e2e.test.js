@@ -73,6 +73,11 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    if(user==='Какие поступления мне обещали?'||user==='Прогноз на неделю и месяц'){
      if(last.role==='user')return tool(user.startsWith('Прогноз')?'incomeForecast':'promises');
      const found=JSON.parse(last.content);
+     if(user.startsWith('Прогноз')){
+       assert.ok(found.tax.sources.length);
+       assert.deepEqual(found.periods.map(p=>p.kind),['week','month']);
+       return Response.json({choices:[{message:{content:'Прогноз за неделю и месяц рассчитан с учётом налога.'}}]});
+     }
      return Response.json({choices:[{message:{content:JSON.stringify(found)}}]});
    }
    if(user==='кому ты можешь перевести деньги?' || user==='Список получателей')return last.role==='user'?tool('payees'):Response.json({choices:[{message:{content:JSON.parse(last.content).payees.map((p,i)=>(i+1)+'. '+p.name).join('\n')}}]});
@@ -254,7 +259,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const readRows=await promiseApi({action:'chat',message:'Какие поступления мне обещали?'});
  assert.equal(JSON.parse(readRows.message).records.find(row=>row.payer==='Сапфир').amount,'1234.00 BYN');
  const forecastRows=await promiseApi({action:'chat',message:'Прогноз на неделю и месяц'});
- assert.deepEqual(JSON.parse(forecastRows.message).periods.map(p=>p.kind),['week','month']);
+ assert.equal(forecastRows.message,'Прогноз за неделю и месяц рассчитан с учётом налога.');
  assert.equal((await promiseApi(listPromises)).records.length,snapshot.records.length);
  const promiseFollow=await promiseApi({action:'chat',message:'Клиент «Сапфир» обещал оплатить'},b.cookie);
  assert.equal(promiseFollow.message,'Когда и сколько ожидаете?');
