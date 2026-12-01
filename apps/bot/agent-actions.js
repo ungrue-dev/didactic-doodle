@@ -19,9 +19,18 @@ const validRows = {
 
 export async function readTool(actions, name, args, bank) {
   const finish = actions.begin(name + '_unknown');
-  const path = name === 'status' ? 'drafts/' + args.draftId
-    : name === 'transactions' && args.accountId ? 'transactions?accountId=' + encodeURIComponent(args.accountId) : name;
+  let path = name === 'status' ? 'drafts/' + args.draftId : name;
+  if (name === 'transactions') {
+    const query = new URLSearchParams();
+    for (const key of ['accountId','payeeId','direction']) {
+      if (args[key]) query.set(key, args[key]);
+    }
+    if (query.size) path += '?' + query;
+  }
   const result = await bank(path);
+  if (name === 'transactions' && args.order === 'oldest' && Array.isArray(result?.transactions)) {
+    result.transactions.sort((a,b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+  }
   if (name === 'status') {
     if (result?.id === args.draftId && ['pending','confirmed','cancelled'].includes(result.status)) finish('status_read');
   } else {

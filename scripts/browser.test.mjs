@@ -313,7 +313,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const offer=await chat('Оплати');
   await waitFor('document.querySelector(".payee-directory input")');
   const rows=await evaluate('responses['+offer+'].data.payeeDirectory.payees');
-  assert.equal(rows.length,3);
+  assert.equal(rows.length,27);
   await evaluate(`const search=document.querySelector('.payee-directory input');search.focus();search.value='Неизвестный';search.dispatchEvent(new Event('input'))`);
   assert.equal(await evaluate('document.querySelector(".payee-directory [role=status]").textContent'),'Совпадений нет.');
   await evaluate("search.value='';search.dispatchEvent(new Event('input'))");
@@ -666,12 +666,14 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelector(".promised-incoming h2")');
   await evaluate(click('Добавить обещание'));
   await evaluate(`(()=>{const f=document.querySelector('.promised-incoming form');f.querySelector('input[type=text]').value='Демо-Фирма';f.querySelectorAll('input[type=text]')[1].value='17,25';f.querySelector('input[type=date]').value='2026-12-15';f.requestSubmit();return true})()`);
-  await waitFor('document.querySelector(".promised-incoming article")?.textContent.includes("Демо-Фирма")');
-  await evaluate(click('Изменить'));
+  const addedPromise = '[...document.querySelectorAll(".promised-incoming article")].find(el=>el.textContent.includes("Демо-Фирма"))';
+  const promiseButton = name => '[...('+addedPromise+').querySelectorAll("button")].find(b=>b.textContent==='+JSON.stringify(name)+').click()';
+  await waitFor(addedPromise);
+  await evaluate(promiseButton('Изменить'));
   await evaluate("document.querySelector('.promised-incoming form select').value='USD';document.querySelector('.promised-incoming form').requestSubmit()");
-  await waitFor('document.querySelector(".promised-incoming article")?.textContent.match(/USD|\\$/)');
-  await evaluate(click('Отменить обещание'));
-  await waitFor('document.querySelector(".promised-incoming article")?.textContent.includes("Отменено")');
+  await waitFor('('+addedPromise+')?.textContent.match(/USD|\\$/)');
+  await evaluate(promiseButton('Отменить обещание'));
+  await waitFor('('+addedPromise+')?.textContent.includes("Отменено")');
   await view('pending')
   await waitFor('document.querySelector("#activity .pending-source")')
   await evaluate('window.pendingReload=true')

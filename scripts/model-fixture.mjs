@@ -58,13 +58,17 @@ export function fixtureModel(url, options) {
   const changed='Подготовь такой же перевод, но на другую сумму.';
   if(chainPayee && (named.test(current)||current===funds||current===changed)){
     const say=content=>Response.json({choices:[{message:{content}}]});
-    if(last.role==='user'){
-      const names=current===funds?['payees','transactions','accounts']:['payees','transactions'];
-      const tool_calls=names.map(name=>({id:'lookup-'+name,type:'function',function:{name,arguments:JSON.stringify(name==='transactions'?{accountId:'main'}:{})}}));
-      return Response.json({choices:[{message:{tool_calls}}]});
-    }
+    if(last.role==='user')return call('payees');
     const results=Object.assign({},...messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content)));
     const payee=results.payees.find(p=>p.name===chainPayee);
+    if(!payee)return say('Получатель не найден.');
+    if(!results.transactions){
+      const lookups=[['transactions',{accountId:'main',payeeId:payee.id,direction:'outgoing',order:'oldest'}]];
+      if(current===funds)lookups.push(['accounts',{}]);
+      return Response.json({choices:[{message:{tool_calls:lookups.map(([name,args])=>({
+        id:'lookup-'+name,type:'function',function:{name,arguments:JSON.stringify(args)}
+      }))}}]});
+    }
     const tx=results.transactions.filter(t=>t.payeeId===payee?.id && t.direction==='outgoing' && t.accountId==='main').sort((a,b)=>a.at.localeCompare(b.at))[0];
     if(!tx)return say('Операция не найдена.');
     const money=(tx.amountMinor/100).toFixed(2)+' '+tx.currency;
@@ -89,6 +93,8 @@ export function fixtureModel(url, options) {
     return Response.json({choices:[{message:{content:correct?'Контекст проверен.':'Контекст отсутствует.'}}]});
   }
   if(/^мастерская \d{3}$/iu.test(last.content))return Response.json({choices:[{message:{tool_calls:[{id:'selected',type:'function',function:{name:'propose',arguments:JSON.stringify({accountId:'usd',payeeId:'p0',currency:'USD',amountMinor:10000})}}]}}]})
+  if (result?.transactions) return say(JSON.stringify({transactions:result.transactions.slice(0,5),
+    omitted:result.omitted+Math.max(0,result.transactions.length-5)}));
   if (last.role === 'tool') return Response.json({choices:[{message:{content:last.content}}]})
   if(last.content==='Два перевода с основного: получателю p0 10 BYN и получателю p1 20 BYN')return Response.json({choices:[{message:{tool_calls:['p0','p1'].map((payeeId,i)=>({
     id:'batch'+i,type:'function',function:{name:'propose',arguments:JSON.stringify({accountId:'main',payeeId,currency:'BYN',amountMinor:(i+1)*1000})}
