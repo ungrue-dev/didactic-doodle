@@ -1,3 +1,4 @@
+import {chatTiming} from '../chat-timing.js';
 import {isDestinationChoiceReply,refersToReadDocument,documentReferenceTool} from '../review-destinations.js';
 import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
 import {workspaceReadTools,isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
@@ -223,6 +224,8 @@ function transactionPage(records){
 export function makeHandler(env=process.env, request=fetch){
  let store;
  return async function handler(req,res){
+ const timingStarted=performance.now();
+ let timing;
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
  let record,archiveOwner,reviewChat,workspaceReview;
  let conversation=[],promiseInputs=[],paymentTrail=[],lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
@@ -242,17 +245,20 @@ export function makeHandler(env=process.env, request=fetch){
      data={...rest,source:'system',code:'review_archive_unavailable',error:'Не удалось сохранить предложение в чате. Подготовьте его ещё раз.'};
      status=503;
    }
-   res.statusCode=status;res.end(JSON.stringify(data));
+   const payload=JSON.stringify(data);
+   if(timing)res.setHeader('Server-Timing',timing.header());
+   res.statusCode=status;res.end(payload);
  };
  try{
  const origin=new URL(env.APP_ORIGIN);check(origin.protocol==='https:'||origin.hostname==='127.0.0.1');
  const acceptedOrigins=[origin.origin,...exactHttpsOrigins(env.APP_ORIGIN_ALIASES)];
  if(req.method!=='POST'||!acceptedOrigins.includes(req.headers.origin)||!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return send(403,{error:'Запрос отклонён.'});
- if(!(env.SESSION_SECRET?.length>=32))return send(503,{code:'session_key_missing',error:'Сервис сессий отключён. Настройте серверный ключ подписи сессий.'});
- const tokens=codec(env.SESSION_SECRET);
  let raw=req.body;if(raw===undefined){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;check(size<=8192);chunks.push(chunk)}raw=Buffer.concat(chunks).toString()}
  const body=typeof raw==='string'?JSON.parse(raw):raw;check(body&&Buffer.byteLength(JSON.stringify(body))<=8192);
  const isChat=body.action==='chat',prepare=body.action==='prepareIncoming';
+ if(isChat)timing=chatTiming(timingStarted);
+ if(!(env.SESSION_SECRET?.length>=32))return send(503,{code:'session_key_missing',error:'Сервис сессий отключён. Настройте серверный ключ подписи сессий.'});
+ const tokens=codec(env.SESSION_SECRET);
  const openReview=body.action==='openWorkspaceReview',applyReview=body.action==='applyWorkspaceReview';
  const started=performance.now();
  const signal=AbortSignal.timeout(isChat?30000:18000);
@@ -307,7 +313,7 @@ export function makeHandler(env=process.env, request=fetch){
    if(!owner && body.action==='newChat')owner=randomUUID();
    if(!owner)return body.action==='listChats'||(body.action==='openArchive'&&!body.chatId)?send(200,{chats:[]}):send(404,{error:'Чат не найден.'});
    issue('varchive',tokens.seal({sid:owner,kind:'archive',until:Date.now()+31536000000}),31536000);
-   const history=chatHistory(env,scopedRequest,owner);archiveOwner=owner;
+   const history=chatHistory(env,scopedRequest,owner,timing);archiveOwner=owner;
    if(openReview || applyReview){
      if(!await history.hasWorkspaceReview(body.chatId,body.reviewId))return send(404,{code:'review_unavailable',error:'Предложение не найдено в этом чате.'});
    }
@@ -355,7 +361,7 @@ export function makeHandler(env=process.env, request=fetch){
    store=undefined;
    return send(503,{code:'session_store_unavailable',error:'Хранилище банковских сессий недоступно. Проверьте подключение к хранилищу.'});
  }
- const bankRequest=async(path,token,payload,extra={})=>{
+ const readBankResponse=async(path,token,payload,extra={})=>{
    const url=new URL('/v1/'+path,base);
    const headers={Authorization:'Bearer '+token,...extra};
    if(env.VERCEL_ENV==='preview' || env.VERCEL_ENV==='production'){
@@ -389,6 +395,10 @@ export function makeHandler(env=process.env, request=fetch){
    if(!response.ok){await response.body?.cancel();throw Object.assign(Error('Bank request failed'),{bankStatus:response.status})}
    return boundedJson(response,(path==='transactions'||path.startsWith('transactions?'))?512000:path==='promises'?256000:64000);
  };
+ async function bankRequest(...args){
+   const finish=timing?.begin('bank');
+   try{return await readBankResponse(...args)}finally{finish?.()}
+ }
  if(!session){
    if(openReview||applyReview)return send(404,{code:'review_unavailable',error:'Исходная банковская сессия недоступна.'});
    until=Date.now()+86400000;
@@ -401,7 +411,7 @@ export function makeHandler(env=process.env, request=fetch){
    issue('vsession',tokens.seal({sid,kind:'session',until}),86400);
  }
  const bank=(path,payload,extra)=>bankRequest(path,payload===undefined?session.sessionToken:session.proposalToken,payload,extra);
- if(archiveOwner && body.chatId)reviewChat=workspaceProposals(env,scopedRequest,archiveOwner,body.chatId,session.sessionId,until,path=>bank(path));
+ if(archiveOwner && body.chatId)reviewChat=workspaceProposals(env,scopedRequest,archiveOwner,body.chatId,session.sessionId,until,path=>bank(path),timing);
  if(openReview||applyReview){
    try{
      const issueIncoming=key=>tokens.seal({sid,kind:'incoming',key,until:Math.min(until,Date.now()+300000)});
@@ -453,7 +463,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  const command=isChat && /^\/повтор(?:\s+([\s\S]*))?$/iu.exec(body.message.trim());
  const memoryScope=body.chatId?sid+':'+body.chatId:sid;
- const saveMemory=isChat?await chatMemory(env,scopedRequest,memoryScope,session):null;
+ const saveMemory=isChat?await chatMemory(env,scopedRequest,memoryScope,session,timing):null;
  async function remember(data){
    await saveMemory(data);
    session=data;
@@ -656,6 +666,7 @@ export function makeHandler(env=process.env, request=fetch){
  const toolChoice=requestedTool?{type:'function',function:{name:requestedTool}}:(sealed || round===4 || repeating)?'none':undefined;
  const facts=actionFacts({directory,selectedPayee,promiseReview,cards,decision,active,accountChoices});
  const roundStarted=performance.now();
+ let finishModel;
  try{
    const finalContext=toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards):messages;
    const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать получателя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')}:m):messages;
@@ -663,6 +674,7 @@ export function makeHandler(env=process.env, request=fetch){
    const grounded=facts?requestMessages.map((m,i)=>i===0?{...m,content:m.content+' '+rules+' '+JSON.stringify(facts)}:m):requestMessages;
    const availableTools=referringToDocument && requestedTool==='reviewDestination'?[documentReferenceTool(readReference?.lastReadId)]:
      reviewRoute && requestedTool===reviewRoute.name?tools.filter(t=>t.function.name===requestedTool):tools;
+   finishModel=timing.begin('model');
    const response=await upstream('https://openrouter.ai/api/v1/chat/completions',{Authorization:'Bearer '+key},{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages:grounded,...(toolChoice==='none'?{}:{tools:availableTools}),tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}});
    if(!response.ok){
      category=completionCategory(response.status);
@@ -672,6 +684,7 @@ export function makeHandler(env=process.env, request=fetch){
        const error=/^[1-9]\d{0,3}$/.test(delay) && Number(delay)<=3600
          ? 'OpenRouter ограничил частоту запросов. Повторите через '+Number(delay)+' сек.'
          : completionErrors.rate;
+       finishModel();
        return providerFailure('model_rate',error);
      }
      await response.body?.cancel();
@@ -679,11 +692,13 @@ export function makeHandler(env=process.env, request=fetch){
    }
    category='malformed';
    const r=await boundedJson(response,64000);
+   finishModel(r?.usage);
    m=r?.choices?.[0]?.message;
    check(m && (typeof m.content==='string'||m.tool_calls?.length) &&
      (m.tool_calls==null || (Array.isArray(m.tool_calls) && m.tool_calls.every(c=>
        typeof c?.function?.name==='string' && typeof c.function.arguments==='string'))));
  }catch(error){
+   finishModel?.();
    if(signal.aborted || error?.name==='TimeoutError'){
      category='timeout';
      const now=performance.now();

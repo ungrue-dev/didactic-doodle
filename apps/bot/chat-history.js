@@ -49,8 +49,8 @@ if ARGV[1]~='' then
 end
 return {cjson.encode(page),last<#index and last or -1,meta,redis.call('HGET',KEYS[1],ARGV[1]) or ''}`;
 export const threadId=id=>typeof id==='string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id);
-export function chatHistory(env,request,sid){
- const {command}=redisTransport(env,request);
+export function chatHistory(env,request,sid,timing){
+ const {command}=redisTransport(env,request,timing);
  const key=namespace(env)+':history:v2:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+sid;
  async function page(id,cursor,size){
    const [encoded,next,meta,turns]=await command(['EVAL',readPage,1,key,id,cursor,size],4*1024*1024);

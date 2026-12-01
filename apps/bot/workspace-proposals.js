@@ -85,8 +85,8 @@ function problem(status,code,message){return Object.assign(Error(message),{statu
 const stale=()=>problem(409,'review_stale','Данные изменились или предложение уже использовано. Проверьте раздел и при необходимости подготовьте новое предложение.');
 const missing=()=>problem(404,'review_unavailable','Предложение недоступно в текущей сессии. Попросите помощника подготовить его снова.');
 
-export function workspaceProposals(env,request,owner,chatId,bankSessionId,until,bankGet){
-  const {command}=redisTransport(env,request);
+export function workspaceProposals(env,request,owner,chatId,bankSessionId,until,bankGet,timing){
+  const {command}=redisTransport(env,request,timing);
   const base=namespace(env)+':workspace-review:v1:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+owner+':'+chatId+':';
   function lifetime(){const seconds=Math.floor((until-Date.now())/1000);if(seconds<1)throw missing();return Math.min(86400,seconds)}
   async function load(id){

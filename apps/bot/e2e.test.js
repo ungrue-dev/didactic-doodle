@@ -1253,3 +1253,60 @@ test('dashboard reads the monthly cash flow with the session read token and tole
  }
  assert.equal(chartReads,3);
 });
+
+test('chat reports complete model rounds and bounded numeric usage in Server-Timing',async t=>{
+ const {start}=await import('../../scripts/loopback.mjs');
+ let mode='tool',calls=0;
+ const model=async()=>{
+   ++calls;
+   if(mode==='rate')return new Response(null,{status:429});
+   if(mode==='network')throw Error('private-provider-error');
+   if(mode==='invalid')return new Response('{');
+   const message=calls===1
+     ? {tool_calls:[{id:'timed',type:'function',function:{name:'accounts',arguments:'{}'}}]}
+     : {content:'Остатки проверены.'};
+   const usage=calls===1?{prompt_tokens:81,completion_tokens:10,prompt_tokens_details:{cached_tokens:0},
+     completion_tokens_details:{reasoning_tokens:4},private_field:'private-usage'}:
+     {prompt_tokens:'private-usage',completion_tokens:-1};
+   const bytes=new TextEncoder().encode(JSON.stringify({choices:[{message}],usage}));
+   return new Response(new ReadableStream({async pull(controller){
+     await new Promise(resolve=>setTimeout(resolve,30));
+     controller.enqueue(bytes);controller.close();
+   }}));
+ };
+ const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+ const cookies=new Map();
+ async function post(body){
+   const response=await fetch(demo.url+'/api/chat',{method:'POST',headers:{Origin:demo.url,
+     'Content-Type':'application/json',Cookie:[...cookies.values()].join('; ')},body:JSON.stringify(body)});
+   for(const cookie of response.headers.getSetCookie()){
+     const pair=cookie.split(';')[0];cookies.set(pair.split('=')[0],pair);
+   }
+   const timing=response.headers.get('server-timing');
+   const metrics=new Map((timing?.split(', ')||[]).map(metric=>{
+     const match=/^([a-z0-9]+);dur=(\d+\.\d)(?:;desc="([\w =]+)")?$/.exec(metric);
+     assert.ok(match);return [match[1],{ms:Number(match[2]),description:match[3]}];
+   }));
+   return {status:response.status,data:await response.json(),metrics};
+ }
+ const created=await post({action:'newChat'});assert.equal(created.metrics.size,0);
+ const ask=()=>post({action:'chat',message:'баланс',chatId:created.data.chat.id,requestId:randomUUID()});
+ const success=await ask();assert.equal(success.status,200);assert.equal(calls,2);
+ const {metrics}=success;
+ assert.deepEqual([...metrics.keys()],['chat','model','bank','redis','model1','model2']);
+ assert.equal(metrics.get('model').description,'2 calls');
+ assert.equal(metrics.get('model1').description,'input=81 output=10 cached=0 reasoning=4');
+ assert.equal(metrics.get('model2').description,undefined);
+ for(const name of ['model1','model2'])assert.ok(metrics.get(name).ms>=25,'includes delayed response body');
+ assert.ok(Math.abs(metrics.get('model').ms-metrics.get('model1').ms-metrics.get('model2').ms)<0.2);
+ assert.ok(metrics.get('chat').ms>=metrics.get('model').ms);
+ for(const name of ['bank','redis'])assert.match(metrics.get(name).description,/^[1-9]\d* calls summed$/);
+ for(mode of ['rate','network','invalid']){
+   const error=await ask();
+   assert.equal(error.status,503);assert.match(error.data.code,/^model_/);
+   assert.equal(error.metrics.get('model').description,'1 calls');assert.equal(error.metrics.get('model1').description,undefined);
+ }
+ const rejected=await post({action:'chat',message:''});
+ assert.equal(rejected.status,400);assert.equal(rejected.metrics.get('model').description,'0 calls');
+ assert.equal((await post({action:'getOverview'})).metrics.size,0);
+});
