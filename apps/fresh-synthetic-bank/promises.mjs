@@ -53,35 +53,41 @@ export function promiseSnapshot(state,now,accounts=accountCatalog){
   const incoming=posted.filter(t=>!linked.has(t.id)).map(({id,at,accountId,currency,amountMinor})=>({id,at,accountId:accountId??null,currency,amountMinor}));
   return {today,zone:'Europe/Minsk',taxAccountId,records,periods,incoming};
 }
-export function promiseRoute(state,method,id,action,b,now){
+export function promiseRoute(state,method,id,action,b,now,accounts=[]){
   const rows=state.promises??={};
-  if(method==='GET'&&!id&&!action)return {status:200,result:promiseSnapshot(state,now)};
+  if(method==='GET'&&!id&&!action)return {status:200,result:promiseSnapshot(state,now,accounts)};
   requireValue(method==='POST',405,'promise_method');
   const fields=(...names)=>Object.keys(b).length===names.length&&names.every(n=>Object.hasOwn(b,n));
   requireValue(!id&&!action||Object.hasOwn(rows,id),404,'promise_missing');
   const old=rows[id];
   if(old)requireValue(old.status==='open'&&old.version===b.version,409,'promise_changed');
   if(action==='match'){
-    requireValue(fields('version','transactionId'),400,'promise_fields');
+    const hasAccount=Object.hasOwn(b,'accountId');
+    requireValue(fields('version','transactionId',...(hasAccount?['accountId']:[])),400,'promise_fields');
+    if(hasAccount && b.accountId!==null)requireValue(accounts.some(a=>a.id===b.accountId && a.currency===old.currency && a.status==='open'),400,'invalid_promise_account');
     const tx=state.tx.find(t=>t.id===b.transactionId&&t.direction==='incoming'&&t.currency===old.currency&&t.amountMinor===old.amountMinor);
-    requireValue(tx&&!Object.values(rows).some(r=>r.transactionId===tx.id),409,'promise_changed');
-    old.transactionId=tx.id;old.status='matched';old.version++;
+    requireValue(tx && (!old.accountId || old.accountId===tx.accountId) && (!b.accountId || b.accountId===tx.accountId) && !Object.values(rows).some(r=>r.transactionId===tx.id),409,'promise_changed');
+    old.transactionId=tx.id;old.accountId=tx.accountId;old.status='matched';old.version++;
   }else if(action==='cancel'){
     requireValue(fields('version'),400,'promise_fields');old.status='cancelled';old.version++;
   }else{
-    requireValue(id?action==='edit'&&fields('version','payer','amountMinor','currency','date'):fields('requestId','payer','amountMinor','currency','date'),400,'promise_fields');
+    const hasAccount=Object.hasOwn(b,'accountId');
+    const required=[id?'version':'requestId','payer','amountMinor','currency','date'];
+    requireValue((!id || action==='edit') && fields(...required,...(hasAccount?['accountId']:[])),400,'promise_fields');
+    const accountId=hasAccount?b.accountId:old?.accountId;
+    requireValue(accountId===undefined || accountId===null || accounts.some(a=>a.id===accountId && a.currency===b.currency && a.status==='open'),400,'invalid_promise_account');
     const date=dueDate(b.date,now);
     requireValue(date && typeof b.payer==='string'&&b.payer.trim()===b.payer&&b.payer.length>=1&&b.payer.length<=80&&!/[\u0000-\u001f]/u.test(b.payer)&&
       Number.isSafeInteger(b.amountMinor)&&b.amountMinor>0&&b.amountMinor<=1e9&&['BYN','USD'].includes(b.currency),400,'promise_fields');
-    const terms={payer:b.payer,amountMinor:b.amountMinor,currency:b.currency,dueDate:date};
+    const terms={payer:b.payer,amountMinor:b.amountMinor,currency:b.currency,dueDate:date,...(hasAccount?{accountId}: {})};
     if(old){Object.assign(old,terms);old.version++}
     else{
       requireValue(typeof b.requestId==='string'&&/^[a-f\d-]{36}$/i.test(b.requestId),400,'promise_fields');
       const previous=Object.values(rows).find(r=>r.requestId===b.requestId);
-      const intent=JSON.stringify([b.payer,b.amountMinor,b.currency,b.date]);
+      const intent=JSON.stringify([b.payer,b.amountMinor,b.currency,b.date,...(hasAccount?[accountId]:[])]);
       if(previous){requireValue(previous.intent===intent,409,'promise_changed');return {status:200,result:{id:previous.id}}}
       requireValue(Object.keys(rows).length<100,409,'promise_limit');
-      const row={...terms,id:randomUUID(),status:'open',version:1,requestId:b.requestId,intent};rows[row.id]=row;
+      const row={accountId:null,...terms,id:randomUUID(),status:'open',version:1,requestId:b.requestId,intent};rows[row.id]=row;
       return {status:201,result:{id:row.id}};
     }
   }

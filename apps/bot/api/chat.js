@@ -21,9 +21,9 @@ const deepseek = 'deepseek/deepseek-v4-flash-0731';
 const id = {type:'string', pattern:'^[a-zA-Z0-9_-]{1,80}$'};
 const accountId={type:'string',enum:['main','reserve','usd','archive']};
 const proposal = {accountId,payeeId:id,amountMinor:{type:'integer',minimum:1,maximum:1000000000},currency:{type:'string',enum:['BYN','USD']}};
-const specs = {transactionReference:{accountId,transactionId:id,mode:{type:'string',enum:['inspect','repeat']}},collect:{mode:{type:"string",enum:["start","update","clear","resume"]}},accounts:{},transactions:{accountId,payeeId:id,direction:{type:'string',enum:['incoming','outgoing']},order:{type:'string',enum:['newest','oldest']}},payees:{offerSelection:{type:"boolean"}},status:{draftId:id},propose:proposal,promises:{},incomeForecast:{},registerPromise:{payer:{type:"string",maxLength:80},amountMinor:proposal.amountMinor,currency:proposal.currency,date:{type:"string",maxLength:80}}};
+const specs = {transactionReference:{accountId,transactionId:id,mode:{type:'string',enum:['inspect','repeat']}},collect:{mode:{type:"string",enum:["start","update","clear","resume"]}},accounts:{},transactions:{accountId,payeeId:id,direction:{type:'string',enum:['incoming','outgoing']},order:{type:'string',enum:['newest','oldest']}},payees:{offerSelection:{type:"boolean"}},status:{draftId:id},propose:proposal,promises:{},incomeForecast:{},registerPromise:{accountId:{type:'string',enum:['main','reserve','usd'],description:'Счёт зачисления только при явном указании пользователя. Иначе опусти поле.'},payer:{type:"string",maxLength:80},amountMinor:proposal.amountMinor,currency:proposal.currency,date:{type:"string",maxLength:80}}};
 const descriptions={promises:'Прочитать обещанные поступления, плательщиков, сроки и статусы из банка.',incomeForecast:'Прогноз на календарные неделю и месяц с налогом ИП, резервом, сроками и источниками. Банк считает по каждой валюте фактические/обещанные поступления и сумму после налога.',registerPromise:'Только по сообщению о конкретном обещании: подготовить карточку для проверки человеком. Запись обещания этим инструментом невозможна. Если не хватает имени, даты или суммы с валютой, спроси. Передай дату так, как её написал пользователь; сумму — в сотых долях.',transactionReference:'Проверить исходящую операцию по ID из истории и доступные средства. inspect сохраняет ссылку, repeat перепроверяет условия для явно запрошенного повторения.',collect:'Проверить поля текущего поручения по словам пользователя. start начинает новое поручение, update дополняет активное. Не создаёт черновик.',accounts:'Прочитать счета, валюты и остатки.',transactions:'Прочитать выписку с фильтрами по счёту, получателю и направлению; для самых ранних операций укажи order=oldest.',payees:'Прочитать справочник доступных получателей.',status:'Проверить фактическое состояние указанного черновика.',propose:'Только по просьбе подготовить новый перевод. Указать проверяемые условия и сумму в сотых долях валюты. Создаёт черновик для проверки человеком.'};
-const tools = Object.entries(specs).map(([name,properties])=>({type:'function',function:{name,description:descriptions[name],parameters:{type:'object',properties,required:['transactions','payees'].includes(name)?[]:Object.keys(properties),additionalProperties:false}}}));
+const tools = Object.entries(specs).map(([name,properties])=>({type:'function',function:{name,description:descriptions[name],parameters:{type:'object',properties,required:['transactions','payees'].includes(name)?[]:Object.keys(properties).filter(k=>name!=='registerPromise'||k!=='accountId'),additionalProperties:false}}}));
 tools.push(batchTool(proposal),...workspaceReadTools,...proposalTools);
 function check(ok){if(!ok)throw Error('invalid')}
 function validate(name,args,partial=false){
@@ -41,7 +41,7 @@ function validate(name,args,partial=false){
  if(name==='payees'){check(!Object.keys(args).length || (exactFields(args,['offerSelection']) && typeof args.offerSelection==='boolean'));return}
  const fields=specs[name];
  const keys=Object.keys(args);
- check(keys.every(k=>Object.hasOwn(fields,k)) && (partial || name==='transactions' || keys.length===Object.keys(fields).length));
+ check(keys.every(k=>Object.hasOwn(fields,k)) && (partial || name==='transactions' || Object.keys(fields).every(k=>(name==='registerPromise' && k==='accountId') || Object.hasOwn(args,k))));
  for(const k of keys){const r=fields[k],x=args[k];check(r.pattern?typeof x==='string'&&new RegExp(r.pattern).test(x):r.enum?r.enum.includes(x):r.type==='string'?typeof x==='string' && x.length>0 && x.length<=r.maxLength:Number.isSafeInteger(x)&&x>=r.minimum&&x<=r.maximum)}
 }
 const completionErrors={
@@ -436,7 +436,7 @@ export function makeHandler(env=process.env, request=fetch){
  if(promiseDecision){
    const decision=body.action==='acceptPromise'?'accept':'decline';
    const terms=card.terms;
-   const fingerprint=createHash('sha256').update(JSON.stringify([terms.payer,terms.amountMinor,terms.currency,terms.date])).digest('hex');
+   const fingerprint=createHash('sha256').update(JSON.stringify([terms.payer,terms.amountMinor,terms.currency,terms.date,...(Object.hasOwn(terms,'accountId')?[terms.accountId]:[])])).digest('hex');
    const target='promise-review:'+decision+':'+card.key+':'+fingerprint;
    const expires=Math.min(card.until,Date.now()+60000);
    check(env.BANK_APPROVAL_KEY?.length>=32);
@@ -844,14 +844,16 @@ export function makeHandler(env=process.env, request=fetch){
    const terms=verifiedPromise(c.args,promiseEvidence);
    if(!terms){result={registered:false,validation:'promise_terms_unverified',requiredFields:['payer','amountMinor','currency','date']}}
    else{
-     const {date}=await bank('promise-reviews?date='+encodeURIComponent(terms.date));
-     if(!date){result={registered:false,validation:'invalid_calendar_date',field:'date'}}
+     const [{date},directory]=await Promise.all([bank('promise-reviews?date='+encodeURIComponent(terms.date)),terms.accountId?bank('accounts'):null]);
+     const account=directory?.accounts.find(a=>a.id===terms.accountId && a.status==='open' && a.currency===terms.currency);
+     if(terms.accountId && !account){result={registered:false,validation:'promise_account_unavailable',field:'accountId'}}
+     else if(!date){result={registered:false,validation:'invalid_calendar_date',field:'date'}}
      else{
        const reviewed={...terms,date};
        const ticket=tokens.seal({kind:'promise',sid,key:body.requestId||randomUUID(),terms:reviewed,until:Date.now()+300000});
-       promiseReview={terms:reviewed,ticket};sealed=true;
+       promiseReview={terms:reviewed,ticket,...(account?{accountName:account.name}:{})};sealed=true;
        actions.events.push('promise_preview');
-       result={status:'awaiting_human_decision',registered:false,payer:terms.payer,amount:(terms.amountMinor/100).toFixed(2)+' '+terms.currency,date,credited:false};
+       result={status:'awaiting_human_decision',registered:false,payer:terms.payer,amount:(terms.amountMinor/100).toFixed(2)+' '+terms.currency,date,credited:false,...(account?{accountId:account.id,accountName:account.name}:{})};
      }
    }
    feedback(calls,result);continue;

@@ -324,7 +324,7 @@ function renderPromiseReview(line,review,chatId){
  const terms=review.terms;
  const money=new Intl.NumberFormat('ru-RU',{style:'currency',currency:terms.currency});
  const rows=add(section,'dl','');
- for(const [label,value] of [['Плательщик',terms.payer],['Сумма',money.format(terms.amountMinor/100)],['Срок',terms.date]]){
+ for(const [label,value] of [['Плательщик',terms.payer],['Сумма',money.format(terms.amountMinor/100)],['Срок',terms.date],['Счёт зачисления',review.accountName||'Счёт не указан']]){
    const row=add(rows,'div','');add(row,'dt',label);add(row,'dd',value);
  }
  const status=add(section,'p','Запись появится в списке обещаний после подтверждения.');status.setAttribute('role','status');

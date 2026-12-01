@@ -1095,6 +1095,19 @@
                       "date": {
                         "type": "string",
                         "format": "date"
+                      },
+                      "accountId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "main",
+                          "reserve",
+                          "usd",
+                          null
+                        ],
+                        "description": "Target open account in the promise currency. Null explicitly leaves the promise unassigned."
                       }
                     }
                   },
@@ -1191,6 +1204,19 @@
                       "date": {
                         "type": "string",
                         "format": "date"
+                      },
+                      "accountId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "main",
+                          "reserve",
+                          "usd",
+                          null
+                        ],
+                        "description": "Target open account in the promise currency. Null explicitly leaves the promise unassigned."
                       }
                     }
                   },
@@ -1226,6 +1252,266 @@
             "description": "Another decision was already recorded"
           }
         }
+      }
+    },
+    "/v1/promises": {
+      "post": {
+        "summary": "Register a promise with optional account assignment",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "payer",
+                  "amountMinor",
+                  "currency",
+                  "date",
+                  "requestId"
+                ],
+                "properties": {
+                  "payer": {
+                    "type": "string"
+                  },
+                  "amountMinor": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  },
+                  "currency": {
+                    "enum": [
+                      "BYN",
+                      "USD"
+                    ]
+                  },
+                  "date": {
+                    "type": "string",
+                    "description": "ISO or supported relative Minsk date"
+                  },
+                  "accountId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "main",
+                      "reserve",
+                      "usd",
+                      null
+                    ],
+                    "description": "Target open account in the promise currency. Null explicitly leaves the promise unassigned."
+                  },
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing record updated or request replayed"
+          },
+          "201": {
+            "description": "Promise created"
+          },
+          "400": {
+            "description": "Invalid terms or incompatible account"
+          },
+          "409": {
+            "description": "Record or matching transaction has changed"
+          }
+        }
+      }
+    },
+    "/v1/promises/{id}/edit": {
+      "post": {
+        "summary": "Edit terms; omitted accountId preserves the previous assignment",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "payer",
+                  "amountMinor",
+                  "currency",
+                  "date",
+                  "version"
+                ],
+                "properties": {
+                  "payer": {
+                    "type": "string"
+                  },
+                  "amountMinor": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000000
+                  },
+                  "currency": {
+                    "enum": [
+                      "BYN",
+                      "USD"
+                    ]
+                  },
+                  "date": {
+                    "type": "string",
+                    "description": "ISO or supported relative Minsk date"
+                  },
+                  "accountId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "main",
+                      "reserve",
+                      "usd",
+                      null
+                    ],
+                    "description": "Target open account in the promise currency. Null explicitly leaves the promise unassigned."
+                  },
+                  "version": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing record updated or request replayed"
+          },
+          "400": {
+            "description": "Invalid terms or incompatible account"
+          },
+          "409": {
+            "description": "Record or matching transaction has changed"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/promises/{id}/match": {
+      "post": {
+        "summary": "Match one booked income with the same currency, amount and any explicit account",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version",
+                  "transactionId"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "integer"
+                  },
+                  "transactionId": {
+                    "type": "string"
+                  },
+                  "accountId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "main",
+                      "reserve",
+                      "usd",
+                      null
+                    ],
+                    "description": "Target open account in the promise currency. Null explicitly leaves the promise unassigned."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing record updated or request replayed"
+          },
+          "400": {
+            "description": "Invalid terms or incompatible account"
+          },
+          "409": {
+            "description": "Record or matching transaction has changed"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/promises/{id}/cancel": {
+      "post": {
+        "summary": "Cancel an outstanding promise",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing record updated or request replayed"
+          },
+          "400": {
+            "description": "Invalid terms or incompatible account"
+          },
+          "409": {
+            "description": "Record or matching transaction has changed"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
       }
     },
     "/v1/balance-floors": {

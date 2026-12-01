@@ -46,12 +46,29 @@ paths['/v1/promises'].get={summary:'Read promises and calendar week/month income
  description:'Per-account totals include posted income and outstanding assigned promises. Unallocated promises are shown separately. The tax is deducted once from taxAccountId. Legacy currency totals include unallocated promises.',
  responses:{200:{description:'Per-account cash receipts in minor units; both period endpoints are inclusive.',content:{'application/json':{schema:object({today:date,zone:{const:'Europe/Minsk'},taxAccountId:nullableId,records:array(promiseRecord),periods:array(period),incoming:array(object({id:str,at:{type:'string',format:'date-time'},accountId:nullableId,currency:str,amountMinor:amount}))})}}}}}
 const promiseTerms=object({payer:str,amountMinor:amount,currency:{enum:['BYN','USD']},date:{type:'string',format:'date'}})
+const promiseAccount={type:['string','null'],enum:['main','reserve','usd',null],description:'Target open account in the promise currency. Null explicitly leaves the promise unassigned.'}
+promiseTerms.properties.accountId=promiseAccount
 paths['/v1/promise-reviews']={get:{summary:'Resolve a proposed due date to a fixed Minsk calendar date without saving a record',parameters:[{name:'date',in:'query',required:true,schema:str}],responses:{200:{description:'ISO date or null when invalid'}}}}
 for(const decision of ['accept','decline']){
  paths['/v1/promise-reviews/{id}/'+decision]={post:{summary:'Explicit human decision on reviewed immutable promise terms',
   parameters:[{name:'id',in:'path',required:true,schema:{type:'string',format:'uuid'}},{name:'Idempotency-Key',in:'header',required:true,schema:str}],
   requestBody:{required:true,content:{'application/json':{schema:object({terms:promiseTerms,approval:approval.properties.approval})}}},
   responses:{200:{description:'Decision saved or replayed'},403:{description:'Human approval required'},409:{description:'Another decision was already recorded'}}}}
+}
+paths['/v1/promises']??={}
+function promiseWrite(shape,summary){
+ return {summary,requestBody:{required:true,content:{'application/json':{schema:shape}}},responses:{200:{description:'Existing record updated or request replayed'},400:{description:'Invalid terms or incompatible account'},409:{description:'Record or matching transaction has changed'}}}
+}
+const writePromiseFields={...promiseTerms.properties,date:{type:'string',description:'ISO or supported relative Minsk date'}}
+const promiseCreate={...object({...writePromiseFields,requestId:{type:'string',format:'uuid'}}),required:[...promiseTerms.required,'requestId']}
+paths['/v1/promises'].post=promiseWrite(promiseCreate,'Register a promise with optional account assignment')
+paths['/v1/promises'].post.responses[201]={description:'Promise created'}
+for(const [action,shape,summary] of [
+ ['edit',{...object({...writePromiseFields,version:{type:'integer'}}),required:[...promiseTerms.required,'version']},'Edit terms; omitted accountId preserves the previous assignment'],
+ ['match',{...object({version:{type:'integer'},transactionId:str,accountId:promiseAccount}),required:['version','transactionId']},'Match one booked income with the same currency, amount and any explicit account'],
+ ['cancel',object({version:{type:'integer'}}),'Cancel an outstanding promise']
+]){
+ paths['/v1/promises/{id}/'+action]={post:{...promiseWrite(shape,summary),parameters:[{name:'id',in:'path',required:true,schema:{type:'string',format:'uuid'}}]}}
 }
 const floorMinor={type:['integer','null'],minimum:0,maximum:Number.MAX_SAFE_INTEGER,description:'Minor units in the account currency. Null disables the warning.'}
 const floorList=object({accounts:{type:'array',items:object({id:str,name:str,currency:str,floorMinor})}})
