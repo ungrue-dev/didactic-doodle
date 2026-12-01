@@ -1,4 +1,4 @@
-import {renderDocuments} from './documents.js';
+import {newDocumentForm,renderDocuments} from './documents.js';
 import {renderPromises} from './promises.js';
 function element(parent,tag,text){
   const node=document.createElement(tag);
@@ -32,7 +32,8 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,
     document.body.classList.toggle('viewing-forecast',view==='overview' && review?.kind==='cashflow');
     currentSection(view);
     if(changed)document.querySelector('main').scrollTop=0;
-    const hash = '#' + view;
+    const creatingDocument=view==='documents' && review?.kind==='newDocument';
+    const hash=creatingDocument?'#documents/new':'#'+view;
     if (location.hash !== hash && (view !== 'overview' || location.hash)) {
       history.pushState(null,'',location.pathname+location.search+hash);
     }
@@ -60,7 +61,15 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,
       return;
     }
     if(view==='chats'){await historyUI.showArchive(panel);return}
-    if(view==='documents'){await renderDocuments(panel);return}
+    if(view==='documents'){
+      if(creatingDocument){
+        newDocumentForm(panel,id=>{
+          history.replaceState(null,'',location.pathname+location.search+'#documents');
+          select('documents',true,{createdId:id});
+        });
+      }else await renderDocuments(panel,()=>select('documents',true,{kind:'newDocument'}),review?.createdId);
+      return;
+    }
     if(view==='promises'){
       if(focus){panel.tabIndex=-1;panel.focus({preventScroll:true})}
       await renderPromises(panel,review);return;
@@ -116,7 +125,7 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,
           .sort((a,b)=>(b.transaction||b).at.localeCompare((a.transaction||a).at));
       }else rows=(await read(view))[view];
       if(current!==version)return;
-      if(!rows.length){status.textContent=view==='receipts'?'Квитанции появятся после подтверждения перевода.':'В этой сессии пока нет операций.';return}
+      if(!rows.length){status.textContent=view==='receipts'?'Квитанции появятся после подтверждения перевода или демо-поступления.':'В этой сессии пока нет операций.';return}
       status.remove();
       const list=element(panel,'ul');
       for(const row of rows){
@@ -139,9 +148,10 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,
     }
   }
   for(const button of tabs)button.onclick=()=>{select(button.dataset.view);if(button.dataset.view!=='chat')emphasizeText(button)};
-  const route=()=>tabs.find(tab=>tab.dataset.view===location.hash.slice(1))?.dataset.view || 'overview';
-  window.addEventListener('hashchange',()=>select(route(),false));
-  select(route(),false);
+  const route=()=>location.hash==='#documents/new'?select('documents',false,{kind:'newDocument'}):
+    select(tabs.find(tab=>tab.dataset.view===location.hash.slice(1))?.dataset.view || 'overview',false);
+  window.addEventListener('hashchange',route);
+  route();
   return {openSection:(view,review)=>select(view,true,review),pendingChanged(){refreshPending();pendingChannel?.postMessage('refresh')}};
 }
 

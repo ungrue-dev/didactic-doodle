@@ -38,6 +38,16 @@ export function postgresStore(connectionString) {
       return transact(async client=>{
         const query='SELECT id,proposal,expires,state FROM vadarod_private.vadarod_demo_sessions WHERE (token=$1 OR proposal=$1) AND expires>$2'
         const {rows:[row]}=await client.query(write?query+' FOR UPDATE':query,[token,now])
+        if(row){
+          row.getDocumentFile=id=>{
+            const encoded=row.state.documentFiles?.[id]
+            return encoded?Buffer.from(encoded,'base64'):undefined
+          }
+          if(write)row.putDocumentFile=(id,bytes)=>{
+            row.state.documentFiles??={}
+            row.state.documentFiles[id]=bytes.toString('base64')
+          }
+        }
         const result=apply(row)
         if(write)await client.query('UPDATE vadarod_private.vadarod_demo_sessions SET state=$1 WHERE id=$2',[row.state,row.id])
         return result

@@ -21,7 +21,8 @@ test('record tools validate their full argument contract before making a bank re
 
 test('record projections bound text and lists, strip internal keys and propagate bank failures',async()=>{
   const id=randomUUID(),rawBody='Фрагмент '.repeat(1250);
-  const doc={id:'act',title:'Акт',body:rawBody,status:'signed',ticket:'private',receipt:{id,signedAt:'2026-03-16',signer:'ИП',key:'private'}};
+  const doc={id:'act',title:'Акт',body:rawBody,status:'signed',ticket:'private',receipt:{id,signedAt:'2026-03-16',signer:'ИП',key:'private'},
+    attachment:{name:'акт.pdf',size:1200,contentBase64:'private'}};
   const get=async(...args)=>{
     assert.deepEqual(args,['documents/act']);
     return doc;
@@ -29,6 +30,17 @@ test('record projections bound text and lists, strip internal keys and propagate
   const signed=await readRecordsTool('documentDetail',{id:'act'},get);
   assert.equal(signed.document.body.length,6000);
   assert.equal(signed.document.bodyTruncated,true);
+  assert.deepEqual(signed.document.attachment,{name:'акт.pdf',size:1200});
+  const uploaded={...doc,id:'doc-'+id,title:'invoice',number:'AC-72'};
+  const find=async path=>{
+    if(path==='documents/'+uploaded.id)return uploaded;
+    if(path==='documents')return {documents:[uploaded]};
+    throw Object.assign(new Error('missing'),{bankStatus:404});
+  };
+  for(const selector of ['invoice','AC-72']){
+    const result=await readRecordsTool('documentDetail',{id:selector},find);
+    assert.equal(result.document.id,uploaded.id);
+  }
   assert.deepEqual(signed.document.signature,{id,signedAt:'2026-03-16',signer:'ИП'});
   assert.ok(!JSON.stringify(signed).includes('private'));
   const pend={id:'demo',at:null,currency:'USD',amountMinor:1510,payeeName:'Типография',accountName:'Валютный',chatId:'other-chat',ticket:'private'};

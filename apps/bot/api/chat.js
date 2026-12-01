@@ -9,10 +9,10 @@ import {containsModelInstructions,actionFacts,canonicalCardLabels,draftActions,p
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
 import {batchCount,commonBatchReply,explicitBatchRequest,batchRows,completeRowQuotes,batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
-import {documentAction,validDocumentRequest,humanDocumentAction} from '../business-documents.js';
+import {documentAction,validDocumentRequest,humanDocumentAction,documentEnvelopeBytes,requestsDocumentForm} from '../business-documents.js';
 import {invalidFloorAmount} from '../settings-proposals.js';
 import {classifyIntent} from '../jev-intent.js';
-import {counterpartyIntent,counterpartyPrompt,ungroundedCounterparty} from '../counterparty-intent.js';
+import {counterpartyIntent,counterpartyPrompt,counterpartyStatus,ungroundedCounterparty} from '../counterparty-intent.js';
 import {requestsPayerDirectory} from '../promise-evidence.js';
 import {collectionPrompt,clarificationQuestion,inaccurateClarification,claimsPromiseSaved,claimsPromiseCard} from '../promise-collection.js';
 import {promiseAction,promiseRequest,promiseEvidence,verifiedPromise,promiseRead} from '../promised-incoming.js';
@@ -289,9 +289,21 @@ export function makeHandler(env=process.env, request=fetch){
  const origin=new URL(env.APP_ORIGIN);check(origin.protocol==='https:'||origin.hostname==='127.0.0.1');
  const acceptedOrigins=[origin.origin,...exactHttpsOrigins(env.APP_ORIGIN_ALIASES)];
  if(req.method!=='POST'||!acceptedOrigins.includes(req.headers.origin)||!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return send(403,{error:'Запрос отклонён.'});
- let raw=req.body;if(raw===undefined){const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;check(size<=8192);chunks.push(chunk)}raw=Buffer.concat(chunks).toString()}
- const body=typeof raw==='string'?JSON.parse(raw):raw;check(body&&Buffer.byteLength(JSON.stringify(body))<=8192);
+ const tooLarge=()=>send(413,{error:'Слишком большой запрос. Максимальный размер PDF — 2 МиБ.'});
+ if(Number(req.headers['content-length'])>documentEnvelopeBytes)return tooLarge();
+ let raw=req.body;
+ if(raw===undefined){
+   const chunks=[];let size=0;
+   for await(const chunk of req){const bytes=Buffer.from(chunk);size+=bytes.length;if(size>documentEnvelopeBytes)return tooLarge();chunks.push(bytes)}
+   raw=Buffer.concat(chunks).toString('utf8');
+ }
+ if(Buffer.isBuffer(raw))raw=raw.toString('utf8');
+ const bytes=Buffer.byteLength(typeof raw==='string'?raw:JSON.stringify(raw));
+ if(bytes>documentEnvelopeBytes)return tooLarge();
+ const body=typeof raw==='string'?JSON.parse(raw):raw;check(body && typeof body==='object');
+ if(body.action!=='createDocument')check(bytes<=8192);
  const isChat=body.action==='chat',prepare=body.action==='prepareIncoming';
+ const newDocument=isChat && typeof body.message==='string' && requestsDocumentForm(body.message);
  if(isChat)timing=chatTiming(timingStarted);
  if(!(env.SESSION_SECRET?.length>=32))return send(503,{code:'session_key_missing',error:'Сервис сессий отключён. Настройте серверный ключ подписи сессий.'});
  const tokens=codec(env.SESSION_SECRET);
@@ -326,7 +338,11 @@ export function makeHandler(env=process.env, request=fetch){
    if(Object.hasOwn(body,'cursor')){check(['getChat','listChats'].includes(body.action) && Number.isSafeInteger(body.cursor) && body.cursor>=0 && (body.action==='listChats' || body.cursor<=100));fields.push('cursor')}
    check(exactFields(body,fields) && (!withThread||threadId(body.chatId)));
  }
- else if(documentAction(body.action))check(validDocumentRequest(body));
+ else if(documentAction(body.action)){
+   const content=body.action==='createDocument' && body.attachment?.contentBase64;
+   if(typeof content==='string' && Buffer.byteLength(content,'base64')>2*1024*1024)return tooLarge();
+   check(validDocumentRequest(body));
+ }
  else if(floorAction){
    if(body.action==='getFloors')check(exactFields(body,['action']));
    else check(exactFields(body,['action','accountId','currency','floorMinor']) && typeof body.accountId==='string' && ['BYN','USD'].includes(body.currency) && (body.floorMinor===null || Number.isSafeInteger(body.floorMinor) && body.floorMinor>=0));
@@ -449,7 +465,13 @@ export function makeHandler(env=process.env, request=fetch){
        draft_expired:'Срок черновика истёк.',draft_cancelled:'Черновик уже отменён.'};
      throw Object.assign(new Error(),{decisionError:Object.hasOwn(bankReason,detail?.error)?bankReason[detail.error]: 'Банк отклонил запрос. Проверьте текущее состояние в истории операций.'});
    }
+   if(path==='documents' && payload && !response.ok){
+     const detail=await boundedJson(new Response(response.body),2048).catch(()=>({}));
+     throw Object.assign(Error('Document creation failed'),{bankStatus:response.status,documentCode:detail?.error});
+   }
    if(!response.ok){await response.body?.cancel();throw Object.assign(Error('Bank request failed'),{bankStatus:response.status})}
+   if(path==='documents')return boundedJson(response,256*1024);
+   if(path.startsWith('documents/') && path.endsWith('/attachment'))return boundedJson(response,documentEnvelopeBytes);
    return boundedJson(response,(path==='transactions'||path.startsWith('transactions?'))?512000:path==='promises'?256000:64000);
  };
  async function bankRequest(...args){
@@ -457,6 +479,8 @@ export function makeHandler(env=process.env, request=fetch){
    try{return await readBankResponse(...args)}finally{finish?.()}
  }
  if(!session){
+   if(body.action==='createDocument')return send(409,{error:'Банковская сессия истекла. Откройте раздел «Документы» ещё раз.'});
+   if(body.action==='readDocumentFile')return send(404,{error:'Файл не найден в этой сессии.'});
    if(createCounterparty)return send(409,{error:'Банковская сессия истекла. Откройте список плательщиков заново.'});
    if(openReview||applyReview)return send(404,{code:'review_unavailable',error:'Исходная банковская сессия недоступна.'});
    until=Date.now()+86400000;
@@ -494,7 +518,19 @@ export function makeHandler(env=process.env, request=fetch){
  }
  if(documentAction(body.action)){
    try{return send(200,await humanDocumentAction({body,bank,tokens,sid,bankSessionId:session.sessionId,approvalKey:env.BANK_APPROVAL_KEY}))}
-   catch{return send(409,{error:'Не удалось получить или подтвердить эту версию документа. Откройте документ заново, чтобы проверить статус.'})}
+   catch(error){
+     if(body.action==='createDocument' || body.action==='readDocumentFile'){
+       const status=[400,403,404,409,413,422].includes(error.bankStatus)?error.bankStatus:503;
+       const reasons={document_file_quota:'С этим PDF вложения превысят 4 МиБ на демосессию. Выберите меньший файл или добавьте текст.',
+         document_limit:'В этой демосессии уже добавлено 50 документов.',session_storage_limit:'Для документа не хватает места в этой демосессии.',
+         key_conflict:'С этой попыткой сохранения уже связан другой документ. Откройте список и проверьте запись.',
+         invalid_pdf:'Банк не смог прочитать PDF. Проверьте файл.',invalid_filename:'Выберите PDF с обычным именем файла до 120 символов.'};
+       if(Object.hasOwn(reasons,error.documentCode))return send(status,{error:reasons[error.documentCode]});
+       const messages={400:'Проверьте реквизиты документа и формат PDF.',403:'Действие с документом недоступно.',404:'Файл не найден в этой сессии.',409:'Список документов изменился. Откройте его и проверьте запись.',413:'Выберите PDF размером до 2 МиБ.',422:'Проверьте реквизиты документа и формат PDF.'};
+       return send(status,{error:messages[status]||'Банк временно недоступен. Попробуйте позже.'});
+     }
+     return send(409,{error:'Не удалось получить или подтвердить эту версию документа. Откройте документ заново, чтобы проверить статус.'});
+   }
  }
  if(overview){
    const [accountData,promises,ledger,directory,monthlyCashflow]=await Promise.all([
@@ -740,6 +776,8 @@ export function makeHandler(env=process.env, request=fetch){
    if(!collection.complete)promiseBinding=binding;
  }
 
+ if(newDocument)messages.splice(-1,0,{role:'system',content:JSON.stringify({documentForm:{mode:'create'},saved:false,signed:false,
+   instruction:'Предложи нажать «Открыть форму документа» и заполнить её. Сохранение и подпись требуют отдельных действий пользователя.'})});
  if(counterparty)messages.splice(-1,0,{role:'system',content:JSON.stringify(counterpartyPrompt(counterpartyForm))});
  if(reviewRoute && reviewRoute.name!=='registerPromise')messages.splice(-1,0,{role:'system',content:JSON.stringify({
    requestedTool:reviewRoute.name,kind:reviewRoute.kind,offeredChoice:destinationChoice,
@@ -813,9 +851,9 @@ export function makeHandler(env=process.env, request=fetch){
  if(declinedRepeat)sealed=true;
  modelLoop: for(let round=0;round<5;round++){
  let m,category='network';
- const requestedTool=counterparty || negativeFloor || declinedRepeat?undefined:repeatStep && repeatStep!=='done'?repeatStep:expectedTool || (needsDirectory?'payees':undefined);
- const toolChoice=requestedTool?{type:'function',function:{name:requestedTool}}:(counterparty || sealed || round===4 || repeating)?'none':undefined;
- const facts=counterparty || declinedRepeat || collection && !collection.complete?null:actionFacts({directory,selectedPayee,promiseReview,cards,decision,active,accountChoices});
+ const requestedTool=newDocument || counterparty || negativeFloor || declinedRepeat?undefined:repeatStep && repeatStep!=='done'?repeatStep:expectedTool || (needsDirectory?'payees':undefined);
+ const toolChoice=requestedTool?{type:'function',function:{name:requestedTool}}:(newDocument || counterparty || sealed || round===4 || repeating)?'none':undefined;
+ const facts=newDocument || counterparty || declinedRepeat || collection && !collection.complete?null:actionFacts({directory,selectedPayee,promiseReview,cards,decision,active,accountChoices});
  const roundStarted=performance.now();
  let finishModel;
  try{
@@ -860,6 +898,17 @@ export function makeHandler(env=process.env, request=fetch){
    else if(category==='malformed' && error instanceof TypeError)category='network';
    return providerFailure('model_'+category,completionErrors[category]);
  }
+ const visible=typeof m.content==='string'?m.content.normalize('NFKC').replace(/&lt;/gi,'<'):'';
+ const invalidModelFormat=containsModelInstructions(visible) || /<\s*\/?\s*(?:\|\s*(?:DSML|tool▁calls?)[^>]*|(?:tool_calls?|function_calls?|invoke)(?=[\s>]))/iu.test(visible);
+ if(newDocument){
+   const form={documentForm:{mode:'create'}};
+   const message=m.content?.trim() || '';
+   if(invalidModelFormat || m.tool_calls?.length || !message || !/форм[уаеы]/iu.test(message) ||
+      /(?:сохранил|сохран[её]н|созда[нл]|подписа[нл]|загрузил|загружен|добав(?:ил|лен)|открыл|открыта)/iu.test(message)){
+     return send(200,{source:'system',code:'document_form',error:'Нажмите «Открыть форму документа», заполните реквизиты и сохраните документ.',...form});
+   }
+   return send(200,{source:'model',message:message.slice(0,2400),...form});
+ }
  if(!counterparty && collection && !collection.complete &&
     (m.tool_calls?.length || !m.content?.trim() || containsModelInstructions(m.content) || inaccurateClarification(m.content,collection,payerDirectory) || /<\s*\|\s*DSML/iu.test(m.content))){
    if(retriedPromise || round>=4){
@@ -888,22 +937,23 @@ export function makeHandler(env=process.env, request=fetch){
    continue;
  }
  // DeepSeek may emit its internal tool format in visible content. Never replay or dispatch it.
- const visible=typeof m.content==='string'?m.content.normalize('NFKC').replace(/&lt;/gi,'<'):'';
- if(containsModelInstructions(visible) || /<\s*\/?\s*(?:\|\s*(?:DSML|tool▁calls?)[^>]*|(?:tool_calls?|function_calls?|invoke)(?=[\s>]))/iu.test(visible)){
+
+ if(invalidModelFormat && !counterparty){
    if(retriedToolFormat || round>=4)return providerFailure('model_malformed',completionErrors.malformed);
    retriedToolFormat=true;
    messages.push({role:'system',content:'Предыдущий ответ нарушил формат API. Ответь обычным текстом либо вызови доступный инструмент только через структурированное поле tool_calls.'});
    continue;
  }
  if(counterparty){
-   if(m.tool_calls?.length || !m.content?.trim() || ungroundedCounterparty(m.content,counterpartyForm)){
-     if(round>=1)return providerFailure('model_malformed',completionErrors.malformed);
-     messages.push({role:'system',content:'Ответь обычным текстом по фактам: '+JSON.stringify(counterpartyPrompt(counterpartyForm))});
+   const unverified=invalidModelFormat || m.tool_calls?.length || !m.content?.trim() || ungroundedCounterparty(m.content,counterpartyForm);
+   if(unverified && round===0){
+     messages.push({role:'system',content:'Исправь ответ. Опиши только реально доступное поле, кнопку и результат этой реплики: '+JSON.stringify(counterpartyPrompt(counterpartyForm))});
      continue;
    }
    if(counterpartyForm && !counterpartyForm.name)await remember({...session,counterpartyName:true});
    await rememberPromise();
-   return send(200,{source:'model',message:m.content.trim().slice(0,2400),...(counterpartyForm?{counterpartyForm}:{}),...(payerDirectory?{payerDirectory}:{})});
+   const narrative=unverified?{source:'system',code:'counterparty_form_status',error:counterpartyStatus(counterpartyForm)}:{source:'model',message:m.content.trim().slice(0,2400)};
+   return send(200,{...narrative,...(counterpartyForm?{counterpartyForm}:{}),...(payerDirectory?{payerDirectory}:{})});
  }
  if(!m.tool_calls?.length){
    const draftFacts=paymentIssue || paymentReport || (cards.length?draftIssue(cards.map(c=>({status:c.draft.status})),cards.length):null);

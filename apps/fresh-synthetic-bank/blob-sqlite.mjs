@@ -5,7 +5,8 @@ import {get, put, BlobPreconditionFailedError} from '@vercel/blob'
 import {sqliteStore} from './sqlite-store.mjs'
 
 const sqliteHeader = Buffer.from('SQLite format 3\0')
-const maxBytes = 2 * 1024 * 1024
+// Up to 4 MiB of PDF bytes plus the ledger, document text and SQLite pages.
+const maxBytes = 8 * 1024 * 1024
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 const failure = (status, code) => Object.assign(new Error(code), {status})
 const unavailable = () => failure(503, 'bank_storage_unavailable')

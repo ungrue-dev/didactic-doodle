@@ -6,7 +6,7 @@ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const docId=/^[a-z][a-z0-9-]{0,40}$/;
 const props={
   kind:{type:'string',enum:kinds},
-  id:{type:'string',maxLength:80,description:'ID банковской записи. Для документа также подходит точный номер или название из запроса. При неоднозначности опусти поле.'},
+  id:{type:'string',maxLength:160,description:'ID банковской записи. Для документа также подходит точный номер или название из запроса. При неоднозначности опусти поле.'},
   date:{type:'string',description:'Для графика: дата ISO, today, tomorrow или monthEnd.'},
   currency:{type:'string',enum:['BYN','USD']},
   accountId:{type:'string',pattern:'^[a-z][a-z0-9_-]{0,40}$',description:'Для графика: ID конкретного открытого счёта, названного пользователем.'}
@@ -162,7 +162,7 @@ async function resolveChoice(args,text,bankGet,prior){
 async function recordDestination(kind,args,raw,bankGet){
   const text=normalize(raw.replace(/[‐‑–—]/gu,'-'));
   const listName={document:'documents',receipt:'receipts',draft:'pendingDrafts'}[kind];
-  const explicitUUIDs=text.match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/gu)||[];
+  const explicitUUIDs=text.match(/(?:doc-)?[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/gu)||[];
   if(explicitUUIDs.length>1 || (args.id && explicitUUIDs.length && !explicitUUIDs.includes(args.id)))
     return generic('clarify','specify_one_record');
   let selected;
