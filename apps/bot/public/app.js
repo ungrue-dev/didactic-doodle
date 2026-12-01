@@ -43,7 +43,7 @@ async function sendRequest(body){
    if(error instanceof TypeError)throw Object.assign(Error('Связь с сервисом прервалась. Проверьте историю чата.'),{uncertain:body.action==='chat'});
    throw error;
  }
- if(!response.ok)throw Object.assign(Error(data.error||'Сервис недоступен.'),{code:data.code,status:response.status,actionLog:data.actionLog,historySaved:data.historySaved});
+ if(!response.ok)throw Object.assign(Error(data.error||'Сервис недоступен.'),{code:data.code,status:response.status,actionLog:data.actionLog,historySaved:data.historySaved,funds:data.funds,fundsRows:data.fundsRows});
  return data;
 }
 const fields={totalMinor:'Всего к списанию',expiresAt:'Действителен до',accountName:'Название счёта',payeeName:'Получатель',balanceAfterMinor:'Остаток',transaction:'Операция',draftId:'Черновик',at:'Время',direction:'Направление',eventKey:'Номер события',id:'Номер',accountId:'Счёт',payeeId:'Код получателя',amountMinor:'Сумма',currency:'Валюта',status:'Статус',feeMinor:'Комиссия'};
@@ -148,10 +148,11 @@ function editDraft(el,d,edit,options){
      const title=el.querySelector('strong');title.tabIndex=-1;title.focus();
    }catch(error){
      if(error.code==='draft_unavailable'){dialog.close();el.replaceChildren();const note=add(el,'p',error.message);note.tabIndex=-1;note.focus();return}
-     if(error.code==='edit_invalid'){
+     if(error.code==='edit_invalid' || error.code==='insufficient_funds'){
        attempt=undefined;
        for(const node of [amount,account,payee,back])node.disabled=false;
        hint.textContent=error.message;
+       renderFunds(hint,error);
      }else{
        hint.textContent='Статус сохранения неизвестен. Повторите с теми же условиями или закройте редактор и проверьте историю.';
        save.textContent='Повторить сохранение';
@@ -196,7 +197,8 @@ function card(d,el=add(log,'aside',''),heading='Учебный перевод'){
        pendingChanged();refreshDashboard();
        if(action==='confirm' && el.isConnected)openReceipt(r.receipt,d.draft);
      }catch(e){
-       add(el,'p',e.message);
+       const notice=add(el,'div',e.message);
+       renderFunds(notice,e);
        buttons.forEach(x=>x.disabled=e.code==='insufficient_funds' && x.dataset.action==='confirm');
        if(e.code==='insufficient_funds' && log.contains(el))input.focus();
      }
@@ -240,6 +242,21 @@ const readSections=new Map([
  ['receipts_read','receipts'],['receipt_read','receipts'],
  ['balance_floors_read','floor']
 ]);
+function renderFunds(parent,data){
+ const rows=data.fundsRows?.length ? data.fundsRows : data.funds ? [{funds:data.funds}] : [];
+ for(const {row,funds} of rows){
+   const note=add(parent,'section','');note.className='funds-summary';
+   const grouped=funds.paymentCount>1;
+   const title=(grouped?'Группа переводов · ':row?'Перевод '+row+' · ':'')+funds.accountName;
+   add(note,'strong',title);
+   const amounts=add(note,'dl','');
+   const format=new Intl.NumberFormat('ru-RU',{style:'currency',currency:funds.currency});
+   for(const [key,label] of [['balanceMinor','Доступно'],['amountMinor',grouped?'Сумма переводов ('+funds.paymentCount+')':'Сумма перевода'],['feeMinor','Комиссия'],['totalMinor','К списанию'],['shortfallMinor','Не хватает']]){
+     if(!Number.isSafeInteger(funds[key]))continue;
+     add(amounts,'dt',label);add(amounts,'dd',format.format(funds[key]/100));
+   }
+ }
+}
 function renderAssistantAnswer(row,text,events,review){
  markdown(row,text);
  renderActionLog(row,events);
@@ -313,8 +330,9 @@ historyUI=installHistory({
      if(message.role==='assistant')renderAssistantAnswer(row,message.text,message.actionLog,message.workspaceReview);
      else if(message.role==='notice')serviceNotice(row,message.text,message.actionLog,message.workspaceReview);
      else {row.textContent=message.text;row.classList.add('mine')}
-     if(message.role!=='user')documentFormLink(row,message.documentForm);
+     if(message.role!=='user'){renderFunds(row,message);documentFormLink(row,message.documentForm)}
      if(message===messages.at(-1) && message.role!=='user' && message.payerDirectoryAvailable===true)payerUI.show(row,null,historyUI.id);
+     if(message===messages.at(-1) && message.payeeQuestionId)archivedPayeeDirectory(row,historyUI.id,message.payeeQuestionId);
      if(message===lastDraftAnswer)archivedPending(row,historyUI.id);
    }
    if(error)notifyError(error);
@@ -385,6 +403,19 @@ function renderPromiseReview(line,review,chatId){
    };
  }
 }
+function archivedPayeeDirectory(row,chatId,questionId){
+ const section=add(row,'section','');section.className='payee-directory';
+ const open=add(section,'button','Выбрать получателя');open.type='button';
+ const status=add(section,'span','');status.setAttribute('role','status');
+ open.onclick=async()=>{
+   if(sending.has(historyUI.thread) || navigating || historyUI.id!==chatId)return;
+   open.disabled=true;status.textContent='';
+   try{
+     const {payeeDirectory}=await post({action:'refreshPayeeDirectory',chatId,questionId});
+     if(section.isConnected && historyUI.id===chatId){section.remove();renderPayeeDirectory(row,payeeDirectory,chatId)}
+   }catch(error){if(section.isConnected){status.textContent=error.message;open.disabled=error.status===409}}
+ };
+}
 function renderPayeeDirectory(line,directory,chatId){
  const section=add(line,'section','');section.className='payee-directory';
  const results=add(section,'div','');
@@ -394,10 +425,22 @@ function renderPayeeDirectory(line,directory,chatId){
  const empty=add(results,'p','');empty.setAttribute('role','status');
  const create=add(results,'button','Создать контрагента');create.type='button';
  const current=()=>historyUI.id===chatId && section.isConnected && !sending.has(historyUI.thread) && !navigating;
+ let selecting=false;
+ async function renew(){
+   if(!directory.questionId || directory.expiresAt>Date.now()+3000)return;
+   const data=await post({action:'refreshPayeeDirectory',chatId,questionId:directory.questionId});
+   directory=data.payeeDirectory;filter();
+ }
  async function select(payee){
-   if(!current())return;
-   const message='Выбираю получателя: '+payee.name+' ('+payee.id+')';
-   await submitChat(message,{listId:directory.listId,id:payee.id},chatId);
+   if(!current() || selecting)return;
+   selecting=true;
+   try{
+     await renew();
+     if(!current())return;
+     const message='Выбираю получателя: '+payee.name+' ('+payee.id+')';
+     await submitChat(message,{listId:directory.listId,id:payee.id},chatId);
+   }catch(error){if(current())empty.textContent=error.message}
+   finally{selecting=false}
  }
  function filter(){
    const value=search.value.trim(),query=value.toLocaleLowerCase('ru');
@@ -414,7 +457,11 @@ function renderPayeeDirectory(line,directory,chatId){
    if(!current())return;
    results.hidden=true;
    openCounterpartyEditor(section,{value:search.value.trim(),current,saveLabel:'Сохранить и выбрать',
-     save:(name,requestId)=>post({action:'createCounterparty',purpose:'payee',listId:directory.listId,chatId,name,requestId,confirmed:true}),
+     save:async(name,requestId)=>{
+       await renew();
+       if(!current())throw Error('Чат уже изменился.');
+       return post({action:'createCounterparty',purpose:'payee',listId:directory.listId,chatId,name,requestId,confirmed:true});
+     },
      onSaved:({payee})=>select(payee),
      onCancel:()=>{results.hidden=false;search.focus()}
    });
@@ -448,6 +495,7 @@ async function submitChat(message,selection,sourceChat,payerQuestionId){
      if(d.source==='system')serviceNotice(line,d.error,d.actionLog,d.workspaceReview);
      else{renderAssistantAnswer(line,d.message,d.actionLog,d.workspaceReview);line.className='answer'}
      log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
+     renderFunds(line,d);
      if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
      if(d.payerDirectory || d.counterpartyForm)payerUI.show(line,d.payerDirectory,chatId,d.counterpartyForm);
      documentFormLink(line,d.documentForm);
@@ -470,6 +518,7 @@ async function submitChat(message,selection,sourceChat,payerQuestionId){
  }catch(error){
    followReply=nearChatEnd();
    serviceNotice(line,error.message,error.actionLog);
+   renderFunds(line,error);
    if(chatId && (error.uncertain || error.code==='draft_status_unknown') && line.isConnected && historyUI.thread===thread){
      const button=add(line,'button','Повторить запрос');button.type='button';
      thread.retry={message,selection,payerQuestionId,requestId,line,button};

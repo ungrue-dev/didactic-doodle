@@ -39,6 +39,7 @@ export function fixtureRedis(){
          else if(!turn.pending && turn.workspaceReview && previous.workspaceReview?.id!==turn.workspaceReview.id)return Response.json({result:0});
          return Response.json({result:1});
        }
+       if(args[11] && (args[11]==='expired' || !last || last.pending || last.id!==args[11] || last.transferContext?.binding!==args[10]))return Response.json({result:-4});
        if(turns.length>=100)return Response.json({result:0});
        turns.push(turn);hash.set(id,JSON.stringify(turns));
        const old=index.findIndex(x=>x.id===id);

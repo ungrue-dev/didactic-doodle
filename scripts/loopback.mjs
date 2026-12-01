@@ -8,7 +8,7 @@ const secret = () => randomBytes(32).toString('hex')
 function entry(directory, relative) {
   return directory ? pathToFileURL(resolve(directory, relative)) : null
 }
-export async function start(port = 0, {model, seed} = {}) {
+export async function start(port = 0, {model, seed, redis=fixtureRedis()} = {}) {
   const bankDir = process.env.LOCAL_BANK_DIR
   const botDir = process.env.LOCAL_BOT_DIR
   const {bank} = await import(entry(bankDir, 'bank.mjs') ?? '../apps/fresh-synthetic-bank/bank.mjs')
@@ -19,7 +19,7 @@ export async function start(port = 0, {model, seed} = {}) {
   const approvalKey = secret()
   const banking = bank({filename: ':memory:', serviceKey, approvalKey, seed})
   const env = {SESSION_DB:":memory:", BANK_SERVICE_KEY:serviceKey, BANK_APPROVAL_KEY:approvalKey, SESSION_SECRET:secret()}
-  const redis=fixtureRedis();Object.assign(env,redis.env)
+  Object.assign(env,redis.env)
   if (model) Object.assign(env, {OPENROUTER_API_KEY:'local-fixture', ALLOWED_KEY_CAP_USD:'1'})
   const request = (url, options) => {
     if (url===redis.url)return redis.request(options)

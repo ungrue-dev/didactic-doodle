@@ -24,7 +24,8 @@ function containsContextObject(text){
 
 // These are internal field names and model-directed instructions that have appeared in visible completions.
 export function containsModelInstructions(text){
- return containsContextObject(text) || /(?:тема|намерение) по классификатору|(?:классификатор(?:а|у|ом)?|классификация)\s+JeV|укажи(?:те)? лимиты перевода, которые удалось подтвердить/iu.test(text) || /\b(?:accountChoices|requestedRows|workspaceInstructions|pending_human_review|tool_calls)\b|(?:опиши|сформулируй)\s+(?:проверенный результат|следующий шаг по проверенным фактам)|(?:не используй|не показывай)\s+(?:технические термины|(?:API|служебные)[- ]имена)|ответь(?:те)?\s+пользователю\s+(?:по-русски|своими словами)/iu.test(text);
+ const privateInstruction=/(?:не (?:упоминай|показывай|выводи) (?:служебные|технические) (?:коды|инструкции)|(?:сообщи|объясни|предложи) пользователю|уточни у пользователя(?![а-яё]))/iu;
+ return privateInstruction.test(text) || containsContextObject(text) || /(?:тема|намерение) по классификатору|(?:классификатор(?:а|у|ом)?|классификация)\s+JeV|укажи(?:те)? лимиты перевода, которые удалось подтвердить/iu.test(text) || /\b(?:accountChoices|requestedRows|workspaceInstructions|pending_human_review|tool_calls)\b|(?:опиши|сформулируй)\s+(?:проверенный результат|следующий шаг по проверенным фактам)|(?:не используй|не показывай)\s+(?:технические термины|(?:API|служебные)[- ]имена)|ответь(?:те)?\s+пользователю\s+(?:по-русски|своими словами)/iu.test(text);
 }
 
 // Expose only capabilities and public UI labels to the model. Tickets stay in the response to the browser.

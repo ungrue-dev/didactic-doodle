@@ -18,6 +18,7 @@ export async function checkNewPayee({evaluate,waitFor,view,press,api}){
       const response=await window.payeeOriginalFetch(...args);
       if(args[0]==='/api/chat' && args[1]?.body){
         const body=JSON.parse(args[1].body);
+        if(body.action==='refreshPayeeDirectory')window.renewedPayeeDirectory=(await response.clone().json()).payeeDirectory;
         if(['chat','createCounterparty'].includes(body.action)){
           window.payeeResults.push({body,status:response.status,data:await response.clone().json()});
           if(body.message==='37 BYN с основного' && response.ok && window.payeeResults.filter(r=>r.body.message===body.message).length===1)
@@ -32,6 +33,15 @@ export async function checkNewPayee({evaluate,waitFor,view,press,api}){
     await send('Оплати');await waitFor(search+' && '+ready);
     const offer=await evaluate('window.payeeResults.at(-1)');
     assert.ok(offer.data.payeeDirectory.listId);assert(!offer.data.payeeDirectory.payees.some(p=>p.name===name));
+    await view('chats');
+    const opened='[...document.querySelectorAll(".archive-entry")].find(b=>b.querySelector("strong")?.textContent==="Оплати")';
+    await waitFor(opened);await press(opened);
+    await waitFor(node(picker+' button')+'?.textContent==="Выбрать получателя"');
+    await press(button('Выбрать получателя'));await waitFor(search+' && '+ready);
+    const renewed=await evaluate('window.renewedPayeeDirectory');
+    assert.notEqual(renewed.listId,offer.data.payeeDirectory.listId);
+    assert.equal(renewed.questionId,offer.data.payeeDirectory.questionId);
+
     await evaluate(search+'.value='+JSON.stringify(name)+';'+search+'.dispatchEvent(new Event("input"))');
     assert.equal(await evaluate(node(picker+' [role=status]')+'.textContent'),'Совпадений нет.');
     await press(button('Создать контрагента'));
@@ -51,7 +61,7 @@ export async function checkNewPayee({evaluate,waitFor,view,press,api}){
     assert.equal(payee.name,name);assert.ok(payee.id);assert.equal(saves[0].body.confirmed,true);
     const selected=requests.at(-1);
     assert.equal(selected.status,200);assert.equal(selected.body.chatId,offer.body.chatId);
-    assert.deepEqual(selected.body.selection,{id:payee.id,listId:offer.data.payeeDirectory.listId});
+    assert.deepEqual(selected.body.selection,{id:payee.id,listId:renewed.listId});
     assert.equal(selected.data.draft,undefined);assert.deepEqual(await activity('pending'),baseline[3]);
     const stale=await evaluate(`(async()=>{
       const old=window.payeeResults.find(r=>r.body.purpose==='payee').body;
@@ -77,5 +87,5 @@ export async function checkNewPayee({evaluate,waitFor,view,press,api}){
     assert.equal((await activity('pending')).filter(d=>!baseline[3].some(old=>old.id===d.id)).length,1);
     const unchanged=await Promise.all([balances(),activity('transactions'),activity('receipts')]);
     assert.deepEqual(unchanged,baseline.slice(0,3));
-  }finally{await evaluate('window.fetch=window.payeeOriginalFetch;delete window.payeeOriginalFetch;delete window.payeeResults;true')}
+  }finally{await evaluate('window.fetch=window.payeeOriginalFetch;delete window.payeeOriginalFetch;delete window.payeeResults;delete window.renewedPayeeDirectory;true')}
 }

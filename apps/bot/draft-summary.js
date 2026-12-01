@@ -18,8 +18,15 @@ export function draftSummaryMessages(messages,cards,serverResult) {
       displayInstructions:'Переноси готовую сумму с валютой из reviewedDrafts без пересчёта. Пользователь сам подтверждает каждый черновик отдельной кнопкой.'})}))];
 }
 
-export function matchesDraftAmounts(text,cards){
+export function matchesDraftAmounts(text,cards,deniedFunds=[]){
+  const amounts=new Set(cards.map(({draft})=>draft.amountMinor));
   const prices=new Set(cards.map(({draft})=>draft.amountMinor+'|'+draft.currency));
+  for(const item of deniedFunds){
+    for(const key of ['amountMinor','balanceMinor','feeMinor','totalMinor','shortfallMinor']){
+      if(!Number.isSafeInteger(item[key]))continue;
+      amounts.add(item[key]);prices.add(item[key]+'|'+item.currency);
+    }
+  }
   const number=String.raw`([+−-]?\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d{1,2})?)`;
   const unit=String.raw`(BYN|USD|белорусских рублей|рублей|рубля|рубль|руб\.?|доллар(?:ов|а)?)`;
   const scale=String.raw`(тыс(?:яч[аиу]?)?\.?|млн\.?)?`;
@@ -30,7 +37,7 @@ export function matchesDraftAmounts(text,cards){
   function matches(value,multiplier,currency){
     const decimal=value.replace(/\s/gu,'').replace(',','.').replace('−','-');
     const minor=Math.round(Number(decimal)*100)*(multiplier?/^млн/iu.test(multiplier)?1000000:1000:1);
-    return currency?prices.has(minor+'|'+(/^(?:usd|доллар)/iu.test(currency)?'USD':'BYN')):cards.some(c=>c.draft.amountMinor===minor);
+    return currency?prices.has(minor+'|'+(/^(?:usd|доллар)/iu.test(currency)?'USD':'BYN')):amounts.has(minor);
   }
   for(const [,value,multiplier,currency] of clean.matchAll(after))if(!matches(value,multiplier,currency))return false;
   for(const [,currency,value,multiplier] of clean.matchAll(before))if(!matches(value,multiplier,currency))return false;
