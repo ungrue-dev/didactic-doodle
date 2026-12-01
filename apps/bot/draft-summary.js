@@ -25,8 +25,8 @@ export function matchesDraftAmounts(text,cards){
   const label=new RegExp(String.raw`(?:сумма|на сумму)\s*[:—–]?\s*${number}\s*${scale}(?![\d.,])`,'giu');
   const clean=text.replace(/\*|_/gu,'');
   function matches(value,multiplier,currency){
-    const [whole,fraction='']=value.replace(/\s/gu,'').replace(',','.').split('.');
-    const minor=(Number(whole)*100+Number(fraction.padEnd(2,'0')))*(multiplier?/^млн/iu.test(multiplier)?1000000:1000:1);
+    const decimal=value.replace(/\s/gu,'').replace(',','.').replace('−','-');
+    const minor=Math.round(Number(decimal)*100)*(multiplier?/^млн/iu.test(multiplier)?1000000:1000:1);
     return currency?prices.has(minor+'|'+(/^(?:usd|доллар)/iu.test(currency)?'USD':'BYN')):cards.some(c=>c.draft.amountMinor===minor);
   }
   for(const [,value,multiplier,currency] of clean.matchAll(after))if(!matches(value,multiplier,currency))return false;

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {start} from '../../scripts/loopback.mjs';
+import {matchesDraftAmounts} from './draft-summary.js';
 
 test('batch proposals preserve source order and independent human decisions across retries',async t=>{
   let proposed=[],toolResult,forceDirectory=false,wrongSummary=false,corrected=false;
@@ -130,4 +131,12 @@ test('batch proposals preserve source order and independent human decisions acro
   assert.equal(tooMany.source,'model');assert(!tooMany.drafts && !tooMany.draft);
   assert.deepEqual(await activity('pending'),existed);
   assert.equal((await activity('transactions')).length,originals.length+1);
+});
+
+test('draft narrative checks decimal, currency, grouping and sign against the bank',()=>{
+  const cards=[{draft:{amountMinor:600000,currency:'BYN'}},{draft:{amountMinor:25,currency:'USD'}}];
+  for(const text of ['6 000,00 BYN и 0.25 USD','USD 0,25','Сумма: 6 000','6 тыс. BYN'])
+    assert.equal(matchesDraftAmounts(text,cards),true,text);
+  for(const text of ['600 000 BYN','6 000 USD','Сумма: 600 000','0,25 BYN','−0.25 USD','USD -0.25','Сумма: -0,25'])
+    assert.equal(matchesDraftAmounts(text,cards),false,text);
 });
