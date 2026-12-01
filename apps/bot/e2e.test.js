@@ -52,12 +52,12 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.deepEqual(body.provider,{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
    if(body.tool_choice==='none')assert.equal(Object.hasOwn(body,'tools'),false);
-   else if(['prepareBalanceFloor','prepareTaxUpdate','preparePromiseReview','reviewDestination','registerPromise'].includes(body.tool_choice?.function?.name))
+   else if(['prepareBalanceFloor','preparePromiseReview','reviewDestination','registerPromise'].includes(body.tool_choice?.function?.name))
      assert.deepEqual(body.tools.map(t=>t.function.name),[body.tool_choice.function.name]);
    else assert.deepEqual(body.tools.map(x=>x.function.name).sort(),[
      'transactionReference','collect','accounts','transactions','payees','status','propose','promises','incomeForecast','registerPromise','proposeBatch',
-     'monthlyCashflow','taxEstimate','balanceFloors','documents','documentDetail','receipts','receiptDetail','pendingDrafts',
-     'prepareBalanceFloor','prepareTaxUpdate','preparePromiseReview','reviewDestination'
+     'monthlyCashflow','balanceFloors','documents','documentDetail','receipts','receiptDetail','pendingDrafts',
+     'prepareBalanceFloor','preparePromiseReview','reviewDestination'
    ].sort());
    const user=body.messages.findLast(m=>m.role==='user').content;
    assert.deepEqual(body.reasoning,{effort:'low'});
@@ -81,9 +81,9 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
      if(last.role==='user')return tool(user.startsWith('Прогноз')?'incomeForecast':'promises');
      const found=JSON.parse(last.content);
      if(user.startsWith('Прогноз')){
-       assert.ok(found.tax.sources.length);
+       assert.ok(found.periods.every(period=>Array.isArray(period.accounts)));
        assert.deepEqual(found.periods.map(p=>p.kind),['week','month']);
-       return Response.json({choices:[{message:{content:'Прогноз за неделю и месяц рассчитан с учётом налога.'}}]});
+       return Response.json({choices:[{message:{content:'Прогноз за неделю и месяц по счетам готов.'}}]});
      }
      return Response.json({choices:[{message:{content:JSON.stringify(found)}}]});
    }
@@ -272,7 +272,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const readRows=await promiseApi({action:'chat',message:'Какие поступления мне обещали?'});
  assert.equal(JSON.parse(readRows.message).records.find(row=>row.payer==='Сапфир').amount,'1234.00 BYN');
  const forecastRows=await promiseApi({action:'chat',message:'Прогноз на неделю и месяц'});
- assert.equal(forecastRows.message,'Прогноз за неделю и месяц рассчитан с учётом налога.');
+ assert.equal(forecastRows.message,'Прогноз за неделю и месяц по счетам готов.');
  assert.equal((await promiseApi(listPromises)).records.length,snapshot.records.length);
  const promiseFollow=await promiseApi({action:'chat',message:'Клиент «Сапфир» обещал оплатить'},b.cookie);
  assert.equal(promiseFollow.message,'Когда и сколько ожидаете?');
@@ -1078,18 +1078,14 @@ test('the 101st dashboard chat and later pages keep the first archived conversat
  assert.equal(archive.messages[1].text,'Первый реальный ответ.');
 });
 
-test('income forecast exposes dated tax, reserve, source and signed net in major currency units',async()=>{
+test('income forecast preserves actual and promised amounts for each account',async()=>{
  const {promiseRead}=await import('./promised-incoming.js');
- const accounts=[{accountId:'main',accountName:'Основной',currency:'BYN',actualMinor:1234,promisedMinor:500,totalMinor:1734,taxDueMinor:2000,netMinor:-266},
-   {accountId:'usd',accountName:'Валютный',currency:'USD',actualMinor:0,promisedMinor:0,totalMinor:0,taxDueMinor:null,netMinor:null}];
- const taxes={supported:true,inputs:{regime:'income-tax',year:2026,quarter:2},currency:'BYN',dueDate:'2026-07-22',
-   reserveMinor:3500,dueMinor:2000,sources:[{title:'Проверенный источник',url:'https://example.test/tax'}]};
- const forecast=promiseRead({today:'2026-07-20',zone:'Europe/Minsk',taxAccountId:'main',periods:[{kind:'week',accounts}]},'incomeForecast',taxes);
- assert.equal(forecast.taxAccountId,'main');assert.deepEqual(forecast.periods[0].accounts.map(row=>row.accountId),['main','usd']);
- assert.equal(forecast.tax.reserve,'35.00 BYN');assert.equal(forecast.tax.due,'20.00 BYN');
- assert.equal(forecast.tax.dueDate,'2026-07-22');assert.deepEqual(forecast.tax.sources,taxes.sources);
- assert.equal(forecast.periods[0].accounts[0].netAfterTax,'-2.66 BYN');
- assert.equal(forecast.periods[0].accounts[1].netAfterTax,null);
+ const accounts=[{accountId:'main',accountName:'Основной',currency:'BYN',actualMinor:1234,promisedMinor:500,totalMinor:1734},
+   {accountId:'usd',accountName:'Валютный',currency:'USD',actualMinor:0,promisedMinor:0,totalMinor:0}];
+ const forecast=promiseRead({today:'2026-07-20',zone:'Europe/Minsk',periods:[{kind:'week',accounts}]},'incomeForecast');
+ assert.deepEqual(forecast.periods[0].accounts.map(row=>[row.accountId,row.received,row.promised,row.expectedTotal]),[
+   ['main','12.34 BYN','5.00 BYN','17.34 BYN'],['usd','0.00 USD','0.00 USD','0.00 USD']
+ ]);
 });
 
 test('payment fragments revalidate skipped archive turns, present real payees and preserve unrelated questions',async t=>{
@@ -1127,8 +1123,8 @@ test('payment fragments revalidate skipped archive turns, present real payees an
        else message={content:'Укажите номер счёта (accountId) и валюту (currency).'};
      }else message={content:'Ответ по фактам '+(facts.status || facts.missingFields.join(','))};
    }else{
-     assert.equal(user,'Когда платить налог?');unrelated=true;
-     message={content:'Какой налог вы имеете в виду?'};
+     assert.equal(user,'Какие документы ждут подписи?');unrelated=true;
+     message={content:'Уточните, какой документ вас интересует.'};
    }
    return Response.json({choices:[{message}]});
  };
@@ -1154,7 +1150,7 @@ test('payment fragments revalidate skipped archive turns, present real payees an
  }
  const result=await ask('в бунах, с основы');
  assert.equal(result.draft.amountMinor,600000);assert.equal(result.source,'model');assert.equal(writes,1);
- await ask('типографии');assert(!(await ask('Когда платить налог?')).draft);assert(unrelated);assert.equal(writes,1);
+ await ask('типографии');assert(!(await ask('Какие документы ждут подписи?')).draft);assert(unrelated);assert.equal(writes,1);
 });
 
 test('model narrates card actions without requesting additional bank fields or promising execution',async t=>{
@@ -1233,9 +1229,9 @@ test('dashboard reads the monthly cash flow with the session read token and tole
  const env={BANK_URL:await listen(ledger),BANK_SERVICE_KEY:serviceKey,SESSION_SECRET:'x'.repeat(32),SESSION_DB:':memory:'};
  t.after(()=>ledger.close());
  const chart={month:'2026-12',start:'2026-12-01',endInclusive:'2026-12-31',today:'2026-12-01',zone:'Europe/Minsk',
-   method:'test fixture',currencies:[{currency:'BYN',currentBalanceMinor:10000,taxKnown:true,days:[{
+   method:'test fixture',accounts:[{accountId:'main',accountName:'Основной',currency:'BYN',currentBalanceMinor:10000,days:[{
      date:'2026-12-01',actualIncomingMinor:0,actualOutgoingMinor:100,actualCloseMinor:10000,expectedIncomingMinor:200,
-     estimatedOutgoingMinor:50,taxDueMinor:0,projectedCloseMinor:10150}]}]};
+     estimatedOutgoingMinor:50,projectedCloseMinor:10150}]}]};
  let accountsToken,chartToken,chartReads=0,chartStatus=200;
  const transport=(url,options)=>{
    if(new URL(url).pathname==='/v1/accounts')accountsToken=options.headers.Authorization;
@@ -1256,7 +1252,7 @@ test('dashboard reads the monthly cash flow with the session read token and tole
  }
  const {monthlyCashflow,...cards}=await overview();assert.deepEqual(monthlyCashflow,chart);
  assert.ok(accountsToken && accountsToken!==('Bearer '+serviceKey));assert.equal(chartToken,accountsToken);
- assert.ok(cards.accounts.length && cards.transactions.length && cards.taxes);
+ assert.ok(cards.accounts.length && cards.transactions.length);
  for(const status of [404,503]){
    chartStatus=status;assert.deepEqual(await overview(),{...cards,monthlyCashflow:null});
  }

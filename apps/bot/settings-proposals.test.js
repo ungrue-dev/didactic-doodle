@@ -5,13 +5,10 @@ import {handler} from '../fresh-synthetic-bank/core.mjs';
 import {sqliteStore} from '../fresh-synthetic-bank/sqlite-store.mjs';
 
 const mainFloor={accountId:'main',currency:'BYN',floorMinor:50000};
-const original={regime:'income-tax',year:2026,quarter:3,incomeMinor:200000,thresholdIncomeMinor:300000,expensesMinor:100000,paidMinor:5000,priorAccruedMinor:0,deductionsMinor:0};
 function fixture(){
   const calls=[];
-  const profile={version:7,currency:'BYN',inputs:{...original}};
-  return {calls,profile,async read(...args){
+  return {calls,async read(...args){
     calls.push(args);assert.equal(args.length,1);
-    if(args[0]==='taxes')return profile;
     assert.equal(args[0],'balance-floors');
     return {accounts:[{id:'main',name:'Основной',floorMinor:0,currency:'BYN'},{id:'usd',name:'Валютный',floorMinor:11000,currency:'USD'}]};
   }};
@@ -43,36 +40,8 @@ test('questions and quoted, relative, delegated, mixed or mismatched changes do 
   assert.equal((await prepare('prepareBalanceFloor',{...mainFloor,currency:'USD'},'Установи порог основного счёта 500 USD',read)).status,'clarify');
 });
 
-test('explicit tax edits copy the bank version and all other register fields, without writing',async()=>{
-  const {calls,read,profile}=fixture();
-  const changes={expensesMinor:50000,paidMinor:12345};
-  const {preview}=await prepare('prepareTaxUpdate',{changes},'Обнови в налоговом профиле расходы на 500 BYN и уже уплаченный налог на 123,45 BYN',read);
-  assert.deepEqual(preview,{kind:'taxUpdate',currency:'BYN',version:7,inputs:{...original,...changes},changes:[
-    {field:'expensesMinor',before:100000,after:50000},{field:'paidMinor',before:5000,after:12345}]});
-  const year=await prepare('prepareTaxUpdate',{changes:{year:2027,quarter:2,regime:'single-tax'}},'Измени в налоговом профиле год на 2027, квартал на 2 и режим на единый налог',read);
-  assert.deepEqual(year.preview.inputs,{...original,year:2027,quarter:2,regime:'single-tax'});
-  assert.deepEqual(profile.inputs,original);assert.equal(profile.version,7);assert.deepEqual(calls,[['taxes'],['taxes']]);
-});
-
-test('tax proposals require field-specific evidence and a consistent register',async()=>{
-  const {read,calls}=fixture();
-  for(const [changes,message] of [
-    [{expensesMinor:10000},'Если изменить расходы в налоговом профиле на 100 BYN, какой будет налог?'],
-    [{expensesMinor:10000},'Обнови в налоговом профиле доходы на 100 BYN'],
-    [{expensesMinor:10000},'Обнови расходы в налоговом профиле на 100 USD'],
-    [{expensesMinor:10000,paidMinor:10000},'Обнови расходы в налоговом профиле на 100 BYN'],
-    [{expensesMinor:9000,paidMinor:10000},'Обнови в налоговом профиле расходы на 100 BYN и уплаченный налог на 90 BYN'],
-    [{expensesMinor:10000},'Измени в налоговом профиле расходы на 100 BYN и уплаченный налог на 20 BYN'],
-    [{expensesMinor:10000},'Обнови в налоговом профиле расходы на 100 BYN больше'],
-  ]) assert.equal((await prepare('prepareTaxUpdate',{changes},message,read)).status,'clarify',message);
-  assert.equal(calls.length,0);
-  assert.equal((await prepare('prepareTaxUpdate',{changes:{incomeMinor:800000}},'Измени налогооблагаемый доход на 8000 BYN',read)).status,'clarify');
-  assert.equal((await prepare('prepareTaxUpdate',{changes:{expensesMinor:100000}},'Обнови в налоговом профиле расходы на 1000 BYN',read)).status,'unchanged');
-});
-
-test('settings schemas reject extra permissions, unsupported tax fields and malformed amounts',()=>{
-  for(const [name,args] of [['setFloor',mainFloor],['prepareBalanceFloor',{...mainFloor,ticket:'x'}],['prepareBalanceFloor',{...mainFloor,floorMinor:-1}],
-    ['prepareTaxUpdate',{changes:{taxDueMinor:5}}],['prepareTaxUpdate',{changes:{quarter:0}}],['prepareTaxUpdate',{changes:{regime:'unsupported'}}],['prepareTaxUpdate',{changes:{}}]]){
+test('settings schemas reject extra permissions and malformed amounts',()=>{
+  for(const [name,args] of [['setFloor',mainFloor],['prepareBalanceFloor',{...mainFloor,ticket:'x'}],['prepareBalanceFloor',{...mainFloor,floorMinor:-1}]]){
     assert.throws(()=>validateSettingsTool(name,args),/^Error: invalid$/);
   }
 });

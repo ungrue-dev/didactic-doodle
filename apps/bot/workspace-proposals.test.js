@@ -134,11 +134,11 @@ test('explicit screen requests require verified buttons, while factual questions
   const cases=[
     ['Открой график в USD на 2026-12-31.','reviewDestination'],
     ['Установи порог 500 BYN для основного счёта','prepareBalanceFloor'],
-    ['Поменяй налоговый режим на единый','prepareTaxUpdate'],['Отмени обещание ООО «Маяк»','preparePromiseReview'],
+    ['Отмени обещание ООО «Маяк»','preparePromiseReview'],
     ['Добавь обещание на 250 BYN','registerPromise'],[signedDoc,'reviewDestination'],
     ['Прочитай документ и назови номер',undefined],['Перечисли названия документов',undefined],
     ['Покажи список квитанций',undefined],['Какие обещания отменены?',undefined],
-    ['Покажи сохранённый порог',undefined],['Объясни, как изменить налоговый режим',undefined],
+    ['Покажи сохранённый порог',undefined],
     ['Не открывай график',undefined],['Какие остатки на счетах?',undefined],[info,undefined]
   ];
   for(const [text,required] of cases)assert.equal(requestedWorkspaceReview(text)?.name,required,text);
@@ -187,7 +187,7 @@ test('explicit screen requests require verified buttons, while factual questions
 test('review guidance uses the human controls of each actual screen',async()=>{
   const {reviewPresentation,conflatesReviewButtons}=await import('./workspace-proposals.js');
   const cases=[
-    [{kind:'balanceFloor'},'Сохранить порог'],[{kind:'taxUpdate'},'Сохранить и пересчитать'],
+    [{kind:'balanceFloor'},'Сохранить порог'],
     [{kind:'document',status:'pending'},'Подписать в демо-среде'],[{kind:'document',status:'signed'},null],
     [{kind:'incoming'},'Сгенерировать'],[{kind:'draft'},'Подтвердить'],
     [{kind:'reviewPromise',mode:'edit'},'Сохранить'],[{kind:'reviewPromise',mode:'cancel'},'Подтвердить отмену'],
@@ -225,5 +225,53 @@ test('stored currency-only chart action can reopen only on one bank-confirmed ac
     assert.equal((await resp.json()).result,'OK');
     if(currency==='BYN')await assert.rejects(proposals.open(id,false),e=>e.code==='review_stale');
     else assert.deepEqual((await proposals.open(id,false)).preview,{...saved.preview,accountId:'usd',accountName:'Валютный'});
+  }
+});
+
+test('retired settings cannot be recovered from an archive or applied in a bank session',async t=>{
+  const {chatHistory}=await import('./chat-history.js');
+  const redis=fixtureRedis();t.after(redis.expire);
+  const owner=randomUUID(),id=randomUUID(),bankSessionId=randomUUID();
+  const request=(_url,options)=>redis.request(options);
+  const history=chatHistory(redis.env,request,owner);
+  const chat=await history.create();
+  const legacy={id,chatId:chat.id,preview:{kind:'taxUpdate'}};
+  const user='Моё старое сообщение.',assistant='Прежний текст ответа.';
+  // Seed the durable archive in the shape recorded by the preceding release.
+  await history.append(chat.id,null,user,{message:assistant,workspaceReview:legacy});
+  const read=await history.read(chat.id,0);
+  assert.deepEqual(read.messages,[{role:'user',text:user},{role:'assistant',text:assistant}]);
+  assert.equal(await history.hasWorkspaceReview(chat.id,id),false);
+  assert.equal((await history.conversation(chat.id)).lastReview,undefined);
+  const key='vadarod:workspace-review:v1:local:'+owner+':'+chat.id+':'+id;
+  await redis.request({body:JSON.stringify(['SET',key,JSON.stringify({name:'prepareTaxUpdate',preview:legacy.preview,bankSessionId}),'EX',60,'NX'])});
+  let bankCalls=0;
+  const bank=async()=>{++bankCalls;throw Error('unexpected bank operation')};
+  const reviews=workspaceProposals(redis.env,request,owner,chat.id,bankSessionId,Date.now()+60000,bank);
+  for(const apply of [false,true])await assert.rejects(reviews.open(id,apply,bank),{status:404,code:'review_unavailable'});
+  assert.equal(bankCalls,0);
+});
+
+test('removed HTTP actions and retired tool calls cannot expose or change a register',async t=>{
+  let retiredTool;
+  const model=(_url,options)=>{
+    const {tools}=JSON.parse(options.body);
+    assert.ok(tools.every(tool=>!['taxEstimate','prepareTaxUpdate'].includes(tool.function.name)));
+    return Response.json({choices:[{message:{tool_calls:[{id:'retired',type:'function',function:{name:retiredTool,arguments:'{}'}}]}}]});
+  };
+  const demo=await start(0,{seed:()=>42,model});t.after(demo.close);
+  const {send}=client(demo.url);
+  for(const action of ['getTaxes','setTaxes']){
+    const result=await send({action});
+    assert.equal(result.status,400);
+  }
+  const overview=await send({action:'getOverview'});
+  assert.equal(overview.status,200);assert.ok(overview.data.monthlyCashflow.accounts.length);
+  assert.doesNotMatch(JSON.stringify(overview.data.monthlyCashflow),/tax|налог/iu);
+  assert.equal('taxes' in overview.data,false);
+  for(retiredTool of ['taxEstimate','prepareTaxUpdate']){
+    const result=await send({action:'chat',message:'Проверь, пожалуйста.'});
+    assert.equal(result.status,503);assert.equal(result.data.code,'model_malformed');
+    assert.equal(result.data.workspaceReview,undefined);
   }
 });

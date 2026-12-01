@@ -1,3 +1,4 @@
+import {availableReviewKind} from './workspace-review-kinds.js';
 import {namespace} from './redis-config.js';
 import {actionLogFields} from './public/action-log.js';
 import {archiveText,conversationMessages} from './conversation-text.js';
@@ -77,21 +78,24 @@ export function chatHistory(env,request,sid,timing){
      const previous=turns.findLastIndex(t=>t.actionLog?.some(code=>code==='promise_saved'||code==='promise_preview') && t.id!==requestId);
      const promiseInputs=turns.slice(previous+1).filter(t=>t.id!==requestId).slice(-7).map(t=>t.user);
      const lastTurn=turns.findLast(t=>t.id!==requestId);
+     const pointer=lastTurn?.workspaceReview;
+     const reminder=lastTurn?.reviewReminder;
+     const activeReminder=reminder?.startsWith('workspace:') && !availableReviewKind(reminder.slice('workspace:'.length))?undefined:reminder;
      const lastReview=lastTurn?.actionLog?.includes('awaiting_confirmation')?'payment':
        lastTurn?.actionLog?.includes('promise_preview')?'promise':
-       lastTurn?.workspaceReview?'workspace:'+lastTurn.workspaceReview.preview.kind:lastTurn?.reviewReminder;
-     return {remaining:100-turns.length,messages,promiseInputs,paymentTrail,lastReview,lastReviewGuide:lastTurn?.reviewGuide || lastTurn?.workspaceReview?.preview,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
+       availableReviewKind(pointer?.preview?.kind)?'workspace:'+pointer.preview.kind:activeReminder;
+     return {remaining:100-turns.length,messages,promiseInputs,paymentTrail,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async hasWorkspaceReview(id,reviewId){
      const raw=await command(['HGET',key,id],4*1024*1024);
-     return Boolean(raw && JSON.parse(raw).some(turn=>turn.workspaceReview?.id===reviewId));
+     return Boolean(raw && JSON.parse(raw).some(turn=>turn.workspaceReview?.id===reviewId && availableReviewKind(turn.workspaceReview.preview?.kind)));
    },
    async read(id,cursor,includeIndex=false,allTurns=includeIndex){
      const {page:index,meta,turns:raw}=await page(id,0,includeIndex?100:0);
      if(!meta || !raw)return null;
      const chat=JSON.parse(meta);
      const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=allTurns?0:Math.max(0,end-25);
-     return {chat,...(includeIndex?index:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:t.source==='system'?'notice':'assistant',text:t.assistant,...(t.workspaceReview?{workspaceReview:t.workspaceReview}:{}),...actionLogFields(t.actionLog)}])};
+     return {chat,...(includeIndex?index:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:t.source==='system'?'notice':'assistant',text:t.assistant,...(availableReviewKind(t.workspaceReview?.preview?.kind)?{workspaceReview:t.workspaceReview}:{}),...actionLogFields(t.actionLog)}])};
    },
    async append(id,requestId,message,response,transferContext,reference,reviewReminder,previousGuide){
      const user=archiveText(message,'user');

@@ -2,12 +2,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {financeReadTools,readFinanceTool,validateFinanceTool} from './finance-read-tools.js';
 import {monthlyCashflow} from '../fresh-synthetic-bank/monthly-cashflow.mjs';
-import {createDemoTaxRegister,taxSnapshot} from '../fresh-synthetic-bank/taxes.mjs';
 import {promiseSnapshot} from '../fresh-synthetic-bank/promises.mjs';
 import {promiseRead} from './promised-incoming.js';
 import {listFloors} from '../fresh-synthetic-bank/balance-floor.mjs';
 
-// UTC is still July 21; Minsk has crossed midnight and the half-year tax is due.
+// UTC is still July 21; Minsk has crossed midnight.
 const now = Date.parse('2026-07-21T21:15:00Z');
 const accounts = [
   {id:'main',name:'Основной',currency:'BYN',status:'open',balanceMinor:1323},
@@ -16,13 +15,12 @@ const accounts = [
   {id:'archive',name:'Архив',currency:'BYN',status:'closed',balanceMinor:0},
 ];
 function fixture(time=now) {
-  const state = {taxRegister:createDemoTaxRegister(time),balanceFloors:{'main:BYN':0,'usd:USD':1501},tx:[],
+  const state = {balanceFloors:{'main:BYN':0,'usd:USD':1501},tx:[],
     promises:{first:{status:'open',currency:'BYN',dueDate:'2026-07-22',amountMinor:127}}};
   const calls = [];
   async function bank(...args) {
     calls.push(args);
     assert.equal(args.length,1,'Finance tools may issue only GET requests, with no request body.');
-    if (args[0]==='taxes') return taxSnapshot(state,time);
     if (args[0]==='balance-floors') return listFloors(state,accounts);
     if (args[0]==='monthly-cashflow') return monthlyCashflow(state,accounts,time);
     assert.fail('Unexpected GET ' + args[0]);
@@ -32,13 +30,13 @@ function fixture(time=now) {
 
 test('finance arguments are whitelisted and rejected before a bank request',async () => {
   const names = financeReadTools.map(item => item.function.name);
-  assert.deepEqual(names,['monthlyCashflow','taxEstimate','balanceFloors']);
+  assert.deepEqual(names,['monthlyCashflow','balanceFloors']);
   for (const name of names) validateFinanceTool(name,{});
   for (const [name,args] of [
     ['monthlyCashflow',{date:'2026-02-29'}],['monthlyCashflow',{date:'today',from:'2026-07-01'}],
     ['monthlyCashflow',{from:'2026-07-31',to:'2026-07-01'}],['monthlyCashflow',{currency:'EUR'}],
     ['monthlyCashflow',{date:null}],['monthlyCashflow',{from:'07.01.2026'}],['monthlyCashflow',[]],
-    ['taxEstimate',{regime:'other'}],['balanceFloors',{floorMinor:42}],['balanceFloors',{accountId:'invalid'}],['setFloor',{}],
+    ['balanceFloors',{floorMinor:42}],['balanceFloors',{accountId:'invalid'}],['setFloor',{}],
   ]) {
     const {calls,bank}=fixture();
     await assert.rejects(readFinanceTool(name,args,bank),/^Error: invalid$/);
@@ -46,26 +44,17 @@ test('finance arguments are whitelisted and rejected before a bank request',asyn
   }
 });
 
-test('per-date facts preserve bank actuals, negative closing forecast, the due tax and each currency',async () => {
-  const {bank,calls,state}=fixture();
+test('per-date facts preserve bank actuals, closing forecast and each currency',async () => {
+  const {bank,calls}=fixture();
   const result=await readFinanceTool('monthlyCashflow',{date:'today',currency:'BYN'},bank);
   assert.equal(result.today,'2026-07-22');
   assert.deepEqual(result.accounts.map(a=>[a.accountId,a.accountName,a.currency,a.currentBalance]),
     [['main','Основной','BYN','13.23'],['reserve','Резервный','BYN','0.00']]);
-  assert.equal(result.taxAccountId,'main');
   assert.deepEqual(result.unassigned,[{currency:'BYN',days:[{date:'2026-07-22',expectedIncoming:'1.27'}]}]);
   const row=Object.fromEntries(result.columns.map((key,i)=>[key,result.accounts[0].days[0][i]]));
   assert.deepEqual(row,{date:'2026-07-22',actualIncoming:'0.00',actualOutgoing:'0.00',actualClose:'13.23',
-    expectedIncoming:'0.00',estimatedOutgoing:'0.00',taxDue:'1900.00',projectedClose:'-1886.77'});
-  const before=structuredClone(state);
-  state.taxRegister.inputs.regime='other';
-  const unknown=await readFinanceTool('monthlyCashflow',{date:'today'},bank);
-  assert.equal(unknown.accounts[0].taxKnown,false);
-  assert.equal(unknown.accounts[0].days[0][result.columns.indexOf('taxDue')],null);
-  assert.ok(unknown.accounts.slice(1).every(row=>row.taxKnown));
-  assert.equal(unknown.accounts[2].currentBalance,'18.02');
-  assert.deepEqual(calls,[['monthly-cashflow'],['monthly-cashflow']]);
-  assert.deepEqual(state,{...before,taxRegister:{...before.taxRegister,inputs:{...before.taxRegister.inputs,regime:'other'}}});
+    expectedIncoming:'0.00',estimatedOutgoing:'0.00',projectedClose:'13.23'});
+  assert.deepEqual(calls,[['monthly-cashflow']]);
 });
 
 test('returns complete, partial and outside-month ranges without inventing closing balances',async () => {
@@ -85,21 +74,6 @@ test('returns complete, partial and outside-month ranges without inventing closi
   assert.equal((await readFinanceTool('monthlyCashflow',{date:'tomorrow'},lastDay.bank)).status,'outside_month');
 });
 
-test('full tax estimate preserves the selected register, sources, deadlines, unpaid amounts and unknown regimes',async () => {
-  const {bank,state}=fixture();
-  const full=await readFinanceTool('taxEstimate',{},bank);
-  assert.equal(full.status,'supported');assert.equal(full.inputs.income,'36750.00');
-  assert.equal(full.inputs.thresholdIncome,'36750.00');assert.equal(full.inputs.priorAccrued,'1450.00');
-  assert.equal(full.inputs.paid,'1450.00');assert.equal(full.reserve,'1900.00');
-  assert.equal(full.accrued,'3350.00');assert.equal(full.due,'1900.00');assert.equal(full.priorOutstanding,'0.00');
-  assert.equal(full.ratePercent,20);assert.equal(full.filingDate,'2026-07-20');assert.equal(full.dueDate,'2026-07-22');
-  assert.ok(full.sources.some(s=>s.url.startsWith('https://nalog.gov.by/')));assert.ok(full.assumptions.length);
-  state.taxRegister.inputs.regime='single-tax';
-  const unsupported=await readFinanceTool('taxEstimate',{},bank);
-  assert.equal(unsupported.status,'unsupported');assert.equal(unsupported.inputs.regime,'single-tax');
-  assert.equal(unsupported.due,null);assert.equal(unsupported.ratePercent,null);assert.ok(unsupported.reason);
-});
-
 test('balance floors distinguish configured zero, disabled, closed and another currency',async () => {
   const {bank}=fixture();
   const selected=async accountId=>(await readFinanceTool('balanceFloors',{accountId},bank));
@@ -116,7 +90,6 @@ test('failed reads and invalid bank amounts never become zero-valued results',as
     await assert.rejects(readFinanceTool(entry.function.name,{},async()=>{throw Error('offline')}),/offline/);
   }
   await assert.rejects(readFinanceTool('balanceFloors',{},async()=>({accounts:[{floorMinor:NaN}]})),/invalid_bank_finance_data/);
-  await assert.rejects(readFinanceTool('taxEstimate',{},async()=>({supported:true})),/invalid_bank_finance_data/);
   await assert.rejects(readFinanceTool('monthlyCashflow',{},async()=>({})),/invalid_bank_finance_data/);
 });
 
@@ -135,7 +108,7 @@ test('a specific account scopes the monthly tool, the unassigned bucket and week
   const legacy=await readFinanceTool('monthlyCashflow',{},async()=>({today:'2026-07-22',start:'2026-07-01',
     endInclusive:'2026-07-31',currencies:[]}));
   assert.equal(legacy.status,'account_forecast_unavailable');
-  const periods=promiseRead(promiseSnapshot(state,now,accounts),'incomeForecast',taxSnapshot(state,now)).periods;
+  const periods=promiseRead(promiseSnapshot(state,now,accounts),'incomeForecast').periods;
   for(const period of periods){
     assert.equal(period.accounts.find(a=>a.accountId==='reserve').promised,'2.50 BYN');
     assert.equal(period.accounts.find(a=>a.accountId==='main').promised,'0.00 BYN');
