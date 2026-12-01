@@ -1764,6 +1764,8 @@ test('opening the directory preserves a fully specified amount and source until 
   const askAgain=(message,extra={})=>post({action:'chat',chatId:another,requestId:randomUUID(),message,...extra});
   const fallback=await askAgain('Подготовь перевод 75 BYN с основного счёта');
   assert.equal(fallback.code,'payment_summary_unverified');
+  assert.equal(fallback.source,'system');assert.match(fallback.error,/укажите получателя/iu);
+  assert.ok(fallback.actionLog.includes('terms_incomplete'));
   assert.equal(fallback.draft,undefined);
   const offered=fallback.payeeDirectory;
   assert.ok(offered.payees.some(row=>row.id===p.id));
