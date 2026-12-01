@@ -246,7 +246,10 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const listPromises={action:'listPromises'};
  assert.equal((await promiseApi(listPromises)).records.length,openingPromises.records.length);
  await promiseApi({action:'chat',message:'да'});
- assert.equal((await post({action:'chat',message:'Подтверди обещание через модель'},a.cookie)).status,400);
+ const invalidTool=await post({action:'chat',message:'Подтверди обещание через модель'},a.cookie);
+ assert.equal(invalidTool.status,503);
+ const failure=await invalidTool.json();
+ assert.equal(failure.code,'model_malformed');assert.equal(failure.source,'system');
  assert.equal((await promiseApi(listPromises)).records.length,openingPromises.records.length);
  const accept={action:'acceptPromise',ticket:review.ticket},decline={action:'declinePromise',ticket:review.ticket};
  assert.equal((await post(accept,b.cookie)).status,400);
