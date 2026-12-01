@@ -12,7 +12,7 @@ async function request(path, body) {
   if (cookies.size) headers.cookie = [...cookies].map(([key, value]) => key + '=' + value).join('; ')
   const response = await fetch(new URL(path, origin), {
     method: body ? 'POST' : 'GET', headers, body: JSON.stringify(body),
-    redirect: 'error', signal: AbortSignal.timeout(40_000),
+    redirect: 'error', ...(body?.action === 'chat' ? {} : {signal: AbortSignal.timeout(40_000)}),
   })
   for (const header of response.headers.getSetCookie()) {
     const pair = header.split(';')[0], separator = pair.indexOf('=')
