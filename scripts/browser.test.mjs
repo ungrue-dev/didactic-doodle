@@ -15,6 +15,7 @@ import {checkMarkdown,markdownRequest,markdownSample} from './browser-markdown.m
 import {checkArchiveRefresh} from './browser-archive-refresh.mjs'
 import {navigation,checkSectionNavigation} from './browser-navigation.mjs'
 import {checkMonthlyCashflow,checkEmbeddedForecast} from './browser-monthly-cashflow.mjs'
+import {checkManualPromise} from './browser-manual-promise.mjs'
 import {checkDocumentReview} from './browser-documents.mjs'
 import {assistantActionModel,checkAssistantActions} from './browser-assistant-actions.mjs'
 for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['tablet',768,1024,'reduce'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:60000}, async t => {
@@ -899,6 +900,8 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await t.test('independent drafts for the same recipient remain unexecuted',
     ()=>samePayee.check({evaluate,waitFor,view,press,api}));
   await t.test('suggested or typed payer names continue only the active promise',()=>checkPayerDirectory({evaluate,waitFor,view,press,api}));
+  await t.test('manual promise fields accept real input and save one expected payment after reload',
+    ()=>checkManualPromise({evaluate,waitFor,command,view,press,api,reload}));
   await checkDocumentReview({evaluate,waitFor,key,view,api,motion});
   await checkSectionNavigation({command,evaluate,waitFor,view,press,click:clickControl,width,height});
   await t.test('render GFM and safe HTML text in live and reopened replies',()=>checkMarkdown({evaluate,waitFor,view,press}));
