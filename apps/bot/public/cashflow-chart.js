@@ -33,12 +33,12 @@ function balanceScale(values) {
 }
 
 export function renderCashflow(parent,model,today,selectedDate) {
-  const {days,currency,taxKnown,accountName}=model;
+  const {days,currency,accountName}=model;
   const current=days.findIndex(day=>day.date===today);
   const figure=element(parent,'figure','monthly-cashflow');
   figure.setAttribute('aria-label','Остаток и движение денег за месяц · '+accountName+' · '+currency);
   const legend=element(figure,'figcaption','cashflow-legend');
-  for(const [cls,text] of [['fact','Факт'],['forecast','Прогноз'],['credit','Приходы'],['debit','Оплаты и налог']]){
+  for(const [cls,text] of [['fact','Факт'],['forecast','Прогноз'],['credit','Приходы'],['debit','Оплаты']]){
     element(legend,'span','key-'+cls,text);
   }
 
@@ -71,7 +71,7 @@ export function renderCashflow(parent,model,today,selectedDate) {
   const baseline=161;
   const totals=days.map(day=>({
     incoming:(day.actualIncomingMinor||0)+(day.expectedIncomingMinor||0),
-    outgoing:(day.actualOutgoingMinor||0)+(day.estimatedOutgoingMinor||0)+(day.taxDueMinor||0)
+    outgoing:(day.actualOutgoingMinor||0)+(day.estimatedOutgoingMinor||0)
   }));
   const maxFlow=Math.max(0,...totals.flatMap(d=>[d.incoming,d.outgoing]));
   const barHeight=value=>value?Math.max(3,Math.min(25,25*value/(maxFlow||1))):0;
@@ -155,7 +155,6 @@ export function renderCashflow(parent,model,today,selectedDate) {
     row('За день',pair('Факт','Прогноз'),true);
     row('Поступления',pair(value(day.actualIncomingMinor),value(day.expectedIncomingMinor)));
     row('Оплаты',pair(value(day.actualOutgoingMinor),value(day.estimatedOutgoingMinor)));
-    if(projected)row('Налог',pair('—',taxKnown?value(day.taxDueMinor):'Не учтён'));
     row('Остаток',pair(value(day.actualCloseMinor),value(day.projectedCloseMinor)));
     cursor.setAttribute('x1',x(index));cursor.setAttribute('x2',x(index));
     cursor.classList.toggle('same-day',current===index);

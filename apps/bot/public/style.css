@@ -220,7 +220,6 @@ body[data-page=chat] .assistant-pane { max-width:790px; height:100%; margin:auto
 .large-value,.summary-metrics strong { display:block; font-size:clamp(29px,3.8vw,54px); font-weight:530; line-height:1.15; letter-spacing:-.06em; font-variant-numeric:tabular-nums }
 .large-value small,.summary-metrics strong small { font-size:.39em; font-weight:500; letter-spacing:0;color:inherit }
 .projection p { font-size:12px }
-.projection-note { border-top:1px solid #557467; color:#d8e6db; padding-top:11px; font-size:12px; white-space:normal }
 .summary-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px }
 .summary-metrics>div,.ledger-preview { background:white; border:1px solid var(--line); border-radius:14px; padding:15px 18px }
 .summary-metrics small,.ledger-row small { color:var(--muted);font-size:12px }
@@ -268,23 +267,6 @@ body[data-page=overview] main { grid-template-columns:minmax(0,1fr) minmax(292px
 nav[aria-label=Разделы] button svg,.ledger-avatar svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
 .wide-rail nav button{display:flex;align-items:center;gap:10px}
 header nav svg{display:none}
-.projection-note small {display:block;color:#cadbd0;font-size:11px;letter-spacing:0;font-weight:400}
-.tax-panel {border:1px solid var(--line);border-radius:14px;background:white;padding:16px 18px;font-size:14px}
-.tax-panel h2,.tax-dialog h2 {margin:0 0 7px;font-size:18px;letter-spacing:-.03em}
-.tax-panel p,.tax-dialog p {font-size:13px;color:var(--muted);margin:7px 0}
-.tax-panel dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:12px 0}
-.tax-panel dt {font-size:12px;color:var(--muted)}
-.tax-panel dd {margin:0;font-weight:600}
-.tax-panel details {padding:8px 0;border-top:1px solid var(--line);font-size:13px}
-.tax-panel summary {cursor:pointer}
-.tax-panel button,.tax-actions button {color:#18553d;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px}
-.tax-dialog {overflow:auto}
-.tax-dialog form {display:grid;gap:8px;border:0;padding:0}
-.tax-dialog form label {position:static;clip-path:none;display:grid;gap:3px;font-size:13px}
-.tax-dialog :is(input,select) {border:1px solid var(--line);border-radius:7px;background:white;font:inherit;padding:8px}
-.tax-actions {display:flex;flex-wrap:wrap;gap:8px}
-.tax-actions button {background:white}
-.tax-actions button[type=submit] {background:var(--green);color:white}
 .promise-review {background:#f4f8ef;border:1px solid #d8e6d3;border-radius:12px;padding:13px;margin:10px 0}
 .promise-review h3 {font-size:15px;margin:0}
 .promise-review dl {display:grid;gap:4px;margin:9px 0}
@@ -395,7 +377,6 @@ header nav svg{display:none}
 .account-forecast .cashflow-day {padding:6px 0}
 .cashflow-day-title {display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
 .cashflow-day-title small {font-size:10px;font-weight:450;letter-spacing:0;color:#c5dbcd}
-.account-forecast .projection-note {padding-top:7px;font-size:11px}
 .account-unavailable {margin:18px 0 12px}
 .account-forecast>button,.unassigned-promises button {font-size:13px;padding:7px 10px;border-radius:8px;color:#16573b}
 .forecast-basis,.forecast-status {margin:0;color:var(--muted);font-size:13px}

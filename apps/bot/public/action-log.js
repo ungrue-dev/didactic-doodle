@@ -5,8 +5,6 @@ const labels = Object.freeze({
   workspace_review_unknown:'Подготовка предложения — результат не подтверждён',
   monthly_cashflow_read:'Проверил месячный прогноз остатка',
   monthly_cashflow_unknown:'Месячный прогноз — результат не получен',
-  tax_estimate_read:'Проверил налоговый расчёт и режим',
-  tax_estimate_unknown:'Налоговый расчёт — результат не получен',
   balance_floors_read:'Проверил настройки порогов остатка',
   balance_floors_unknown:'Пороги остатка — результат не получен',
   documents_read:'Проверил список документов',

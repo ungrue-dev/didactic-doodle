@@ -311,7 +311,6 @@ const workspaceUI={
  post,currentChat:()=>historyUI.id,
  onApplied(kind){
    if(kind==='balanceFloor')document.querySelector('#balance-floor').dispatchEvent(new Event('floor-changed'));
-   else if(kind==='taxUpdate')refreshDashboard();
  },
  async open(preview,trigger,active,actionTicket){
    switch(preview.kind){

@@ -1,5 +1,4 @@
 import {renderCashflow} from './cashflow-chart.js';
-import {renderTaxes} from './tax-ui.js';
 const number = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
 const money = minor => number.format(minor / 100);
 const dateLabel = iso => new Date(iso+'T12:00:00Z').toLocaleDateString('ru-RU',{day:'numeric',month:'long',timeZone:'UTC'});
@@ -24,7 +23,7 @@ function accountSeries(flow,account) {
     const fact=[day.actualIncomingMinor,day.actualOutgoingMinor,day.actualCloseMinor];
     const forecast=[day.expectedIncomingMinor,day.estimatedOutgoingMinor,day.projectedCloseMinor];
     return (day.date>flow.today || fact.every(Number.isSafeInteger)) &&
-      (day.date<flow.today || forecast.every(Number.isSafeInteger) && (!series.taxKnown || Number.isSafeInteger(day.taxDueMinor)));
+      (day.date<flow.today || forecast.every(Number.isSafeInteger));
   });
   return complete?series:null;
 }
@@ -36,8 +35,8 @@ export function installDashboard(post) {
     root.replaceChildren();
     document.querySelector('#business-caption').textContent=data.customer;
     const accounts=data.accounts.filter(a=>!a.status || a.status==='open');
-    if(!accounts.length){node(root,'p','Открытых счетов нет.');renderTaxes(root,data.taxes,post,refresh);return;}
-    const tax=data.taxes,flow=data.monthlyCashflow;
+    if(!accounts.length){node(root,'p','Открытых счетов нет.');return;}
+    const flow=data.monthlyCashflow;
     const group=node(root,'section',undefined,'account-forecasts');
     group.setAttribute('aria-label','Месячный прогноз по счетам');
     const chartRequest=review?.kind==='cashflow';
@@ -70,11 +69,6 @@ export function installDashboard(post) {
         (!review.currency || account.currency===review.currency) && series.days.some(day=>day.date===review.date);
       renderCashflow(hero,{...series,accountName:account.name},flow.today,requested?review.date:undefined);
       if(requested)selectedChart=hero;
-      const note=node(hero,'div',undefined,'projection-note');
-      const due=series.days.reduce((total,row)=>total+(row.taxDueMinor??0),0);
-      if(!series.taxKnown)node(note,'span','Налог пока не учтён в прогнозе.');
-      else if(account.id===flow.taxAccountId || due>0)node(note,'span','Налог ИП к уплате до '+dateLabel(through)+' · '+money(due)+' '+account.currency);
-      else node(note,'span',flow.taxAccountId?'Налог ИП учитывается на другом счёте.':'Налог ИП не назначен этому счёту.');
     }
     node(root,'p','Ожидаемые оплаты — оценка по истории каждого счёта. В прогноз входят обещанные поступления с назначенным счётом.','forecast-basis');
     if(chartRequest && !selectedChart){
@@ -113,7 +107,6 @@ export function installDashboard(post) {
       node(row,'b',(incoming?'+':'−')+money(tx.amountMinor)+' '+tx.currency,incoming?'credit':'debit');
     }
     if(!data.transactions.length)node(panel,'p','Операций пока нет.');
-    renderTaxes(root,tax,post,refresh);
     if(selectedChart){
       selectedChart.querySelector('[role=slider]').focus({preventScroll:true});
       selectedChart.scrollIntoView({block:'start'});

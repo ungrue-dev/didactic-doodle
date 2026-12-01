@@ -22,9 +22,6 @@ export async function renderPromises(panel,preview){
       const line=el(section,'div');line.dataset.accountId=row.accountId;
       el(line,'strong',row.accountName+' · '+row.currency);
       el(line,'p','Поступило '+money(row.actualMinor,row.currency)+' · Обещано '+money(row.promisedMinor,row.currency)+' · Итого '+money(row.totalMinor,row.currency));
-      if(Number.isSafeInteger(row.taxDueMinor) && Number.isSafeInteger(row.netMinor)){
-        el(line,'p','Налог к сроку '+money(row.taxDueMinor,row.currency)+' · После налога '+money(row.netMinor,row.currency));
-      }else el(line,'p','Налог к сроку неизвестен. Итог после налога пока недоступен.');
     }
     for(const group of period.unassigned||[]){
       if(group.promisedMinor>0)el(section,'p','Без назначенного счёта · '+money(group.promisedMinor,group.currency));
