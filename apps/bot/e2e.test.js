@@ -392,7 +392,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  assert.deepEqual(await historyPost({action:'listChats'}),{chats:[]});
  const firstThread=(await historyPost({action:'newChat'})).chat;
  const secondThread=(await historyPost({action:'newChat'})).chat;
- assert.deepEqual((await historyPost({action:'listChats'})).chats.map(c=>c.id),[secondThread.id,firstThread.id]);
+ assert.deepEqual(await historyPost({action:'listChats'}),{chats:[]});
  const scoped=(id,message,requestId=randomUUID())=>historyPost({action:'chat',chatId:id,message,requestId});
  const iterative=(await historyPost({action:'newChat'})).chat;
  const isolated=(await historyPost({action:'newChat'})).chat;
@@ -489,7 +489,9 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const renewed=await post({action:'chat',chatId:firstThread.id,message:'баланс'},archiveCookie);
  assert.equal(renewed.status,200);
  assert(renewed.headers.getSetCookie().some(value=>value.startsWith('vsession=')));
- for(let i=0;i<20;i++)await historyPost({action:'newChat'});
+ for(let i=0;i<20;i++){
+   const {chat}=await historyPost({action:'newChat'});await scoped(chat.id,'баланс');
+ }
  const firstPage=await historyPost({action:'listChats'});
  assert.equal(firstPage.chats.length,20);
  const older=await historyPost({action:'listChats',cursor:firstPage.nextCursor});
@@ -1069,7 +1071,10 @@ test('the 101st dashboard chat and later pages keep the first archived conversat
  const store=chatHistory(redis.env,(_,o)=>redis.request(o),randomUUID());
  const oldest=await store.create();
  await store.append(oldest.id,randomUUID(),'Первый вопрос',{message:'Первый реальный ответ.'});
- for(let i=0;i<104;i++)await store.create();
+ for(let i=0;i<104;i++){
+   const chat=await store.create();
+   await store.append(chat.id,randomUUID(),'Вопрос '+i,{message:'Ответ'});
+ }
  const first=await store.list(0,100),last=await store.list(first.nextCursor);
  assert.equal(first.chats.length,100);assert.equal(last.chats.length,5);
  assert.equal(last.chats.at(-1).id,oldest.id);
@@ -1314,4 +1319,58 @@ test('chat reports complete model rounds and bounded numeric usage in Server-Tim
  const rejected=await post({action:'chat',message:''});
  assert.equal(rejected.status,400);assert.equal(rejected.metrics.get('model').description,'0 calls');
  assert.equal((await post({action:'getOverview'})).metrics.size,0);
+});
+
+test('empty reservations and legacy blank index rows stay out of every archive page',async t=>{
+ const {chatHistory}=await import('./chat-history.js');
+ const redis=fixtureRedis();t.after(redis.expire);
+ const owner=randomUUID(),key='vadarod:history:v2:local:'+owner;
+ const store=chatHistory(redis.env,(_,o)=>redis.request(o),owner);
+ const stamp=new Date().toISOString();
+ const ids=Array.from({length:7},()=>randomUUID());
+ const index=ids.map((id,i)=>({id,title:'Старая тема '+i,updatedAt:stamp}));
+ const hset=['HSET',key,'index',JSON.stringify(index)];
+ for(const [i,id] of ids.entries())hset.push(id,i%2?JSON.stringify([{id:randomUUID(),user:'Вопрос '+i,assistant:'Ответ'}]):'[]');
+ await redis.request({body:JSON.stringify(hset)});
+ const blank=await store.create();
+ assert.deepEqual((await store.read(blank.id,0)).messages,[]);
+ assert.deepEqual((await store.read(ids[0],0)).messages,[]);
+ assert.deepEqual((await store.list(0,2)).chats.map(row=>row.id),[ids[1],ids[3]]);
+ assert.deepEqual((await store.list(2,2)).chats.map(row=>row.id),[ids[5]]);
+ assert.equal((await store.list(2,2)).nextCursor,undefined);
+ const requestId=randomUUID();
+ assert.deepEqual(await Promise.all(Array.from({length:4},()=>store.accept(ids[0],requestId,'Первое сообщение'))),[1,1,1,1]);
+ assert.equal(await store.accept(ids[0],requestId,'Другой запрос'),-2);
+ const waiting=await store.read(ids[0],0,true);
+ assert.equal(waiting.chat.title,'Первое сообщение');assert.equal(waiting.chats[0].id,ids[0]);
+ assert.deepEqual(waiting.messages,[{role:'user',text:'Первое сообщение'}]);
+ assert.deepEqual(await Promise.all(Array.from({length:4},()=>store.append(ids[0],requestId,'Первое сообщение',{message:'Ответ получен'}))),[true,true,true,true]);
+ assert.equal((await store.read(ids[0],0)).messages.length,2);
+});
+
+test('first accepted message is visible during model work and an upstream error completes that same turn',async t=>{
+ const {start}=await import('../../scripts/loopback.mjs');
+ let arrived,release;
+ const started=new Promise(resolve=>arrived=resolve),gate=new Promise(resolve=>release=resolve);
+ const demo=await start(0,{model:async()=>{arrived();await gate;return new Response(null,{status:502})}});
+ t.after(demo.close);
+ const jar=new Map();
+ async function post(body){
+   const res=await fetch(demo.url+'/api/chat',{method:'POST',headers:{origin:demo.url,'content-type':'application/json',cookie:[...jar.values()].join('; ')},body:JSON.stringify(body)});
+   for(const value of res.headers.getSetCookie()){const cookie=value.split(';')[0];jar.set(cookie.split('=')[0],cookie)}
+   return [res.status,await res.json()];
+ }
+ const [, {chat}]=await post({action:'newChat'});
+ assert.deepEqual(await post({action:'listChats'}),[200,{chats:[]}]);
+ const body={action:'chat',chatId:chat.id,requestId:randomUUID(),message:'Мой первый вопрос'};
+ const pending=post(body);
+ try{
+   await Promise.race([started,pending.then(([status])=>assert.fail('provider was not reached: '+status))]);
+   const [,list]=await post({action:'listChats'});assert.deepEqual(list.chats.map(row=>[row.id,row.title]),[[chat.id,body.message]]);
+   const [,archive]=await post({action:'getChat',chatId:chat.id});
+   assert.deepEqual(archive.messages,[{role:'user',text:body.message}]);
+ }finally{release()}
+ const [status,failure]=await pending;assert.equal(status,503);assert.equal(failure.historySaved,true);
+ const [,archive]=await post({action:'getChat',chatId:chat.id});assert.deepEqual(archive.messages,[{role:'user',text:body.message},{role:'notice',text:failure.error}]);
+ await post(body);assert.deepEqual((await post({action:'getChat',chatId:chat.id}))[1].messages,archive.messages);
 });

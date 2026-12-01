@@ -235,7 +235,7 @@ export function makeHandler(env=process.env, request=fetch){
  const send=async(status,data)=>{
    if(data.error)data={...data,source:'system'};
    if(actions.events.length)data={...data,...actionLogFields(actions.events)};
-   if(record && (status===200 || data.actionLog)){
+   if(record){
      try{
        const saved=await record(data);
        if(!saved)data={...data,historySaved:false,historyError:'archive_limit'};
@@ -336,12 +336,16 @@ export function makeHandler(env=process.env, request=fetch){
      return result?send(200,result):send(404,{error:'Чат не найден.'});
    }
    if(isChat){
-     const window=await history.conversation(body.chatId,body.requestId,body.message);
+     const requestId=body.requestId || randomUUID();
+     const accepted=await history.accept(body.chatId,requestId,body.message);
+     if(accepted===-1)return send(404,{error:'Чат не найден.'});
+     if(accepted===-2)return send(409,{code:'request_changed',error:'С этим идентификатором уже принято другое сообщение.'});
+     if(accepted===0)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
+     record=response=>history.append(body.chatId,requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide);
+     const window=await history.conversation(body.chatId,requestId,body.message);
      if(!window)return send(404,{error:'Чат не найден.'});
      conversation=window.messages;promiseInputs=window.promiseInputs;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;lastReview=window.lastReview;lastReviewGuide=window.lastReviewGuide;reference=window.reference;
 
-     if(!window.remaining)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
-     record=response=>history.append(body.chatId,body.requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide);
    }
  }
  const cookie=getCookie('vsession');
