@@ -1,3 +1,4 @@
+import {actionLogFields} from './public/action-log.js';
 import {archiveText,conversationMessages} from './conversation-text.js';
 import {randomUUID} from 'node:crypto';
 import {redisTransport} from './chat-memory.js';
@@ -55,12 +56,12 @@ export function chatHistory(env,request,sid){
      const chats=JSON.parse(index),chat=chats.find(c=>c.id===id);
      if(!chat)return null;
      const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=includeIndex?0:Math.max(0,end-25);
-     return {chat,...(includeIndex?{chats}:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:'assistant',text:t.assistant}])};
+     return {chat,...(includeIndex?{chats}:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},{role:'assistant',text:t.assistant,...actionLogFields(t.actionLog)}])};
    },
    async append(id,requestId,message,response,financialRead,archiveQuestion,transferContext,reference){
      const user=archiveText(message,'user');
-     const assistant=response.draft||response.drafts?'Подготовлен учебный черновик.':response.receipt?'Квитанция учебной операции.':response.accounts?'Показаны сведения учебного банка.':financialRead?(archiveQuestion||'Показаны сведения учебного банка.'):archiveText(response.message,'assistant');
-     const turn={id:requestId||randomUUID(),user,assistant,...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
+     const assistant=response.error?archiveText(response.error,'assistant'):response.draft||response.drafts?'Подготовлен учебный черновик.':response.receipt?'Квитанция учебной операции.':response.accounts?'Показаны сведения учебного банка.':financialRead?(archiveQuestion||'Показаны сведения учебного банка.'):archiveText(response.message,'assistant');
+     const turn={id:requestId||randomUUID(),user,assistant,...actionLogFields(response.actionLog),...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
      return await command(['EVAL',appendPair,1,key,id,JSON.stringify(turn),user.slice(0,60)||'Новый чат',new Date().toISOString()])===1;
    }
  };

@@ -1,4 +1,5 @@
 import {installBalanceFloor,showFloorWarning} from './balance-floor.js';
+import {renderActionLog} from './action-log.js';
 import {markdown,installViews,installHistory} from './views.js';
 const log=document.querySelector('#log'),form=document.querySelector('form'),input=document.querySelector('#msg');
 const add=(parent,tag,value)=>{const e=document.createElement(tag);e.textContent=value;parent.append(e);return e};
@@ -13,7 +14,7 @@ function post(body){
  sessionRequest=result.catch(()=>{});
  return result;
 }
-async function sendRequest(body){const r=await fetch('/api/chat',{...(body.action==='chat'?{signal:AbortSignal.timeout(60000)}:{}),method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Сервис недоступен.'),{code:d.code,status:r.status});return d}
+async function sendRequest(body){const r=await fetch('/api/chat',{...(body.action==='chat'?{signal:AbortSignal.timeout(60000)}:{}),method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Object.assign(Error(d.error||'Сервис недоступен.'),{code:d.code,status:r.status,actionLog:d.actionLog,historySaved:d.historySaved});return d}
 const fields={accountName:'Название счёта',payeeName:'Получатель',balanceAfterMinor:'Остаток',transaction:'Операция',draftId:'Черновик',at:'Время',direction:'Направление',eventKey:'Номер события',id:'Номер',accountId:'Счёт',payeeId:'Код получателя',amountMinor:'Сумма',currency:'Валюта',status:'Статус',feeMinor:'Комиссия'};
 function show(parent,obj){for(const [k,v] of Object.entries(obj)){const row=add(parent,'div','');if(v&&typeof v==='object'){add(row,'strong',fields[k]||k);show(row,v)}else row.textContent=(fields[k]||k)+' · '+(k.endsWith('Minor')?new Intl.NumberFormat('ru-RU',{style:'currency',currency:obj.currency||'BYN'}).format(v/100):({pending:'На проверке',cancelled:'Отклонён',confirmed:'Подтверждён',incoming:'Поступление',outgoing:'Списание'}[v]||String(v)))}}
 function showReceipt(dialog,receipt,draft){
@@ -161,7 +162,7 @@ historyUI=installHistory({
    log.replaceChildren();input.value='';
    for(const message of messages){
      const row=add(log,'article','');row.className='archived';
-     if(message.role==='assistant')markdown(row,message.text);
+     if(message.role==='assistant'){markdown(row,message.text);renderActionLog(row,message.actionLog)}
      else {row.textContent=message.text;row.classList.add('mine')}
    }
    if(error)notifyError(error);
@@ -204,12 +205,12 @@ async function submitChat(message,selection,sourceChat){
  sending.add(chatId);updateComposer();if(!selection)input.value='';
  document.querySelector('#intro').hidden=true;
  add(log,'article',message).className='mine';
- const line=add(log,'article','Проверяю…');line.className='waiting';scroll();
+ const line=add(log,'article','Готовлю ответ…');line.className='waiting';scroll();
  const work=(async()=>{
    try{
      const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{})});
      if(line.isConnected){
-       markdown(line,d.message||'');line.className='answer';
+       markdown(line,d.message||'');line.className='answer';renderActionLog(line,d.actionLog);
        log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
        if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
        if(d.draft)card(d);else if(Array.isArray(d.drafts))d.drafts.forEach(draft=>card(draft));
@@ -224,7 +225,8 @@ async function submitChat(message,selection,sourceChat){
      }
      await historyUI.changed();
    }catch(error){
-     line.classList.remove('waiting');line.textContent=error.message;historyUI.failed(chatId,error.message);
+     line.classList.remove('waiting');line.textContent=error.message;renderActionLog(line,error.actionLog);
+     if(error.historySaved)await historyUI.changed();else historyUI.failed(chatId,error.message);
      if(!selection && line.isConnected && historyUI.id===chatId && !input.value)input.value=message;
    }finally{
      sending.delete(chatId);updateComposer();

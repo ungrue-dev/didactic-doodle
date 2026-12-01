@@ -1,3 +1,5 @@
+import {agentActions,readTool} from './agent-actions.js';
+import {actionLogFields} from './public/action-log.js';
 import {archiveText,conversationMessages} from './conversation-text.js';
 import {chatMemory,MemoryChanged,MemoryUnavailable} from './chat-memory.js';
 import {once} from 'node:events';
@@ -392,7 +394,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const repeatWrites=draftPosts;
  accountReadsBeforeDrop=2;
  const noFunds=await scoped(changing.id,'Если хватает, подготовь такой же перевод тому же получателю с того же счёта. Только черновик.');
- assert(!noFunds.draft);assert.equal(accountReadsBeforeDrop,0);
+ assert.deepEqual(noFunds.actionLog,['reference_found','terms_insufficient']);assert(!noFunds.draft);assert.equal(accountReadsBeforeDrop,0);
  assert.match(noFunds.message,/недостаточно средств/iu);assert.equal(draftPosts,repeatWrites);
  const beforeThreadDrafts=draftPosts;
  const setup=await scoped(firstThread.id,'переведи деньги');
@@ -415,7 +417,11 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const completed=await scoped(firstThread.id,threadPayee);
  assert.equal(completed.draft.status,'pending');assert.equal(completed.draft.amountMinor,10000);
  const saved=(await historyPost({action:'getChat',chatId:firstThread.id})).messages;
- assert.deepEqual(saved.at(-1),{role:'assistant',text:'Подготовлен учебный черновик.'});
+ const created=['terms_collected','terms_ready','draft_created','awaiting_confirmation'];
+ assert.deepEqual(completed.actionLog,created);
+ assert.deepEqual(saved.at(-1),{role:'assistant',text:'Подготовлен учебный черновик.',actionLog:created});
+ assert.deepEqual(balanceHistory.messages.at(-1).actionLog,['accounts_read']);
+ assert(saved.filter(m=>m.role==='user').every(m=>!Object.hasOwn(m,'actionLog')));
  assert(!JSON.stringify(saved).includes(completed.ticket));assert.equal(await balance(threadClient.cookie),threadClient.initial);
  const withoutBank=await post({action:'getChat',chatId:firstThread.id},archiveCookie);
  assert.deepEqual((await withoutBank.json()).messages,saved);
@@ -480,7 +486,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
  const lookedUp=await ask('Подготовь черновик на 42 USD с валютного счёта получателю p0.');
  assert.deepEqual([lookedUp.draft.amountMinor,lookedUp.draft.status],[4200,'pending']);
  const beforeMismatch=draftPosts;
- assert.deepEqual(await ask('Тест получателю p0 10 USD. Поправка: 42 USD.'),{message:'Какую сумму перевести — 10 или 42 USD?'});
+ assert.deepEqual(await ask('Тест получателю p0 10 USD. Поправка: 42 USD.'),{message:'Какую сумму перевести — 10 или 42 USD?',actionLog:['terms_incomplete']});
  for(const amount of ['десять USD','USD','10 либо 20 USD','примерно 10 USD','- 10 USD','0 USD','10 000 001 USD','42,001 USD']){
    assert.match((await ask('Тест '+amount+' получателю p0')).message,/точную сумму/);
  }
@@ -633,6 +639,17 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
 import {boundedJson,codec} from './guards.js';
 import {randomUUID} from 'node:crypto';
 import {readFile,access} from 'node:fs/promises';
+test('only verified bank outcomes and known event codes enter the action log',async()=>{
+ const actions=agentActions();
+ await readTool(actions,'transactions',{},async()=>({transactions:[]}));
+ await readTool(actions,'accounts',{},async()=>({accounts:[{id:'private-account'}]}));
+ await readTool(actions,'status',{draftId:'expected'},async()=>({id:'different',status:'confirmed'}));
+ await assert.rejects(()=>readTool(actions,'payees',{},async()=>{throw new Error('private-token')}));
+ assert.deepEqual(actions.events,['transactions_empty','accounts_unknown','status_unknown','payees_unknown']);
+ assert.deepEqual(actionLogFields([...actions.events,'private-token','constructor',{secret:'hidden'}]),{actionLog:actions.events});
+ assert.deepEqual(actionLogFields(undefined),{});
+});
+
 test('signed credentials enforce their own field list and purpose',()=>{
  const tokens=codec('test-only'),sid=randomUUID(),until=Date.now()+60000;
  for(const record of [{kind:'session',sid,until},{kind:'incoming',sid,until,key:randomUUID()},{kind:'draft',sid,until,key:randomUUID(),draftId:randomUUID()}]){
@@ -795,13 +812,14 @@ test('every fragment reaches the provider and only model-requested reviews can b
    if(response.headers.has('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];
    const data=await response.json();
    assert.equal(turns.at(-1),message);assert.equal(response.status,message==='сбой'?503:200,JSON.stringify(data));
-   if(message==='BYN'){assert.equal(data.code,'model_timeout');assert.equal(data.draft.amountMinor,600000);assert.equal(data.draft.status,'pending')}
+   if(message==='сбой')assert(!Object.hasOwn(data,'actionLog'));
+   if(message==='BYN'){assert.deepEqual(data.actionLog,['terms_collected','terms_ready','draft_created','awaiting_confirmation']);assert.equal(data.code,'model_timeout');assert.equal(data.draft.amountMinor,600000);assert.equal(data.draft.status,'pending')}
    else assert.equal(draftPosts,0);
  }
  const readsBefore=bankReads;
  for(const [message,status] of [['постоянный сбой формата',503],['повтори ответ',200]]){
    const r=await fetch(address+'/api/chat',{method:'POST',headers:{origin:address,cookie,'content-type':'application/json'},body:JSON.stringify({action:'chat',message})});
-   const data=await r.json();assert.equal(r.status,status);assert.equal(malformedCalls.get(message),2);
+   const data=await r.json();assert.equal(r.status,status);assert.equal(malformedCalls.get(message),2);assert(!Object.hasOwn(data,'actionLog'));
    assert(!JSON.stringify(data).includes('DSML'));
    if(status===503)assert.equal(data.code,'model_malformed');else assert.equal(data.message,'Ответ модели после восстановления.');
  }
@@ -862,6 +880,7 @@ test('a slow second completion can finish past 18s; the 30s deadline keeps the v
    assert.equal((await post('7к')).status,200);
    const answer=await post(correction);assert.equal(answer.status,expectedStatus);
    if(expectedStatus===503)assert.equal(answer.data.code,'model_timeout');else assert.equal(answer.data.message,'Получено');
+   assert.deepEqual(answer.data.actionLog,['terms_incomplete']);
    assert.equal(waits.get(correction),1);
    assert.equal((await post('проверка')).data.message,'Проверено');
  }
