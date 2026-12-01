@@ -16,16 +16,14 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     const {messages}=JSON.parse(options.body);
     const requested=messages?.findLast(m=>m.role==='user')?.content;
     if(requested?.startsWith('Подготовь перевод 25 BYN с основного счёта получателю ')){
-      const last=messages.at(-1),result=last.role==='tool' && JSON.parse(last.content);
-      const directory=Array.isArray(result)?result:result?.payees;
-      const call=(name,args,id)=>({id,type:'function',function:{name,arguments:JSON.stringify(args)}});
+      const {tool_choice}=JSON.parse(options.body);
       let message;
-      if(last.role==='user')message={tool_calls:[call('payees',{},'directory')]};
-      else if(directory){
-        const clauses=requested.split('; ');
-        message={tool_calls:clauses.map((clause,i)=>call('propose',{
-          accountId:i===0?'main':'reserve',payeeId:directory.find(row=>clause.endsWith(row.name)).id,currency:'BYN',amountMinor:i===0?2500:4000
-        },'item-'+i))};
+      if(messages.at(-1).role==='user'){
+        assert.equal(tool_choice?.function?.name,'proposeBatch');
+        const context=messages.find(m=>m.role==='system' && m.content.startsWith('{"requestedTool":"proposeBatch"'));
+        const {requestedRows}=JSON.parse(context.content);
+        assert.equal(requestedRows.length,2);
+        message={tool_calls:[{id:'review-batch',type:'function',function:{name:'proposeBatch',arguments:JSON.stringify({items:requestedRows})}}]};
       }else message={content:'Проверьте каждый черновик отдельно.'};
       return Response.json({choices:[{message}]});
     }
