@@ -44,40 +44,75 @@ function accountCarousel(group,accounts,rememberAccount,dayPickers) {
   const prev=arrow('Предыдущий счёт','accountPrev'),next=arrow('Следующий счёт','accountNext');
   if(accounts.length===1){prev.hidden=next.hidden=position.hidden=true;}
   const viewport=node(group,'div',undefined,'account-carousel-viewport');viewport.id='account-carousel-viewport';
+  const track=node(viewport,'div',undefined,'account-carousel-track');
   let active=-1;
+
+  function positionTrack(offset=0, animate=true){
+    track.classList.toggle('settling',animate);
+    const position=Math.max(0,Math.min(accounts.length-1,active-offset/(viewport.clientWidth||1)));
+    track.style.transform='translateX('+(-100*position)+'%)';
+  }
   function show(index){
     if(index<0 || index>=accounts.length || active===index)return;
-    const previous=active,old=viewport.children[previous],current=viewport.children[index];
+    const previous=active,old=track.children[previous],current=track.children[index];
     const restoreFocus=old?.contains(document.activeElement);
     active=index;
-    for(const card of viewport.children)card.hidden=card!==current;
+    for(const card of track.children)card.inert=card!==current;
+    positionTrack(0,previous!==-1);
     prev.setAttribute('aria-disabled',String(index===0));next.setAttribute('aria-disabled',String(index===accounts.length-1));
     position.textContent=(index+1)+' из '+accounts.length;
     status.textContent=accounts[index].name+' · '+accounts[index].currency+' · '+position.textContent;
     rememberAccount(accounts[index].id);
     if(restoreFocus)(current.querySelector('[role=slider],button') || current).focus({preventScroll:true});
-    if(previous!==-1 && !matchMedia('(prefers-reduced-motion: reduce)').matches){
-      current.animate([{transform:'translateX('+(index>previous?'4%':'-4%')+')',opacity:.74},{transform:'none',opacity:1}],{duration:210,easing:'ease-out'});
-    }
   }
   prev.onclick=()=>show(active-1);next.onclick=()=>show(active+1);
   controls.onkeydown=event=>{
     const target={ArrowLeft:active-1,ArrowRight:active+1,Home:0,End:accounts.length-1};
     if(Object.hasOwn(target,event.key)){event.preventDefault();show(target[event.key]);}
   };
+  // Horizontal wheel deltas are how macOS browsers deliver two-finger scrolling.
+  // Keep the momentum tail of a single gesture on the same account.
+  let wheelDistance=0,wheelCommitted=false,wheelTimer;
+  function endWheel(){
+    clearTimeout(wheelTimer);
+    wheelDistance=0;
+    wheelCommitted=false;
+    positionTrack();
+  }
+  viewport.addEventListener('wheel',event=>{
+    if(accounts.length<2 || event.ctrlKey || event.metaKey || gesture ||
+       Math.abs(event.deltaX)<=Math.abs(event.deltaY)*1.2)return;
+    const unit=event.deltaMode===1?16:event.deltaMode===2?viewport.clientWidth:1;
+    if(event.cancelable)event.preventDefault();
+    clearTimeout(wheelTimer);
+    wheelTimer=setTimeout(endWheel,180);
+    if(wheelCommitted)return;
+    wheelDistance+=event.deltaX*unit;
+    positionTrack(-wheelDistance,false);
+    if(Math.abs(wheelDistance)>=48){
+      wheelCommitted=true;
+      show(active+Math.sign(wheelDistance));
+    }
+  },{passive:false});
+
   let gesture;
   function reset(){
+    if(gesture)positionTrack();
     gesture=null;
     document.removeEventListener('pointerdown',additionalPointer,true);
   }
   function additionalPointer(event){if(event.pointerType!=='mouse' && !event.isPrimary)reset();}
   viewport.addEventListener('pointerdown',event=>{
     if(event.pointerType==='mouse' || !event.isPrimary || event.target.closest('button,a'))return;
+    endWheel();
     gesture={id:event.pointerId,x:event.clientX,y:event.clientY,stage:event.target.closest('.cashflow-stage'),moved:false};
     document.addEventListener('pointerdown',additionalPointer,true);
   });
   viewport.addEventListener('pointermove',event=>{
-    if(gesture?.id===event.pointerId && Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)>10)gesture.moved=true;
+    if(gesture?.id!==event.pointerId)return;
+    const dx=event.clientX-gesture.x,dy=event.clientY-gesture.y;
+    if(Math.hypot(dx,dy)>10)gesture.moved=true;
+    if(gesture.moved)positionTrack(Math.abs(dx)>Math.abs(dy)*1.4?dx:0,false);
   });
   viewport.addEventListener('pointercancel',reset);
   viewport.addEventListener('pointerup',event=>{
@@ -86,9 +121,9 @@ function accountCarousel(group,accounts,rememberAccount,dayPickers) {
     const dx=event.clientX-x,dy=event.clientY-y;
     reset();
     if(Math.abs(dx)>=42 && Math.abs(dx)>Math.abs(dy)*1.4)show(active+(dx<0?1:-1));
-    else if(stage && !moved && Math.hypot(dx,dy)<=10)dayPickers.get(viewport.children[active])?.(event.clientX);
+    else if(stage && !moved && Math.hypot(dx,dy)<=10)dayPickers.get(track.children[active])?.(event.clientX);
   });
-  return {viewport,show};
+  return {track,show};
 }
 
 export function installDashboard(post) {
@@ -109,8 +144,8 @@ export function installDashboard(post) {
     let selectedChart=null;
     for(const account of accounts){
       const series=accountSeries(flow,account);
-      const hero=node(carousel.viewport,'article',undefined,'overview-hero account-forecast');
-      hero.dataset.accountId=account.id;hero.hidden=true;
+      const hero=node(carousel.track,'article',undefined,'overview-hero account-forecast');
+      hero.dataset.accountId=account.id;hero.inert=true;
       hero.setAttribute('aria-roledescription','слайд');
       const head=node(hero,'div',undefined,'dashboard-head cashflow-head');
       const name=node(head,'h2',account.name);name.id='forecast-'+account.id;

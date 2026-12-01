@@ -365,7 +365,12 @@ header nav svg{display:none}
 .account-carousel-controls [data-account-prev]::before {transform:translateX(1px) rotate(-135deg)}
 .account-carousel-controls button[aria-disabled=true] {opacity:.45;cursor:default}
 .account-carousel-controls button[aria-disabled=false]:hover {background:#e5eee7}
-.account-carousel-viewport {min-width:0;overflow:hidden;border-radius:18px;touch-action:pan-y pinch-zoom}
+.account-carousel-viewport {min-width:0;overflow:clip;border-radius:18px;touch-action:pan-y pinch-zoom;overscroll-behavior-x:contain}
+.account-carousel-track {display:flex;align-items:flex-start;width:100%}
+.account-carousel-track > article {flex:0 0 100%;box-sizing:border-box}
+@media (prefers-reduced-motion:no-preference){
+  .account-carousel-track.settling {transition:transform 320ms cubic-bezier(.22,.74,.2,1)}
+}
 .carousel-announcement {position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 #dashboard .account-forecast {min-width:0;padding:16px 16px 12px;scroll-margin-block:12px}

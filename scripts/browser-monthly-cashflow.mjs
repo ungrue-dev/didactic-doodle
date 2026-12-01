@@ -4,7 +4,7 @@ const compact=text=>text.replace(/\s/gu,'')
 const format=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2})
 const money=minor=>compact(format.format(minor/100))
 const cards='#dashboard .account-forecast'
-const active=cards+':not([hidden])'
+const active=cards+':not([inert])'
 const previousButton='[data-account-prev]',nextButton='[data-account-next]'
 const element=selector=>'document.querySelector('+JSON.stringify(selector)+')'
 
@@ -31,9 +31,9 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
       const button=await evaluate(element(selector)+'.getAttribute("aria-disabled")')
       assert.equal(button==='true',disabled)
     }
-    const hidden=await evaluate(`[...document.querySelectorAll('${cards}[hidden]')].map(card=>[
-      card.getBoundingClientRect().width,card.querySelector('[role=slider]').getClientRects().length])`)
-    assert.deepEqual(hidden,ids.filter((_,i)=>i!==index).map(()=>[0,0]))
+    await waitFor(`Math.abs(document.querySelector('${active}').getBoundingClientRect().left -
+      document.querySelector('.account-carousel-viewport').getBoundingClientRect().left)<1`)
+    assert.equal(await evaluate(`document.querySelectorAll('${cards}[inert]').length`),ids.length-1)
   }
   async function swipe(dx,dy,returnToStart=false){
     const point=await evaluate(`(()=>{const stage=document.querySelector('${active} .cashflow-plot');stage.scrollIntoView({block:'center',behavior:'instant'});
@@ -88,6 +88,19 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     await showing(index)
   }
   await checkGeometry()
+  if(kind==='desktop'){
+    const point=await evaluate(`(()=>{const v=document.querySelector('.account-carousel-viewport');
+      v.scrollIntoView({block:'center',behavior:'instant'});const r=v.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+70}})()`)
+    const wheel=deltaX=>command('Input.dispatchMouseEvent',{type:'mouseWheel',...point,deltaX,deltaY:0})
+    await wheel(24)
+    await waitFor(`document.querySelector('.account-carousel-track').getBoundingClientRect().left <
+      document.querySelector('.account-carousel-viewport').getBoundingClientRect().left-10`)
+    await wheel(46)
+    await wheel(80) // Momentum within this gesture must not advance a second account.
+    await showing(1)
+    await wheel(-85)
+    await showing(0)
+  }
   await captureAtTop('account-forecasts')
   if(kind==='mobile'){
     try{
