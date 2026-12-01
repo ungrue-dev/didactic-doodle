@@ -1,0 +1,394 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="1874" viewBox="0 0 390 1874">
+  <title>VADAROD · Обзор / Mobile</title>
+  <defs>
+    <clipPath id="clip11">
+      <rect x="12" y="57" width="366" height="38" rx="0" />
+    </clipPath>
+    <clipPath id="clip167">
+      <rect x="33" y="1245.53" width="324" height="463.92" rx="0" />
+    </clipPath>
+    <clipPath id="clip194">
+      <rect x="43" y="1734.45" width="258.78" height="46.8" rx="0" />
+    </clipPath>
+  </defs>
+  <rect x="0" y="0" width="390" height="1874" fill="#f5f7f6" />
+  <g id="VADAROD-Обзор-Mobile-1">
+    <rect x="0" y="0" width="390" height="1874" rx="0" fill="#F5F7F6" fill-opacity="1" />
+    <g id="header-2">
+      <rect x="0" y="0" width="390" height="101" rx="0" fill="#ffffff" fill-opacity="1" />
+      <line x1="0" y1="100.5" x2="390" y2="100.5" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+      <g id="drawer-open-3">
+        <text id="История-4" x="18" y="34.25" fill="#51525c" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="57.06" lengthAdjust="spacingAndGlyphs">История</text>
+      </g>
+      <g id="header-brand-5">
+        <g id="strong-6">
+          <text id="VADAROD-7" x="89.06" y="28.5" fill="#12131d" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="20" font-weight="650" textLength="92.88" lengthAdjust="spacingAndGlyphs">VADAROD</text>
+        </g>
+        <g id="span-8">
+          <text id="Прототип-модуля-СберБизнес-9" x="89.06" y="44.5" fill="#585964" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="10" font-weight="400" textLength="146.03" lengthAdjust="spacingAndGlyphs">Прототип модуля СберБизнес</text>
+        </g>
+      </g>
+      <g id="Разделы-10">
+        <g clip-path="url(#clip11)">
+          <g id="button-12">
+            <rect x="12" y="57" width="53.34" height="38" rx="7" fill="#e4efe6" fill-opacity="1" />
+            <text id="Обзор-13" x="20" y="79.5" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="600" textLength="37.34" lengthAdjust="spacingAndGlyphs">Обзор</text>
+          </g>
+          <g id="button-14">
+            <text id="Помощник-15" x="76.34" y="79.5" fill="#51525c" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="61.36" lengthAdjust="spacingAndGlyphs">Помощник</text>
+          </g>
+          <g id="button-16">
+            <text id="Чаты-17" x="156.7" y="79.5" fill="#51525c" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="28.33" lengthAdjust="spacingAndGlyphs">Чаты</text>
+          </g>
+          <g id="button-18">
+            <text id="На-подтверждении-19" x="204.03" y="79.5" fill="#51525c" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="109.83" lengthAdjust="spacingAndGlyphs">На подтверждении</text>
+          </g>
+          <g id="button-20">
+            <text id="Обещания-21" x="332.86" y="79.5" fill="#51525c" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="59.81" lengthAdjust="spacingAndGlyphs">Обещания</text>
+          </g>
+        </g>
+      </g>
+      <g id="incoming-22">
+        <rect x="247.75" y="15.0" width="129.75" height="30.0" rx="7.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+        <text id="Демо-поступление-23" x="257.25" y="33.5" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="110.75" lengthAdjust="spacingAndGlyphs">Демо-поступление</text>
+      </g>
+    </g>
+    <g id="main-24">
+      <g id="overview-25">
+        <g id="overview-title-26">
+          <text id="Обзор-финансов-27" x="14" y="136" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="25" font-weight="650" textLength="186.73" lengthAdjust="spacingAndGlyphs">Обзор финансов</text>
+        </g>
+        <g id="business-caption-28">
+          <text id="ИП-Демо-6201-29" x="14" y="156.25" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="97.77" lengthAdjust="spacingAndGlyphs">ИП Демо-6201</text>
+        </g>
+        <g id="dashboard-30">
+          <g id="overview-hero-31">
+            <rect x="14" y="180.94" width="362" height="221.97" rx="18" fill="#123a36" fill-opacity="1" />
+            <g id="dashboard-head-32">
+              <g id="h2-33">
+                <text id="Прогноз-остатка-34" x="28" y="212.11" fill="#ffffff" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="17" font-weight="600" textLength="131.45" lengthAdjust="spacingAndGlyphs">Прогноз остатка</text>
+              </g>
+              <g id="small-35">
+                <rect x="291.53" y="195.44" width="69.97" height="24.05" rx="11.5" fill="none" stroke="#507365" stroke-width="1" />
+                <text id="До-31-дек-36" x="300.03" y="210.94" fill="#d5e6db" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="11" font-weight="500" textLength="52.97" lengthAdjust="spacingAndGlyphs">До 31 дек.</text>
+              </g>
+            </g>
+            <g id="projection-37">
+              <g id="div-38">
+                <g id="large-value-39">
+                  <text id="9-757-59-40" x="28" y="263.98" fill="#ffffff" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="30" font-weight="530" textLength="123.94" lengthAdjust="spacingAndGlyphs">9 757,59</text>
+                  <g id="small-41">
+                    <text id="BYN-42" x="151.94" y="263.98" fill="#ffffff" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="11.7" font-weight="500" textLength="27.03" lengthAdjust="spacingAndGlyphs"> BYN</text>
+                  </g>
+                </g>
+                <g id="p-43">
+                  <text id="После-обещанных-44" x="28" y="284.48" fill="#dfede4" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="107.97" lengthAdjust="spacingAndGlyphs">После обещанных </text>
+                  <text id="поступлений-и-налогов-по-45" x="28" y="303.08" fill="#dfede4" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="155.09" lengthAdjust="spacingAndGlyphs">поступлений и налогов по </text>
+                  <text id="сроку-46" x="28" y="321.67" fill="#dfede4" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="33.8" lengthAdjust="spacingAndGlyphs">сроку</text>
+                </g>
+              </g>
+              <g id="projection-chart-47">
+                <svg viewBox="0 0 300 82" preserveAspectRatio="none" role="img" aria-label="Остаток от 8 775,23 до 9 757,59 BYN" fill="rgb(0, 0, 0)" fill-opacity="1" stroke="none" stroke-width="1px" stroke-opacity="1" stroke-linecap="butt" stroke-linejoin="miter" opacity="1" color="rgb(255, 255, 255)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="218.39" y="243.88" width="143.61" height="61" id="Остаток-от-8-775-23-до-9-757-59-BYN-48">
+                  <path d="M6 16H294" stroke="rgb(80, 115, 102)" stroke-dasharray="2 4" fill="rgb(0, 0, 0)" fill-opacity="1" stroke-width="1px" stroke-opacity="1" stroke-linecap="butt" stroke-linejoin="miter" opacity="1" color="rgb(255, 255, 255)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                  <path d="M6 44H294" stroke="rgb(80, 115, 102)" stroke-dasharray="2 4" fill="rgb(0, 0, 0)" fill-opacity="1" stroke-width="1px" stroke-opacity="1" stroke-linecap="butt" stroke-linejoin="miter" opacity="1" color="rgb(255, 255, 255)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                  <path d="M6 72H294" stroke="rgb(80, 115, 102)" stroke-dasharray="2 4" fill="rgb(0, 0, 0)" fill-opacity="1" stroke-width="1px" stroke-opacity="1" stroke-linecap="butt" stroke-linejoin="miter" opacity="1" color="rgb(255, 255, 255)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                  <path d="M8 18.04058994075381 H27.733333333333334 V14.434043652172306 H158.86666666666667 V12 H293 V78 H8 Z" fill="rgb(211, 250, 135)" opacity="0.08" fill-opacity="1" stroke="none" stroke-width="1px" stroke-opacity="1" stroke-linecap="butt" stroke-linejoin="miter" color="rgb(255, 255, 255)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                  <path d="M8 18.04058994075381 H27.733333333333334 V14.434043652172306 H158.86666666666667 V12 H293" fill="none" stroke="rgb(211, 250, 135)" stroke-width="2.8px" fill-opacity="1" stroke-opacity="1" stroke-linecap="butt" stroke-linejoin="miter" opacity="1" color="rgb(255, 255, 255)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                  <circle cx="293" cy="12" r="3.5" fill="rgb(211, 250, 135)" fill-opacity="1" stroke="none" stroke-width="1px" stroke-opacity="1" stroke-linecap="butt" stroke-linejoin="miter" opacity="1" color="rgb(255, 255, 255)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                </svg>
+                <g id="axis-49">
+                  <g id="span-50">
+                    <text id="1-дек-51" x="218.39" y="315.88" fill="#c0d8c8" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="10" font-weight="400" textLength="25.74" lengthAdjust="spacingAndGlyphs">1 дек.</text>
+                  </g>
+                  <g id="span-52">
+                    <text id="31-дек-53" x="330.28" y="315.88" fill="#c0d8c8" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="10" font-weight="400" textLength="31.72" lengthAdjust="spacingAndGlyphs">31 дек.</text>
+                  </g>
+                </g>
+              </g>
+            </g>
+            <g id="projection-note-54">
+              <line x1="28" y1="341.77" x2="362" y2="341.77" stroke="#557467" stroke-opacity="1" stroke-width="1" />
+              <g id="span-55">
+                <text id="Налог-ИП-к-уплате-до-31-дек-0-BYN-56" x="28" y="366.27" fill="#d8e6db" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="210.58" lengthAdjust="spacingAndGlyphs">Налог ИП к уплате до 31 дек. · 0 BYN</text>
+              </g>
+              <g id="small-57">
+                <text id="При-исполнении-обещаний-и-без-других-операций-58" x="28" y="383.86" fill="#cadbd0" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="11" font-weight="400" textLength="271.56" lengthAdjust="spacingAndGlyphs">При исполнении обещаний и без других операций.</text>
+              </g>
+            </g>
+          </g>
+          <g id="summary-metrics-59">
+            <g id="div-60">
+              <rect x="14.5" y="416.41" width="174.5" height="76.94" rx="13.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+              <g id="small-61">
+                <text id="Баланс-счетов-62" x="26" y="444.91" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="83.73" lengthAdjust="spacingAndGlyphs">Баланс счетов</text>
+              </g>
+              <g id="strong-63">
+                <text id="8-775-23-64" x="26" y="476.7" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="21" font-weight="530" textLength="86.77" lengthAdjust="spacingAndGlyphs">8 775,23</text>
+                <g id="small-65">
+                  <text id="BYN-66" x="112.77" y="476.7" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="8.19" font-weight="500" textLength="18.9" lengthAdjust="spacingAndGlyphs"> BYN</text>
+                </g>
+              </g>
+            </g>
+            <g id="div-67">
+              <rect x="201.0" y="416.41" width="174.5" height="76.94" rx="13.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+              <g id="small-68">
+                <text id="Обещано-к-поступлению-69" x="212.5" y="444.91" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="142.98" lengthAdjust="spacingAndGlyphs">Обещано к поступлению</text>
+              </g>
+              <g id="strong-70">
+                <text id="982-36-71" x="212.5" y="476.7" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="21" font-weight="530" textLength="69.38" lengthAdjust="spacingAndGlyphs">982,36</text>
+                <g id="small-72">
+                  <text id="BYN-73" x="281.88" y="476.7" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="8.19" font-weight="500" textLength="18.9" lengthAdjust="spacingAndGlyphs"> BYN</text>
+                </g>
+              </g>
+            </g>
+          </g>
+          <g id="Валюта-расчёта-74">
+            <g id="button-75">
+              <rect x="14.5" y="507.34" width="43.02" height="29.59" rx="7.5" fill="#e4efe6" fill-opacity="1" stroke="#a9c5b0" stroke-width="1" />
+              <text id="BYN-76" x="24" y="525.84" fill="#235a43" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="24.02" lengthAdjust="spacingAndGlyphs">BYN</text>
+            </g>
+            <g id="button-77">
+              <rect x="64.52" y="507.34" width="44.19" height="29.59" rx="7.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+              <text id="USD-78" x="74.02" y="525.84" fill="#235a43" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="25.18" lengthAdjust="spacingAndGlyphs">USD</text>
+            </g>
+          </g>
+          <g id="ledger-preview-79">
+            <rect x="14.5" y="550.94" width="361.0" height="287.53" rx="13.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+            <g id="dashboard-head-80">
+              <g id="h2-81">
+                <text id="Последние-операции-82" x="29" y="585.56" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="17" font-weight="600" textLength="167.91" lengthAdjust="spacingAndGlyphs">Последние операции</text>
+              </g>
+              <g id="button-83">
+                <rect x="260.84" y="565.94" width="99.66" height="29.59" rx="7.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                <text id="Все-операции-84" x="270.34" y="584.44" fill="#235a43" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="80.66" lengthAdjust="spacingAndGlyphs">Все операции</text>
+              </g>
+            </g>
+            <g id="ledger-row-85">
+              <line x1="29" y1="596.53" x2="361" y2="596.53" stroke="#e8eee9" stroke-opacity="1" stroke-width="1" />
+              <g id="ledger-avatar-86">
+                <rect x="29" y="610.02" width="33" height="33" rx="10" fill="#e4f0e5" fill-opacity="1" />
+                <svg viewBox="0 0 24 24" fill="none" fill-opacity="1" stroke="rgb(53, 116, 83)" stroke-width="1.6px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(53, 116, 83)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="37" y="618.02" width="17" height="17" id="svg-87">
+                  <path d="M18 5 5 18m0-9v9h9" fill="none" fill-opacity="1" stroke="rgb(53, 116, 83)" stroke-width="1.6px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(53, 116, 83)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                </svg>
+              </g>
+              <g id="div-88">
+                <g id="strong-89">
+                  <text id="Типография-Демо-307-90" x="73" y="622.03" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="610" textLength="157.36" lengthAdjust="spacingAndGlyphs">Типография «Демо-307»</text>
+                </g>
+                <g id="small-91">
+                  <text id="1-дек-92" x="73" y="639.22" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="30.88" lengthAdjust="spacingAndGlyphs">1 дек.</text>
+                </g>
+              </g>
+              <g id="credit-93">
+                <text id="14-46-BYN-94" x="283.72" y="630.42" fill="#197044" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="610" textLength="77.28" lengthAdjust="spacingAndGlyphs">+14,46 BYN</text>
+              </g>
+            </g>
+            <g id="ledger-row-95">
+              <line x1="29" y1="656.52" x2="361" y2="656.52" stroke="#e8eee9" stroke-opacity="1" stroke-width="1" />
+              <g id="ledger-avatar-96">
+                <rect x="29" y="670" width="33" height="33" rx="10" fill="#e4f0e5" fill-opacity="1" />
+                <svg viewBox="0 0 24 24" fill="none" fill-opacity="1" stroke="rgb(53, 116, 83)" stroke-width="1.6px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(53, 116, 83)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="37" y="678" width="17" height="17" id="svg-97">
+                  <path d="M5 18 18 5m-9 0h9v9" fill="none" fill-opacity="1" stroke="rgb(53, 116, 83)" stroke-width="1.6px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(53, 116, 83)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                </svg>
+              </g>
+              <g id="div-98">
+                <g id="strong-99">
+                  <text id="Мастерская-Демо-985-100" x="73" y="682.02" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="610" textLength="158.91" lengthAdjust="spacingAndGlyphs">Мастерская «Демо-985»</text>
+                </g>
+                <g id="small-101">
+                  <text id="1-дек-102" x="73" y="699.2" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="30.88" lengthAdjust="spacingAndGlyphs">1 дек.</text>
+                </g>
+              </g>
+              <g id="debit-103">
+                <text id="6-000-BYN-104" x="284.2" y="690.41" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="610" textLength="76.8" lengthAdjust="spacingAndGlyphs">−6 000 BYN</text>
+              </g>
+            </g>
+            <g id="ledger-row-105">
+              <line x1="29" y1="716.5" x2="361" y2="716.5" stroke="#e8eee9" stroke-opacity="1" stroke-width="1" />
+              <g id="ledger-avatar-106">
+                <rect x="29" y="729.98" width="33" height="33" rx="10" fill="#e4f0e5" fill-opacity="1" />
+                <svg viewBox="0 0 24 24" fill="none" fill-opacity="1" stroke="rgb(53, 116, 83)" stroke-width="1.6px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(53, 116, 83)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="37" y="737.98" width="17" height="17" id="svg-107">
+                  <path d="M5 18 18 5m-9 0h9v9" fill="none" fill-opacity="1" stroke="rgb(53, 116, 83)" stroke-width="1.6px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(53, 116, 83)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                </svg>
+              </g>
+              <g id="div-108">
+                <g id="strong-109">
+                  <text id="Мастерская-Демо-985-110" x="73" y="742" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="610" textLength="158.91" lengthAdjust="spacingAndGlyphs">Мастерская «Демо-985»</text>
+                </g>
+                <g id="small-111">
+                  <text id="27-нояб-112" x="73" y="759.19" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="46.42" lengthAdjust="spacingAndGlyphs">27 нояб.</text>
+                </g>
+              </g>
+              <g id="debit-113">
+                <text id="955-13-BYN-114" x="274.97" y="750.39" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="610" textLength="86.03" lengthAdjust="spacingAndGlyphs">−955,13 BYN</text>
+              </g>
+            </g>
+            <g id="ledger-row-115">
+              <line x1="29" y1="776.48" x2="361" y2="776.48" stroke="#e8eee9" stroke-opacity="1" stroke-width="1" />
+              <g id="ledger-avatar-116">
+                <rect x="29" y="789.97" width="33" height="33" rx="10" fill="#e4f0e5" fill-opacity="1" />
+                <svg viewBox="0 0 24 24" fill="none" fill-opacity="1" stroke="rgb(53, 116, 83)" stroke-width="1.6px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(53, 116, 83)" stop-color="rgb(0, 0, 0)" stop-opacity="1" x="37" y="797.97" width="17" height="17" id="svg-117">
+                  <path d="M5 18 18 5m-9 0h9v9" fill="none" fill-opacity="1" stroke="rgb(53, 116, 83)" stroke-width="1.6px" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round" opacity="1" color="rgb(53, 116, 83)" stop-color="rgb(0, 0, 0)" stop-opacity="1" />
+                </svg>
+              </g>
+              <g id="div-118">
+                <g id="strong-119">
+                  <text id="Артель-Шпуля-120" x="73" y="801.98" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="610" textLength="105.25" lengthAdjust="spacingAndGlyphs">Артель «Шпуля»</text>
+                </g>
+                <g id="small-121">
+                  <text id="26-нояб-122" x="73" y="819.17" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="47.84" lengthAdjust="spacingAndGlyphs">26 нояб.</text>
+                </g>
+              </g>
+              <g id="debit-123">
+                <text id="440-36-BYN-124" x="274.97" y="810.38" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="610" textLength="86.03" lengthAdjust="spacingAndGlyphs">−440,36 BYN</text>
+              </g>
+            </g>
+          </g>
+          <g id="tax-panel-125">
+            <rect x="14.5" y="852.47" width="361.0" height="277.88" rx="13.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+            <g id="h2-126">
+              <text id="Налоги-ИП-в-Беларуси-127" x="33" y="887.97" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="18" font-weight="700" textLength="190.86" lengthAdjust="spacingAndGlyphs">Налоги ИП в Беларуси</text>
+            </g>
+            <g id="p-128">
+              <text id="Подоходный-налог-4-квартал-2026-129" x="33" y="917.86" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="400" textLength="223.41" lengthAdjust="spacingAndGlyphs">Подоходный налог · 4 квартал 2026</text>
+            </g>
+            <g id="dl-130">
+              <g id="div-131">
+                <g id="dt-132">
+                  <text id="Платёж-за-квартал-133" x="33" y="949" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="108.53" lengthAdjust="spacingAndGlyphs">Платёж за квартал</text>
+                </g>
+                <g id="dd-134">
+                  <text id="1-350-00-BYN-135" x="33" y="969.59" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="600" textLength="90.81" lengthAdjust="spacingAndGlyphs">1 350,00 BYN</text>
+                </g>
+              </g>
+              <g id="div-136">
+                <g id="dt-137">
+                  <text id="Срок-уплаты-138" x="200" y="949" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="72.89" lengthAdjust="spacingAndGlyphs">Срок уплаты</text>
+                </g>
+                <g id="dd-139">
+                  <text id="2027-01-22-140" x="200" y="969.59" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="600" textLength="75.39" lengthAdjust="spacingAndGlyphs">2027-01-22</text>
+                </g>
+              </g>
+              <g id="div-141">
+                <g id="dt-142">
+                  <text id="Срок-декларации-143" x="33" y="999.28" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="101.11" lengthAdjust="spacingAndGlyphs">Срок декларации</text>
+                </g>
+                <g id="dd-144">
+                  <text id="2027-01-20-145" x="33" y="1019.88" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="600" textLength="76.58" lengthAdjust="spacingAndGlyphs">2027-01-20</text>
+                </g>
+              </g>
+              <g id="div-146">
+                <g id="dt-147">
+                  <text id="Налоговый-резерв-148" x="200" y="999.28" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="107.7" lengthAdjust="spacingAndGlyphs">Налоговый резерв</text>
+                </g>
+                <g id="dd-149">
+                  <text id="1-350-00-BYN-150" x="200" y="1019.88" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="600" textLength="90.81" lengthAdjust="spacingAndGlyphs">1 350,00 BYN</text>
+                </g>
+              </g>
+            </g>
+            <g id="details-151">
+              <line x1="33" y1="1039.06" x2="357" y2="1039.06" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+              <g id="summary-152">
+                <svg viewBox="0 0 8 8" x="33" y="1053.6299999999999" width="8" height="8" id="Раскрыть-153">
+                  <path d="M1 0L7 4L1 8Z" fill="#172f29" />
+                </svg>
+                <text id="Расчёт-и-источники-154" x="46.77" y="1061.56" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="400" textLength="122.76" lengthAdjust="spacingAndGlyphs">Расчёт и источники</text>
+              </g>
+            </g>
+            <g id="button-155">
+              <rect x="33.5" y="1076.2" width="201.16" height="37.14" rx="7.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+              <text id="Изменить-налоговые-данные-156" x="44" y="1098.7" fill="#18553d" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="400" textLength="180.16" lengthAdjust="spacingAndGlyphs">Изменить налоговые данные</text>
+            </g>
+          </g>
+        </g>
+      </g>
+      <g id="Помощник-VADAROD-157">
+        <rect x="14.5" y="1145.34" width="361.0" height="714.0" rx="16.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+        <g id="assistant-title-158">
+          <line x1="33" y1="1211.34" x2="357" y2="1211.34" stroke="#dce5df" stroke-opacity="1" stroke-width="1" />
+          <g id="Знак-помощника-159">
+            <rect x="33" y="1163.84" width="33" height="33" rx="10" fill="#123a36" fill-opacity="1" />
+            <text id="Звезда-160" x="40" y="1188.54" fill="#d3fa87" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="23" font-weight="600" textLength="20" lengthAdjust="spacingAndGlyphs">✧</text>
+          </g>
+          <text id="Помощник-VADAROD-161" x="76" y="1185.39" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="18" font-weight="700" textLength="179.95" lengthAdjust="spacingAndGlyphs">Помощник VADAROD</text>
+        </g>
+        <g id="balance-floor-162">
+          <g id="summary-163">
+            <svg viewBox="0 0 8 8" x="33" y="1224.685" width="8" height="8" id="Раскрыть-164">
+              <path d="M1 0L7 4L1 8Z" fill="#172f29" />
+            </svg>
+            <text id="Порог-остатка-165" x="47.83" y="1232.84" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="97.19" lengthAdjust="spacingAndGlyphs">Порог остатка</text>
+          </g>
+        </g>
+        <g id="intro-166">
+          <g clip-path="url(#clip167)">
+            <g id="intro-title-168">
+              <text id="Чем-помочь-169" x="33" y="1280.53" fill="#172f29" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="18" font-weight="700" textLength="107.44" lengthAdjust="spacingAndGlyphs">Чем помочь?</text>
+            </g>
+            <g id="p-170">
+              <text id="Выберите-вопрос-или-напишите-свой-171" x="33" y="1306.42" fill="#587068" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="255.73" lengthAdjust="spacingAndGlyphs">Выберите вопрос или напишите свой.</text>
+            </g>
+            <g id="Примеры-запросов-172">
+              <g id="button-173">
+                <rect x="33.5" y="1323.61" width="323.0" height="43.0" rx="8.5" fill="#fafcfb" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                <text id="Показать-баланс-174" x="42" y="1350.02" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="113.11" lengthAdjust="spacingAndGlyphs">Показать баланс</text>
+              </g>
+              <g id="button-175">
+                <rect x="33.5" y="1371.61" width="323.0" height="43.0" rx="8.5" fill="#fafcfb" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                <text id="Покажи-последние-операции-176" x="42" y="1398.02" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="197.7" lengthAdjust="spacingAndGlyphs">Покажи последние операции</text>
+              </g>
+              <g id="button-177">
+                <rect x="33.5" y="1419.61" width="323.0" height="43.0" rx="8.5" fill="#fafcfb" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                <text id="Найди-получателя-по-названию-178" x="42" y="1446.02" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="212.97" lengthAdjust="spacingAndGlyphs">Найди получателя по названию</text>
+              </g>
+              <g id="button-179">
+                <rect x="33.5" y="1467.61" width="323.0" height="49.38" rx="8.5" fill="#fafcfb" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                <text id="Подготовь-перевод-для-моего-180" x="42" y="1488.11" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="203.48" lengthAdjust="spacingAndGlyphs">Подготовь перевод для моего</text>
+                <text id="подтверждения-181" x="42" y="1506.3" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="105.53" lengthAdjust="spacingAndGlyphs">подтверждения</text>
+              </g>
+              <g id="button-182">
+                <rect x="33.5" y="1521.98" width="323.0" height="43.0" rx="8.5" fill="#fafcfb" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                <text id="Подготовить-два-отдельных-платежа-183" x="42" y="1548.39" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="247.8" lengthAdjust="spacingAndGlyphs">Подготовить два отдельных платежа</text>
+              </g>
+              <g id="button-184">
+                <rect x="33.5" y="1569.98" width="323.0" height="43.0" rx="8.5" fill="#fafcfb" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                <text id="Когда-остаток-упадёт-ниже-1-000-BYN-185" x="42" y="1596.39" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="263.13" lengthAdjust="spacingAndGlyphs">Когда остаток упадёт ниже 1 000 BYN?</text>
+              </g>
+              <g id="button-186">
+                <rect x="33.5" y="1617.98" width="323.0" height="43.0" rx="8.5" fill="#fafcfb" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                <text id="Какие-поступления-мне-обещали-187" x="42" y="1644.39" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="230.33" lengthAdjust="spacingAndGlyphs">Какие поступления мне обещали?</text>
+              </g>
+              <g id="button-188">
+                <rect x="33.5" y="1665.98" width="323.0" height="43.0" rx="8.5" fill="#fafcfb" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+                <text id="Дай-прогноз-остатка-на-неделю-и-месяц-189" x="42" y="1692.39" fill="#145a42" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="271.2" lengthAdjust="spacingAndGlyphs">Дай прогноз остатка на неделю и месяц</text>
+              </g>
+            </g>
+          </g>
+        </g>
+        <g id="footer-190">
+          <rect x="33" y="1709.45" width="324" height="131.39" rx="0" fill="#ffffff" fill-opacity="1" />
+          <g id="form-191">
+            <rect x="33.5" y="1724.95" width="323.0" height="65.8" rx="11.5" fill="#ffffff" fill-opacity="1" stroke="#dce5df" stroke-width="1" />
+            <g id="div-192">
+              <g id="msg-193">
+                <rect x="43" y="1734.45" width="258.78" height="46.8" rx="0" fill="#ffffff" fill-opacity="1" />
+                <g clip-path="url(#clip194)">
+                  <text id="Спросите-о-демосчёте-195" x="51" y="1755.88" fill="#60736c" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="14" font-weight="400" textLength="147" lengthAdjust="spacingAndGlyphs">Спросите о демосчёте…</text>
+                </g>
+              </g>
+              <g id="Отправить-196">
+                <rect x="302.28" y="1734.95" width="44.22" height="45.8" rx="13.5" fill="#187653" fill-opacity="1" stroke="#c9bdc2" stroke-width="1" />
+                <text id="-197" x="318.78" y="1762.45" fill="#ffffff" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="16" font-weight="400" textLength="11.22" lengthAdjust="spacingAndGlyphs">↑</text>
+              </g>
+            </g>
+          </g>
+          <g id="small-198">
+            <text id="Только-вымышленные-данные-Перевод-подтверждаете-199" x="34.94" y="1808.25" fill="#756770" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="320.11" lengthAdjust="spacingAndGlyphs">Только вымышленные данные. Перевод подтверждаете</text>
+            <text id="вы-200" x="186.11" y="1833.05" fill="#756770" fill-opacity="1" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="400" textLength="17.76" lengthAdjust="spacingAndGlyphs">вы.</text>
+          </g>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>
