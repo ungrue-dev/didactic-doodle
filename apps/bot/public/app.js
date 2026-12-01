@@ -258,9 +258,11 @@ function updateComposer(){
 function notifyError(message){
  const note=add(log,'p',message);note.setAttribute('role','alert');
 }
-function serviceNotice(row,text){
+function serviceNotice(row,text,events,review){
  row.replaceChildren();row.classList.remove('waiting','answer');
  add(row,'strong','Сообщение сервиса');add(row,'p',text);
+ renderActionLog(row,events);
+ renderWorkspaceReview(row,review,workspaceUI);
 }
 let historyUI;
 historyUI=installHistory({
@@ -272,7 +274,7 @@ historyUI=installHistory({
    for(const message of messages){
      const row=add(log,'article','');row.className='archived';
      if(message.role==='assistant')renderAssistantAnswer(row,message.text,message.actionLog,message.workspaceReview);
-     else if(message.role==='notice'){serviceNotice(row,message.text);renderActionLog(row,message.actionLog)}
+     else if(message.role==='notice')serviceNotice(row,message.text,message.actionLog,message.workspaceReview);
      else {row.textContent=message.text;row.classList.add('mine')}
      if(message===lastDraftAnswer)archivedPending(row,historyUI.id);
    }
@@ -384,7 +386,7 @@ async function submitChat(message,selection,sourceChat){
    try{
      const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{})});
      if(line.isConnected){
-       if(d.source==='system'){serviceNotice(line,d.error);renderActionLog(line,d.actionLog)}
+       if(d.source==='system')serviceNotice(line,d.error,d.actionLog,d.workspaceReview);
        else{renderAssistantAnswer(line,d.message,d.actionLog,d.workspaceReview);line.className='answer'}
        log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
        if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
@@ -406,7 +408,7 @@ async function submitChat(message,selection,sourceChat){
      }
      await historyUI.changed();
    }catch(error){
-     serviceNotice(line,error.message);renderActionLog(line,error.actionLog);
+     serviceNotice(line,error.message,error.actionLog);
      if(error.historySaved)await historyUI.changed();else historyUI.failed(chatId,error.message);
      if(!selection && line.isConnected && historyUI.id===chatId && !input.value)input.value=message;
    }finally{
