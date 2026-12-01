@@ -193,6 +193,34 @@ historyUI=installHistory({
 });
 const refreshDashboard=installDashboard(post);
 const pendingChanged=installViews(openReceipt,historyUI,refreshDashboard);
+function renderPromiseReview(line,review,chatId){
+ const section=add(line,'section','');section.className='promise-review';
+ add(section,'h3','Проверьте обещанное поступление');
+ const terms=review.terms;
+ const money=new Intl.NumberFormat('ru-RU',{style:'currency',currency:terms.currency});
+ const rows=add(section,'dl','');
+ for(const [label,value] of [['Плательщик',terms.payer],['Сумма',money.format(terms.amountMinor/100)],['Срок',terms.date]]){
+   const row=add(rows,'div','');add(row,'dt',label);add(row,'dd',value);
+ }
+ const status=add(section,'p','Запись появится в списке обещаний после подтверждения.');status.setAttribute('role','status');
+ const buttons=add(section,'div','');buttons.className='promise-actions';
+ for(const [action,label] of [['acceptPromise','Подтвердить запись'],['declinePromise','Отказаться']]){
+   const button=add(buttons,'button',label);button.type='button';button.dataset.promiseDecision=action;
+   button.onclick=async()=>{
+     if(historyUI.id!==chatId || navigating || !section.isConnected || button.disabled)return;
+     const controls=[...buttons.querySelectorAll('button')];controls.forEach(b=>b.disabled=true);
+     try{
+       const result=await post({action,ticket:review.ticket});
+       if(!['accepted','declined'].includes(result.decision))throw Error('Сервис не подтвердил решение. Проверьте раздел «Обещания».');
+       buttons.remove();status.textContent=result.decision==='accepted'?'Обещание записано.':'Вы отказались от записи.';
+       if(result.decision==='accepted')refreshDashboard();
+     }catch(error){
+       status.textContent=error.message;
+       if(error.status===409)buttons.remove();else controls.forEach(b=>b.disabled=false);
+     }
+   };
+ }
+}
 function renderPayeeDirectory(line,directory,chatId){
  const section=add(line,'section','');section.className='payee-directory';
  const label=add(section,'label','Поиск получателя');
@@ -235,6 +263,7 @@ async function submitChat(message,selection,sourceChat){
        markdown(line,d.message||'');line.className='answer';renderActionLog(line,d.actionLog);
        log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
        if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
+       if(d.promiseReview)renderPromiseReview(line,d.promiseReview,chatId);
        if(d.draft)card(d);else if(Array.isArray(d.drafts))d.drafts.forEach(draft=>card(draft));
      }
      if(d.draft||d.drafts)pendingChanged();

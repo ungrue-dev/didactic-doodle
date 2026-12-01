@@ -311,3 +311,12 @@ header nav svg{display:none}
 .tax-actions {display:flex;flex-wrap:wrap;gap:8px}
 .tax-actions button {background:white}
 .tax-actions button[type=submit] {background:var(--green);color:white}
+.promise-review {background:#f4f8ef;border:1px solid #d8e6d3;border-radius:12px;padding:13px;margin:10px 0}
+.promise-review h3 {font-size:15px;margin:0}
+.promise-review dl {display:grid;gap:4px;margin:9px 0}
+.promise-review dl div {display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.promise-review dt,.promise-review p {font-size:12px;color:var(--muted)}
+.promise-review dd {margin:0;text-align:end;overflow-wrap:anywhere;font-size:13px}
+.promise-actions {display:flex;gap:7px;flex-wrap:wrap}
+.promise-actions button {font-size:13px;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.promise-actions [data-promise-decision=acceptPromise] {background:var(--green);color:white}

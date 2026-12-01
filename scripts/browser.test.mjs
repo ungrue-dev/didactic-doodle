@@ -13,6 +13,12 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   const timeoutMessage='Проверка журнала при тайм-ауте';
   function model(url,options){
     const {messages}=JSON.parse(options.body);
+    const requested=messages?.findLast(m=>m.role==='user')?.content;
+    if(requested==='Клиент Мост обещал 18 BYN завтра'){
+      const message=messages.at(-1).role==='tool'?{content:'Проверьте поступление.'}:
+        {tool_calls:[{id:'review-promise',type:'function',function:{name:'registerPromise',arguments:JSON.stringify({payer:'Мост',amountMinor:1800,currency:'BYN',date:'завтра'})}}]};
+      return Response.json({choices:[{message}]});
+    }
     if(messages?.findLast(m=>m.role==='user')?.content===timeoutMessage){
       if(messages.at(-1).role==='tool')throw new DOMException('fixture','TimeoutError');
       return Response.json({choices:[{message:{tool_calls:[{id:'private-call-id',function:{name:'accounts',arguments:'{}'}}]}}]});
@@ -684,5 +690,20 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('document.querySelector("[data-view=chat][aria-current]") && document.querySelector("#log .archived")')
   assert.equal(await evaluate('document.querySelectorAll("#log [data-action=confirm]").length'),0)
   assert.deepEqual(await evaluate('fetch("/api/activity?view=receipts").then(r=>r.json())'),beforeOpenArchive)
+  const countPromises=async()=>(await api({action:'listPromises'})).records.length;
+  const beforeReview=await countPromises();
+  for(const [which,change] of [['declinePromise',0],['acceptPromise',1]]){
+    await waitFor('!document.querySelector("footer form button").disabled');
+    await evaluate('document.querySelector("#msg").value="Клиент Мост обещал 18 BYN завтра";document.querySelector("footer form").requestSubmit()');
+    const selector='[data-promise-decision="'+which+'"]';
+    await waitFor('document.querySelector('+JSON.stringify(selector)+')');
+    assert.equal(await countPromises(),beforeReview);
+    await evaluate('document.querySelector('+JSON.stringify(selector)+').click()');
+    await waitFor('!document.querySelector('+JSON.stringify(selector)+')');
+    assert.equal(await countPromises(),beforeReview+change);
+  }
+  await command('Page.reload',{});
+  await waitFor('document.querySelector("#log .archived")');
+  assert.equal(await evaluate('document.querySelectorAll("[data-promise-decision]").length'),0);
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
 })
