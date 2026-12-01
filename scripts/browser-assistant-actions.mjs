@@ -118,6 +118,9 @@ export async function checkAssistantActions({evaluate,waitFor,view,press,api,key
   const chart=(await api({action:'getOverview'})).monthlyCashflow;
   const mainChart='#dashboard .account-forecast[data-account-id="main"] [role=slider]';
   await waitFor(element(mainChart));
+  await evaluate(element('[data-account-next]')+'.focus()');
+  await key('Home','Home');
+  await waitFor(element(mainChart)+'.checkVisibility()');
   await evaluate(element(mainChart)+'.focus()');
   await key('End','End');
 
