@@ -60,8 +60,10 @@ export function installDashboard(post) {
     const tax=data.taxes;
     const relevant=!tax || tax.currency===chosen;
     const known=!relevant || tax?.supported===true && Number.isSafeInteger(tax.dueMinor) && typeof tax.dueDate==='string';
-    const dueInMonth=known && relevant && tax.dueDate>=data.today && tax.dueDate<=data.through;
-    const taxDue=dueInMonth ? tax.dueMinor : 0;
+    const outflows=known && relevant ? [[tax.dueDate,tax.dueMinor],[tax.priorDueDate,tax.priorOutstandingMinor]]
+      .filter(([day,value])=>day>=data.today && day<=data.through && Number.isSafeInteger(value) && value>0)
+      .map(([dueDate,value])=>({dueDate,amountMinor:-value})) : [];
+    const taxDue=-outflows.reduce((total,row)=>total+row.amountMinor,0);
     const net=balance+expected-taxDue;
     const hero=node(root,'article',undefined,'overview-hero');
     const head=node(hero,'div',undefined,'dashboard-head');
@@ -71,7 +73,7 @@ export function installDashboard(post) {
     node(val,'small',' '+chosen);
     node(left,'p',known?'После обещанных поступлений и налогов по сроку':'Недостаточно данных для прогноза после налогов');
     if(known){
-      const movements=dueInMonth?[...records,{dueDate:tax.dueDate,amountMinor:-taxDue}]:records;
+      const movements=[...records,...outflows];
       chart(node(middle,'div',undefined,'projection-chart'),data.today,data.through,balance,movements,chosen);
     }
     const taxLine=node(hero,'div',undefined,'projection-note');

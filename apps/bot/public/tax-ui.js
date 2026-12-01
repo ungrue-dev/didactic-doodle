@@ -66,6 +66,7 @@ export function renderTaxes(parent,tax,post,refresh) {
   function row(label,value){const group=el(rows,'div');el(group,'dt',label);el(group,'dd',value);}
   row('Платёж за квартал',amount(tax.dueMinor,tax.currency));
   if(tax.dueDate)row('Срок уплаты',tax.dueDate);
+  if(tax.priorDueDate && tax.priorOutstandingMinor>0)row('Срок предыдущего платежа',tax.priorDueDate);
   if(tax.filingDate)row('Срок декларации',tax.filingDate);
   if(Number.isSafeInteger(tax.reserveMinor))row('Налоговый резерв',amount(tax.reserveMinor,tax.currency));
   const detail=el(box,'details');el(detail,'summary','Расчёт и источники');
