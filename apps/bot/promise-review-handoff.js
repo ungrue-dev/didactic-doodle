@@ -52,6 +52,7 @@ function amountInRequest(message,amountMinor,currency){
   const directed=matches.filter(m=>/(?:^|\s)(?:на|до|стала|будет)\s*$/iu.test(message.slice(0,m.index)));
   const choices=directed.length?directed:matches;
   if(choices.length!==1)return false;
+  if(/(?:[-−–—]|минус)\s*$/iu.test(message.slice(0,choices[0].index)))return false;
   const [,integer,fraction='',code]=choices[0];
   return Number(integer.replace(/\s/gu,''))*100+Number(fraction.padEnd(2,'0'))===amountMinor &&
     (/USD|доллар/iu.test(code)?'USD':'BYN')===currency;

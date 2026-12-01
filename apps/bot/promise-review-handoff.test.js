@@ -50,6 +50,8 @@ test('wrong, missing, ambiguous or closed promises cannot open an unrelated form
     [{mode:'edit',date:'завтра'},'Перенеси '+one.id+' на сегодня','verify_new_date'],
     [{mode:'edit',date:'2026-02-31'},'Перенеси '+one.id+' на 2026-02-31','invalid_date'],
     [{mode:'edit',amountMinor:10,currency:'USD'},'Измени '+one.id+' на 10 BYN','verify_new_amount'],
+    [{mode:'edit',amountMinor:15000,currency:'BYN'},'Исправь сумму '+one.id+' на −150 BYN','verify_new_amount'],
+    [{mode:'edit',amountMinor:15000,currency:'BYN'},'Исправь сумму '+one.id+' на минус 150 BYN','verify_new_amount'],
     [{mode:'cancel'},'Не отменяй обещание '+one.id,'specify_requested_action'],
     [{mode:'cancel'},'Как отменить обещание '+one.id+'?','specify_requested_action'],
     [{mode:'cancel'},'Перенеси обещание '+one.id,'specify_requested_action'],
