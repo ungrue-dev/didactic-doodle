@@ -59,11 +59,12 @@ for(const engine of ['sqlite','sqlite-blob','postgres']) test(engine+' isolated 
     terms,...envelope('promise-review:'+verb+':'+reviewId+':'+fingerprint,reviewId)
   },reviewId,host)
   assert.equal((await req('promise-reviews/'+reviewId+'/accept',{terms},reviewId))[0],403)
+  const promiseCount=(await req('promises'))[1].records.length
   const race=await Promise.all([decision('accept'),decision('decline',replica)])
   assert.deepEqual(race.map(r=>r[0]).sort(),[200,409])
   const winner=race.find(r=>r[0]===200), accepted=winner[1].decision==='accepted'
   assert.deepEqual(await decision(accepted?'accept':'decline'),winner)
-  assert.equal((await req('promises'))[1].records.length,accepted?1:0)
+  assert.equal((await req('promises'))[1].records.length,promiseCount+(accepted?1:0))
   assert.equal((await req(path+'/confirm',{},key))[0],403)
   const approve=envelope('confirm:'+draft.id,key)
   const [one,two]=await Promise.all([req(path+'/confirm',approve,key),call(path+'/confirm',a.proposalToken,approve,key,replica)])
