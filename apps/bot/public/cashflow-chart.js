@@ -93,7 +93,7 @@ export function renderCashflow(parent,model,today,selectedDate,onDayChange) {
     bar(totals[i].outgoing,day.actualOutgoingMinor,false);
   }
 
-  function line(points,cls) {
+  function line(points,cls,pointClass) {
     if(!points.length)return;
     const steps=['M'+x(points[0][0])+' '+y(points[0][1])];
     for(const [i,value] of points.slice(1))steps.push('H'+x(i)+'V'+y(value));
@@ -101,7 +101,7 @@ export function renderCashflow(parent,model,today,selectedDate,onDayChange) {
     // Round-capped zero-length strokes remain round at every viewport width.
     points.forEach(([i,value],j)=>{
       if(j && j!==points.length-1 && value===points[j-1][1])return;
-      shape(svg,'line',{x1:x(i),x2:x(i),y1:y(value),y2:y(value),class:'cashflow-point','stroke-linecap':'round','vector-effect':'non-scaling-stroke'});
+      shape(svg,'line',{x1:x(i),x2:x(i),y1:y(value),y2:y(value),class:pointClass,'stroke-linecap':'round','vector-effect':'non-scaling-stroke'});
     });
   }
   const actual=[],forecast=[];
@@ -111,8 +111,8 @@ export function renderCashflow(parent,model,today,selectedDate,onDayChange) {
   });
   const last=actual.at(-1),first=forecast[0];
   if(last && first && last[0]===first[0] && last[1]!==first[1])forecast.unshift(last);
-  line(forecast,'cashflow-forecast');
-  line(actual,'cashflow-actual projection-line');
+  line(forecast,'cashflow-forecast','cashflow-point forecast-point');
+  line(actual,'cashflow-actual projection-line','cashflow-point');
   if(current>=0){
     shape(svg,'line',{x1:x(current),x2:x(current),y1:9,y2:188,class:'cashflow-today'});
     const marker=element(stage,'span','cashflow-today-label','Сегодня');

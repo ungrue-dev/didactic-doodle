@@ -290,48 +290,47 @@ header nav svg{display:none}
 .pending-review aside>strong{display:block;margin-bottom:.6rem}
 .pending-review button,#activity .pending-source{margin:.4rem .3rem .1rem 0}
 
-.cashflow-stage:focus-visible {outline:2px solid #efffd4;outline-offset:3px}
-.cashflow-value {margin-top:12px}
-#dashboard .cashflow-value p {max-width:none;color:#c5dcd0;font-size:12px;margin:5px 0}
-.cashflow-value .large-value small {font-size:.36em;color:#d9ecdf}
+.cashflow-stage:focus-visible {outline:2px solid #126843;outline-offset:3px}
 .monthly-cashflow {margin:14px 0 0}
-.cashflow-legend {display:flex;align-items:center;gap:6px 15px;flex-wrap:wrap;font-size:11px;color:#e3eee6;line-height:1.55}
+.cashflow-legend {display:flex;align-items:center;gap:6px 15px;flex-wrap:wrap;font-size:12px;color:#354e45;line-height:1.55}
 .cashflow-legend span {display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
-.cashflow-legend span::before {content:'';display:block;width:17px;border-top:2px solid #d5f993}
-.cashflow-legend .key-forecast::before {border-top-style:dashed}
-.cashflow-legend :is(.key-credit,.key-debit)::before {width:6px;height:7px;border:0;border-radius:1px;background:#a0d8bd}
-.cashflow-legend .key-debit::before {background:#eeb487}
+.cashflow-legend span::before {content:'';display:block;width:17px;border-top:2px solid var(--fact-line)}
+.cashflow-legend .key-forecast::before {border-top:2px dashed var(--forecast-line)}
+.cashflow-legend :is(.key-credit,.key-debit)::before {width:6px;height:7px;border:0;border-radius:1px;background:var(--credit-bar)}
+.cashflow-legend .key-debit::before {background:var(--debit-bar)}
 .cashflow-layout {display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:8px;margin:12px 0 8px;align-items:start}
 .cashflow-scale,.cashflow-plot {height:clamp(135px,16vw,188px)}
-.cashflow-scale {position:relative;width:max-content;min-width:4.7ch;font-size:10px;font-variant-numeric:tabular-nums;color:#c4dbcf}
+.cashflow-scale {position:relative;width:max-content;min-width:4.7ch;font-size:10px;font-variant-numeric:tabular-nums;color:var(--chart-label)}
 .cashflow-scale span {display:block;position:relative;line-height:0;text-align:right;white-space:nowrap}
 .cashflow-stage {min-width:0;position:relative;border-radius:2px;touch-action:pan-y pinch-zoom;cursor:crosshair}
 .cashflow-plot {display:block;width:100%;overflow:visible}
-.cashflow-grid {stroke:#5a7d71;stroke-opacity:.55;stroke-width:1;vector-effect:non-scaling-stroke}
-.cashflow-baseline {stroke:#83a496;stroke-width:1;vector-effect:non-scaling-stroke}
-.cashflow-actual,.cashflow-forecast,.cashflow-point {stroke:#d9f99a}
+.cashflow-grid {stroke:#d8e2dd;stroke-width:1;vector-effect:non-scaling-stroke}
+.cashflow-baseline {stroke:#7c9286;stroke-width:1;vector-effect:non-scaling-stroke}
+.cashflow-actual,.cashflow-point {stroke:var(--fact-line)}
+.cashflow-forecast,.cashflow-point.forecast-point {stroke:var(--forecast-line)}
 .cashflow-actual {stroke-width:2.6}
 .cashflow-forecast {stroke-width:2.1;stroke-dasharray:4 4}
 .cashflow-point {stroke-width:4.3}
-.cashflow-credit {fill:#a0d8bd}
-.cashflow-debit {fill:#eeb487}
-.cashflow-today,.cashflow-cursor {stroke:#f3f8df;stroke-opacity:.58;stroke-width:1;vector-effect:non-scaling-stroke}
+.cashflow-credit {fill:var(--credit-bar)}
+.cashflow-debit {fill:var(--debit-bar)}
+.cashflow-today,.cashflow-cursor {stroke:#6b7f75;stroke-width:1;vector-effect:non-scaling-stroke}
 .cashflow-cursor {stroke-dasharray:2 3}
 .cashflow-cursor.same-day {opacity:0}
-.cashflow-today-label {position:absolute;top:-3px;transform:translateX(-50%);background:var(--deep);color:#e0f9b9;font-size:10px;line-height:16px;padding:0 3px;white-space:nowrap}
+.cashflow-today-label {position:absolute;top:-3px;transform:translateX(-50%);background:#e5f4e9;color:#164b36;font-size:10px;font-weight:600;line-height:16px;border-radius:4px;padding:0 4px;white-space:nowrap}
 .cashflow-today-label.at-start {transform:none}
 .cashflow-today-label.at-end {transform:translateX(-100%)}
-.cashflow-dates {height:20px;position:relative;color:#c4dbcf;font-size:10px}
+.cashflow-dates {height:20px;position:relative;color:var(--chart-label);font-size:10px}
 .cashflow-dates span {position:absolute;top:1px;transform:translateX(-50%);width:max-content;white-space:nowrap}
-.cashflow-day {border-top:1px solid #51736a;padding:9px 0 11px;font-variant-numeric:tabular-nums}
-.cashflow-day-head {display:flex;justify-content:space-between;align-items:baseline;color:#e9f4e8;font-size:13px;font-weight:600}
-.cashflow-day-head span {font-size:10px;color:#c5dace}
+.cashflow-dates span:last-child {transform:translateX(-100%)}
+.cashflow-day {border-top:1px solid #d7e2db;padding:9px 0 11px;font-variant-numeric:tabular-nums}
+.cashflow-day-head {display:flex;justify-content:space-between;align-items:baseline;color:#18382a;font-size:13px;font-weight:600}
+.cashflow-day-head span {font-size:10px;color:var(--chart-label)}
 .cashflow-day dl {margin:5px 0 0;font-size:12px}
 .cashflow-day dl>div {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;line-height:1.45}
 .cashflow-day dl[data-columns="2"]>div {grid-template-columns:minmax(0,1.15fr) repeat(2,minmax(0,1fr))}
 .cashflow-day dd {margin:0;text-align:right;overflow-wrap:anywhere}
-.cashflow-day dt {color:#cedfd3}
-.cashflow-day .cashflow-table-head {color:#b7d1c2;font-size:10px}
+.cashflow-day dt {color:var(--chart-label)}
+.cashflow-day .cashflow-table-head {color:var(--chart-label);font-size:10px}
 .cashflow-day dl>div:last-child {font-weight:650;margin-top:3px}
 @media(prefers-reduced-motion:no-preference){
   .cashflow-plot {animation:cashflow-reveal .48s ease-out both}
@@ -377,27 +376,36 @@ header nav svg{display:none}
 }
 .carousel-announcement {position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
-#dashboard .account-forecast {min-width:0;padding:16px 16px 12px;scroll-margin-block:12px}
-.account-forecast .cashflow-head {gap:8px;align-items:start}
+#dashboard .account-forecast {
+  display:grid;gap:8px;min-width:0;scroll-margin-block:12px;
+  --fact-line:#174b3b;--forecast-line:#0a7751;--credit-bar:#238150;
+  --debit-bar:#a65023;--chart-label:#50635a;
+}
+.account-balance-panel,.account-projection-panel {
+  min-width:0;padding:16px clamp(14px,2vw,24px);background:#fff;color:#152f24;
+  border:1px solid var(--line);border-radius:16px;
+}
+.account-forecast .cashflow-head {gap:8px;align-items:baseline}
 #dashboard .account-forecast h2 {font-size:clamp(16px,1.3vw,20px);line-height:1.26;overflow-wrap:anywhere}
-.account-currency {flex:none}
-.account-balances {display:flex;align-items:flex-end;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:11px 0}
-.account-balances .cashflow-value {margin:0}
-#dashboard .account-balances .cashflow-value p,.account-current>span {font-size:11px;color:#c5dcd0;line-height:1.35;margin:0 0 2px}
-.account-balances .large-value {font-size:clamp(27px,2.4vw,36px);line-height:1.13}
-.account-current {display:grid;text-align:right}
-.account-current .amount {font-weight:550;font-size:13px;font-variant-numeric:tabular-nums}
-.account-forecast .monthly-cashflow {margin-top:11px}
-.account-forecast .cashflow-legend {gap:3px 8px}
-.account-forecast .cashflow-legend span::before {width:11px}
-.account-forecast .cashflow-legend :is(.key-credit,.key-debit)::before {width:5px}
+.cashflow-head .account-currency {flex:none;font-size:11px;color:#335f47;border-color:#cddfd2;background:#f0f7f1}
+.account-current {display:grid;gap:2px;margin-top:12px}
+.account-current>span,.cashflow-value p {margin:0;color:var(--chart-label);font-size:13px;line-height:1.4}
+.account-current .amount,.cashflow-value .large-value {
+  display:block;font-variant-numeric:tabular-nums;letter-spacing:-.05em;line-height:1.14;overflow-wrap:anywhere;
+}
+.account-current .amount {font-size:clamp(34px,3.8vw,52px);font-weight:620}
+.account-current .amount small,.cashflow-value .large-value small {font-size:.46em;color:var(--chart-label);font-weight:550;letter-spacing:0}
+.cashflow-value {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 10px}
+.cashflow-value p {font-weight:600;color:#294536}
+.cashflow-value .large-value {font-size:clamp(22px,2.1vw,30px);font-weight:600;color:var(--fact-line)}
+.account-forecast .monthly-cashflow {margin:12px 0 0}
 .account-forecast .cashflow-scale,.account-forecast .cashflow-plot {height:clamp(150px,13vw,194px)}
-.account-forecast .cashflow-layout {margin:9px 0 2px;column-gap:4px}
-.account-forecast .cashflow-day {padding:6px 0}
+.account-forecast .cashflow-layout {margin:12px 0 2px;column-gap:5px}
+.account-forecast .cashflow-day {padding:8px 0 0}
 .cashflow-day-title {display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
-.cashflow-day-title small {font-size:10px;font-weight:450;letter-spacing:0;color:#c5dbcd}
-.account-unavailable {margin:18px 0 12px}
-.account-forecast>button,.unassigned-promises button {font-size:13px;padding:7px 10px;border-radius:8px;color:#16573b}
+.cashflow-day-title small {font-size:11px;font-weight:450;color:var(--chart-label)}
+.account-unavailable {margin:15px 0 10px;color:var(--chart-label);font-size:13px}
+.account-projection-panel>button,.unassigned-promises button {font-size:13px;padding:7px 10px;border-radius:8px;color:#16573b}
 .forecast-status {margin:0;color:var(--muted);font-size:13px}
 .unassigned-promises {padding:13px 15px;border:1px solid var(--line);border-radius:12px;background:#edf4ed}
 .unassigned-promises h2 {font-size:16px;margin:0 0 5px}
@@ -408,3 +416,16 @@ header nav svg{display:none}
 @media(max-width:800px){.account-carousel-controls button{width:44px;height:44px}.account-forecast .cashflow-scale,.account-forecast .cashflow-plot{height:143px}}
 
 .unassigned-promises details {margin:8px 0;font-size:13px}.unassigned-promises summary{cursor:pointer}.unassigned-promises ul{padding-inline-start:18px}
+
+@media (max-width:800px) {
+  /* The mobile shell stays within the host viewport; main owns the page scroll.
+     Contain absolute form labels here so they cannot extend the document below the bottom bar. */
+  html,body {overscroll-behavior:none}
+  body {overflow:hidden;overflow:clip}
+  main {position:relative;min-inline-size:0;max-inline-size:100%;overflow-x:hidden;overscroll-behavior:none}
+  main > section {min-inline-size:0;max-inline-size:100%}
+  #intro,#log {overflow-x:hidden}
+  .account-carousel-viewport {overflow:hidden;overflow:clip}
+  #log .markdown :is(pre,.markdown-table) {overscroll-behavior-inline:none}
+  dialog {overscroll-behavior:contain}
+}

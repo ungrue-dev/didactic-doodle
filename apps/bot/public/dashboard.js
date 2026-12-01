@@ -144,33 +144,36 @@ export function installDashboard(post) {
     let selectedChart=null;
     for(const account of accounts){
       const series=accountSeries(flow,account);
-      const hero=node(carousel.track,'article',undefined,'overview-hero account-forecast');
+      const hero=node(carousel.track,'article',undefined,'account-forecast');
       hero.dataset.accountId=account.id;hero.inert=true;
       hero.setAttribute('aria-roledescription','слайд');
-      const head=node(hero,'div',undefined,'dashboard-head cashflow-head');
+      const balancePanel=node(hero,'div',undefined,'account-balance-panel');
+      const head=node(balancePanel,'div',undefined,'dashboard-head cashflow-head');
       const name=node(head,'h2',account.name);name.id='forecast-'+account.id;
       hero.setAttribute('aria-labelledby',name.id);
       node(head,'small',account.currency,'account-currency');
-      const numbers=node(hero,'div',undefined,'account-balances');
-      const projection=node(numbers,'div',undefined,'cashflow-value');
+      const current=node(balancePanel,'div',undefined,'account-current');
+      node(current,'span','Сейчас на счёте');
+      const balance=account.balanceMinor??series?.currentBalanceMinor;
+      const amount=node(current,'strong',Number.isSafeInteger(balance)?money(balance):'—','amount');
+      if(Number.isSafeInteger(balance))node(amount,'small',' '+account.currency);
+      const projectionPanel=node(hero,'div',undefined,'account-projection-panel');
+      const projection=node(projectionPanel,'div',undefined,'cashflow-value');
       const through=flow?.endInclusive;
       node(projection,'p',series?'Прогноз на '+dateLabel(through):'Прогноз на конец месяца');
       const net=series?.days.at(-1)?.projectedCloseMinor;
       const final=node(projection,'strong',Number.isSafeInteger(net)?money(net):'—','large-value');
-      node(final,'small',' '+account.currency);
-      const current=node(numbers,'div',undefined,'account-current');node(current,'span','Сейчас на счёте');
-      const balance=series?.currentBalanceMinor??account.balanceMinor;
-      node(current,'strong',Number.isSafeInteger(balance)?money(balance)+' '+account.currency:'—','amount');
+      if(Number.isSafeInteger(net))node(final,'small',' '+account.currency);
       if(!series){
-        const note=node(hero,'p','Прогноз по этому счёту временно недоступен.','account-unavailable');
+        const note=node(projectionPanel,'p','Прогноз по этому счёту временно недоступен.','account-unavailable');
         note.setAttribute('role','status');
-        node(hero,'button','Обновить прогноз').onclick=refresh;
+        node(projectionPanel,'button','Обновить прогноз').onclick=refresh;
         continue;
       }
       const requested=chartRequest && account.id===review.accountId &&
         (!review.currency || account.currency===review.currency) && series.days.some(day=>day.date===review.date);
       const date=requested?review.date:selectedDays.get(account.id);
-      const pickDay=renderCashflow(hero,{...series,accountName:account.name},flow.today,date,day=>selectedDays.set(account.id,day));
+      const pickDay=renderCashflow(projectionPanel,{...series,accountName:account.name},flow.today,date,day=>selectedDays.set(account.id,day));
       dayPickers.set(hero,pickDay);
       if(requested)selectedChart=hero;
     }

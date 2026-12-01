@@ -14,7 +14,7 @@ import {recipientBatchScenario} from './browser-recipient-batch.mjs'
 import {checkMarkdown,markdownRequest,markdownSample} from './browser-markdown.mjs'
 import {checkArchiveRefresh} from './browser-archive-refresh.mjs'
 import {navigation,checkSectionNavigation} from './browser-navigation.mjs'
-import {checkMonthlyCashflow} from './browser-monthly-cashflow.mjs'
+import {checkMonthlyCashflow,checkEmbeddedForecast} from './browser-monthly-cashflow.mjs'
 import {checkDocumentReview} from './browser-documents.mjs'
 import {assistantActionModel,checkAssistantActions} from './browser-assistant-actions.mjs'
 for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],['tablet',768,1024,'reduce'],['mobile',390,844,'reduce']]) test(kind+' browser approval, rejection, incoming and replay', {timeout:60000}, async t => {
@@ -343,10 +343,9 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await waitFor('!document.querySelector("footer form button").disabled && document.querySelector("[data-view=overview][aria-current]")');
   const geometry=await evaluate(`(()=>{
     const a=document.querySelector('.overview').getBoundingClientRect(),b=document.querySelector('.assistant-pane').getBoundingClientRect();
-    return {side:b.left>=a.right,stack:b.top>=a.bottom,hero:getComputedStyle(document.querySelector('.overview-hero')).backgroundColor};
+    return {side:b.left>=a.right,stack:b.top>=a.bottom};
   })()`);
   assert.equal(kind==='desktop'?geometry.side:geometry.stack,true);
-  assert.equal(geometry.hero,'rgb(18, 58, 54)');
   await capture('start')
   await checkMonthlyCashflow({evaluate,waitFor,command,api,kind,capture,press})
   await evaluate(`window.responses=[];
@@ -903,5 +902,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await checkDocumentReview({evaluate,waitFor,key,view,api,motion});
   await checkSectionNavigation({command,evaluate,waitFor,view,press,click:clickControl,width,height});
   await t.test('render GFM and safe HTML text in live and reopened replies',()=>checkMarkdown({evaluate,waitFor,view,press}));
+  if(kind==='mobile')await t.test('embedded forecasts keep all account panels inside the mobile viewport during edge swipes',
+    ()=>checkEmbeddedForecast({evaluate,waitFor,command,ws,url:demo.url,width}));
 
 })
