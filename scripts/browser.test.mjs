@@ -11,6 +11,7 @@ import {start} from './loopback.mjs'
 import {fixtureModel} from './model-fixture.mjs'
 import {payerDirectoryModel,checkPayerDirectory} from './browser-payer-directory.mjs'
 import {recipientBatchScenario} from './browser-recipient-batch.mjs'
+import {checkMarkdown,markdownRequest,markdownSample} from './browser-markdown.mjs'
 import {checkArchiveRefresh} from './browser-archive-refresh.mjs'
 import {navigation,checkSectionNavigation} from './browser-navigation.mjs'
 import {checkMonthlyCashflow} from './browser-monthly-cashflow.mjs'
@@ -29,6 +30,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     const batchResponse=samePayee.model(url,messages);if(batchResponse)return batchResponse;
     const actionResponse=assistantActionModel(url,messages);if(actionResponse)return actionResponse;
     const requested=messages?.findLast(m=>m.role==='user')?.content;
+    if(requested===markdownRequest)return Response.json({choices:[{message:{content:markdownSample}}]});
     if(requested===archiveProbe){
       firstReplyRequested=true;
       return firstReply.then(()=>Response.json({choices:[{message:{content:'Ответ на первое обращение.'}}]}));
@@ -900,5 +902,6 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await t.test('suggested or typed payer names continue only the active promise',()=>checkPayerDirectory({evaluate,waitFor,view,press,api}));
   await checkDocumentReview({evaluate,waitFor,key,view,api,motion});
   await checkSectionNavigation({command,evaluate,waitFor,view,press,click:clickControl,width,height});
+  await t.test('render GFM and safe HTML text in live and reopened replies',()=>checkMarkdown({evaluate,waitFor,view,press}));
 
 })

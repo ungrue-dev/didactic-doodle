@@ -53,6 +53,36 @@ for(const engine of ['sqlite','sqlite-blob','postgres']) test(engine+' isolated 
     amountMinor:3300,currency:'BYN',at:new Date(draft.expiresAt-300000).toISOString()})
   const key='confirm-demo'
   const envelope=(action,key)=>{const expires=Date.now()+60000;return {approval:{expires,signature:signature(human,a.sessionId,action,key,expires)}}}
+  await t.test('human-confirmed payer registry survives a cold read and deduplicates concurrent equivalent names',async()=>{
+    const path='promise-payers',name='ИП «Ёлка»',variant='  ип  “елКА”  ',id=randomUUID()
+    const before=(await req(path))[1].payers
+    const untouched=await Promise.all(['payees','promises','accounts','transactions'].map(p=>req(p)))
+    const target=value=>'promise-payer:create:'+createHash('sha256').update(value).digest('hex')
+    const body=(value,key)=>({name:value,...envelope(target(value),key)})
+    const create=(value,key,host=server)=>call(path,a.proposalToken,body(value,key),key,host)
+    assert.equal((await req(path,{name},id))[0],403)
+    assert.equal((await call(path,a.sessionToken,body(name,id),id))[0],403)
+    assert.equal((await call(path,other.proposalToken,body(name,id),id))[0],403)
+    assert.equal((await req(path,{...body(name,id),name:'Иное имя'},id))[0],403)
+    for(const invalid of ['', '   ', 'ИП\nСевер','а'.repeat(81)])assert.equal((await create(invalid,id))[0],400)
+    assert.deepEqual((await req(path))[1].payers,before)
+    const result=await Promise.all([create(name,id),create(variant,randomUUID(),replica)])
+    assert.equal(result[0][0],200)
+    assert.deepEqual(result[0],result[1])
+    const payer=result[0][1].payer
+    assert.ok([name,'ип “елКА”'].includes(payer.name))
+    assert.deepEqual(await create(variant,id),result[0])
+    assert.equal((await create('Другая организация',id))[0],409)
+    const fresh=await makeServer(3)
+    fresh.listen(0,'127.0.0.1');await once(fresh,'listening')
+    try{
+      const names=(await call(path,a.sessionToken,undefined,undefined,fresh))[1].payers
+      assert.equal(names.length,before.length+1)
+      assert.equal(names.filter(p=>p.name===payer.name).length,1)
+      assert.deepEqual((await call(path,other.sessionToken))[1].payers,before)
+    }finally{await new Promise(r=>fresh.close(r))}
+    assert.deepEqual(await Promise.all(['payees','promises','accounts','transactions'].map(p=>req(p))),untouched)
+  })
   const reviewId=randomUUID(),terms={payer:'Проверка',amountMinor:50,currency:'BYN',date:'2026-12-15'}
   const fingerprint=createHash('sha256').update(JSON.stringify([terms.payer,terms.amountMinor,terms.currency,terms.date])).digest('hex')
   const decision=(verb,host=server)=>call('promise-reviews/'+reviewId+'/'+verb,a.proposalToken,{

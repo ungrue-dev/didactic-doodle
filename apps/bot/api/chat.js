@@ -10,6 +10,7 @@ import {batchCount,commonBatchReply,explicitBatchRequest,batchRows,completeRowQu
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
 import {documentAction,validDocumentRequest,humanDocumentAction} from '../business-documents.js';
 import {classifyIntent} from '../jev-intent.js';
+import {requestsPayerDirectory} from '../promise-evidence.js';
 import {collectionPrompt,clarificationQuestion,inaccurateClarification} from '../promise-collection.js';
 import {promiseAction,promiseRequest,promiseEvidence,verifiedPromise,promiseRead} from '../promised-incoming.js';
 import {agentActions,readTool} from '../agent-actions.js';
@@ -248,7 +249,7 @@ export function makeHandler(env=process.env, request=fetch){
  const timingStarted=performance.now();
  let timing;
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
- let record,archiveOwner,reviewChat,workspaceReview;
+ let record,archiveOwner,reviewChat,workspaceReview,payerQuestionId,payerDirectory;
  let conversation=[],promiseInputs=[],priorPromiseBinding,promiseBinding,paymentTrail=[],lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
  const actions=agentActions();
  const send=async(status,data)=>{
@@ -291,12 +292,18 @@ export function makeHandler(env=process.env, request=fetch){
    return request(url,{...options,signal:options.signal?AbortSignal.any([limit,options.signal]):limit});
  };
  const overview=body.action==='getOverview';
+ const createCounterparty=body.action==='createCounterparty';
  const promiseDecision=['acceptPromise','declinePromise'].includes(body.action);
  const floorAction=body.action==='getFloors'||body.action==='setFloor';
  const historyAction=['listChats','newChat','getChat','openArchive'].includes(body.action);
- if(isChat)check(Object.keys(body).every(k=>['action','message','requestId','chatId','selection'].includes(k)) && (!Object.hasOwn(body,'selection') || (threadId(body.chatId) && body.selection && exactFields(body.selection,['listId','id']) && threadId(body.selection.listId) && typeof body.selection.id==='string' && new RegExp(id.pattern).test(body.selection.id))) && (!Object.hasOwn(body,'chatId') || threadId(body.chatId)) && (!Object.hasOwn(body,'requestId') || (typeof body.requestId==='string' && /^[a-f0-9-]{36}$/i.test(body.requestId)))&&typeof body.message==='string'&&body.message.trim()&&body.message.length<=1200);
+ if(isChat)check(Object.keys(body).every(k=>['action','message','requestId','chatId','selection','payerQuestionId'].includes(k)) && (!Object.hasOwn(body,'payerQuestionId') || (threadId(body.chatId) && !body.selection && threadId(body.payerQuestionId) && /^плательщик:\s*\S/iu.test(body.message))) && (!Object.hasOwn(body,'selection') || (threadId(body.chatId) && body.selection && exactFields(body.selection,['listId','id']) && threadId(body.selection.listId) && typeof body.selection.id==='string' && new RegExp(id.pattern).test(body.selection.id))) && (!Object.hasOwn(body,'chatId') || threadId(body.chatId)) && (!Object.hasOwn(body,'requestId') || (typeof body.requestId==='string' && /^[a-f0-9-]{36}$/i.test(body.requestId)))&&typeof body.message==='string'&&body.message.trim()&&body.message.length<=1200);
  else if(openReview||applyReview)check(exactFields(body,applyReview?['action','chatId','reviewId','confirmed']:['action','chatId','reviewId']) &&
    threadId(body.chatId) && threadId(body.reviewId) && (!applyReview||body.confirmed===true));
+ else if(createCounterparty){
+   check(exactFields(body,['action','name','requestId','confirmed']) && threadId(body.requestId) && body.confirmed===true);
+   if(typeof body.name!=='string' || !body.name.trim() || body.name.trim().length>80 || /[\u0000-\u001f\u007f]/u.test(body.name))
+     return send(400,{error:'Введите имя или название контрагента длиной до 80 символов.'});
+ }
  else if(overview)check(exactFields(body,['action']));
  else if(historyAction){
    const withThread=body.action==='getChat'||(body.action==='openArchive' && Object.hasOwn(body,'chatId'));
@@ -329,6 +336,7 @@ export function makeHandler(env=process.env, request=fetch){
    issued.push(name+'='+value+'; HttpOnly; '+flags+'; Path=/; Max-Age='+age);
    res.setHeader('Set-Cookie',issued.length===1?issued[0]:issued);
  }
+ const conversationBinding=scope=>createHmac('sha256',env.SESSION_SECRET).update('conversation-payment:'+scope).digest('hex');
  if(historyAction || openReview || applyReview || (isChat && body.chatId)){
    let owner;
    const token=getCookie('varchive');
@@ -337,12 +345,17 @@ export function makeHandler(env=process.env, request=fetch){
    if(!owner)return body.action==='listChats'||(body.action==='openArchive'&&!body.chatId)?send(200,{chats:[]}):send(404,{error:'Чат не найден.'});
    issue('varchive',tokens.seal({sid:owner,kind:'archive',until:Date.now()+31536000000}),31536000);
    const history=chatHistory(env,scopedRequest,owner,timing);archiveOwner=owner;
+   let currentBinding;
+   const sessionCookie=getCookie('vsession');
+   if(body.chatId && sessionCookie){
+     try{currentBinding=conversationBinding(tokens.open(sessionCookie,'session').sid+':'+body.chatId)}catch{/* An expired bank session cannot restore a previous question. */}
+   }
    if(openReview || applyReview){
      if(!await history.hasWorkspaceReview(body.chatId,body.reviewId))return send(404,{code:'review_unavailable',error:'Предложение не найдено в этом чате.'});
    }
    if(body.action==='openArchive'){
      if(!body.chatId)return send(200,await history.list(0,100));
-     const result=await history.read(body.chatId,0,body.includeIndex!==false,true);
+     const result=await history.read(body.chatId,0,body.includeIndex!==false,true,currentBinding);
      return result?send(200,result):send(404,{error:'Чат не найден.'});
    }
    if(body.action==='listChats')return send(200,await history.list(body.cursor||0));
@@ -351,12 +364,14 @@ export function makeHandler(env=process.env, request=fetch){
      check(chat);return send(200,{chat});
    }
    if(body.action==='getChat'){
-     const result=await history.read(body.chatId,body.cursor||0);
+     const result=await history.read(body.chatId,body.cursor||0,false,false,currentBinding);
      return result?send(200,result):send(404,{error:'Чат не найден.'});
    }
    if(isChat){
      const requestId=body.requestId || randomUUID();
-     const accepted=await history.accept(body.chatId,requestId,body.message);
+     payerQuestionId=requestId;
+     const accepted=await history.accept(body.chatId,requestId,body.message,body.payerQuestionId,currentBinding);
+     if(accepted===-3)return send(409,{code:'payer_question_changed',error:'В этом чате уже другой вопрос. Откройте актуальный список плательщиков.'});
      if(accepted===-1)return send(404,{error:'Чат не найден.'});
      if(accepted===-2)return send(409,{code:'request_changed',error:'С этим идентификатором уже принято другое сообщение.'});
      if(accepted===0)return send(409,{code:'archive_limit',error:'В чате сохранено 100 пар сообщений. Создайте новый чат.'});
@@ -372,7 +387,7 @@ export function makeHandler(env=process.env, request=fetch){
  if(cookie)try{identity=tokens.open(cookie,'session')}catch(error){if(!(isChat && body.chatId) && !openReview && !applyReview)throw error}
  if((openReview||applyReview) && !identity)return send(404,{code:'review_unavailable',error:'Исходная банковская сессия недоступна.'});
  let sid=identity?.sid,until=identity?.until??Date.now()+86400000;
- const card=openReview||applyReview||documentAction(body.action)||isChat||prepare||historyAction||overview||floorAction||promiseAction(body.action)?undefined:tokens.open(body.ticket,promiseDecision?'promise':body.action==='incoming'?'incoming':'draft');
+ const card=createCounterparty||openReview||applyReview||documentAction(body.action)||isChat||prepare||historyAction||overview||floorAction||promiseAction(body.action)?undefined:tokens.open(body.ticket,promiseDecision?'promise':body.action==='incoming'?'incoming':'draft');
  if(card)check(card.sid===sid);
  const base=new URL(env.BANK_URL);check(base.protocol==='https:'||(base.protocol==='http:'&&base.hostname==='127.0.0.1'));
  const key=env.OPENROUTER_API_KEY?.trim() || env.OPEN_ROUTER_API_KEY?.trim();
@@ -428,6 +443,7 @@ export function makeHandler(env=process.env, request=fetch){
    try{return await readBankResponse(...args)}finally{finish?.()}
  }
  if(!session){
+   if(createCounterparty)return send(409,{error:'Банковская сессия истекла. Откройте список плательщиков заново.'});
    if(openReview||applyReview)return send(404,{code:'review_unavailable',error:'Исходная банковская сессия недоступна.'});
    until=Date.now()+86400000;
    check(['listDocuments','chat','prepareIncoming','newChat','getFloors','getOverview','listPromises','addPromise'].includes(body.action));
@@ -445,6 +461,22 @@ export function makeHandler(env=process.env, request=fetch){
      const issueIncoming=key=>tokens.seal({sid,kind:'incoming',key,until:Math.min(until,Date.now()+300000)});
      return send(200,await reviewChat.open(body.reviewId,applyReview,bank,issueIncoming));
    }catch(error){return send(error.status||503,{code:error.code||'review_unavailable',error:error.status?error.message:'Не удалось проверить предложение. Попробуйте позже.'})}
+ }
+ if(createCounterparty){
+   const name=body.name.trim(),key=body.requestId;
+   if(!(env.BANK_APPROVAL_KEY?.length>=32))return send(503,{error:'Банк временно не может принять нового контрагента.'});
+   const expires=Date.now()+60000;
+   const target='promise-payer:create:'+createHash('sha256').update(name).digest('hex');
+   const signature=createHmac('sha256',env.BANK_APPROVAL_KEY).update(JSON.stringify([session.sessionId,target,key,expires])).digest('hex');
+   try{
+     const result=await bank('promise-payers',{name,approval:{expires,signature}},{'Idempotency-Key':key});
+     check(typeof result.payer?.name==='string' && result.payer.name.trim());
+     return send(200,{counterparty:{name:result.payer.name}});
+   }catch(error){
+     if(error.bankStatus===400)return send(400,{error:'Банк не принял это имя. Проверьте название контрагента.'});
+     if(error.bankStatus===409)return send(409,{error:'Запрос уже использован для другого контрагента. Откройте форму заново.'});
+     return send(503,{error:'Не удалось получить подтверждение банка. Попробуйте сохранить ещё раз.'});
+   }
  }
  if(documentAction(body.action)){
    try{return send(200,await humanDocumentAction({body,bank,tokens,sid,bankSessionId:session.sessionId,approvalKey:env.BANK_APPROVAL_KEY}))}
@@ -573,7 +605,7 @@ export function makeHandler(env=process.env, request=fetch){
    if(sources.length!==1 || sources[0].status!=='open' || sources[0].currency!==currency)return;
    return {payeeId:payee.id,accountId:sources[0].id,currency,choices,until:Date.now()+120000,key:randomUUID()};
  }
- const binding=createHmac('sha256',env.SESSION_SECRET).update('conversation-payment:'+memoryScope).digest('hex');
+ const binding=conversationBinding(memoryScope);
  let active=session.collection?.until>Date.now()?session.collection:null;
  const verified=savedTransfer?.binding===binding?savedTransfer.terms:null;
  const ordinal=recipientReference(body.message);
@@ -592,7 +624,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  const priorPromise=body.chatId?(priorPromiseBinding===binding?promiseInputs:[]):session.promiseInputs||[];
  if(!body.chatId && priorPromise.length)conversation=priorPromise.map(content=>({role:'user',content}));
- const newPromise=!command && !body.selection && promiseEvidence([body.message]);
+ const newPromise=!command && !body.selection && !/^плательщик:/iu.test(body.message.trim()) && promiseEvidence([body.message]);
  const promiseMessages=[...(newPromise?[]:priorPromise),body.message];
  let collection=!command && !body.selection && (newPromise || (priorPromise.length?promiseEvidence(promiseMessages):null));
  let promiseToday;
@@ -606,7 +638,7 @@ export function makeHandler(env=process.env, request=fetch){
    context:priorPromise.length && active?'both':priorPromise.length?'promise':active?'payment':'none',signal:client.signal,timing});
  async function rememberPromise(){
    if(body.chatId || (!collection && !session.promiseInputs))return;
-   const pending=collection && !promiseReview?promiseMessages.map(s=>archiveText(s,'user').slice(0,240)).slice(-4):undefined;
+   const pending=collection && !promiseReview?promiseMessages.filter(text=>!requestsPayerDirectory(text)).map(s=>archiveText(s,'user').slice(0,240)).slice(-4):undefined;
    await remember({...session,promiseInputs:pending});
  }
  if(newPromise && session.repeatChoice)await remember({...session,repeatChoice:undefined});
@@ -663,7 +695,16 @@ export function makeHandler(env=process.env, request=fetch){
  if(reviewRoute)collection=null;
  if(collection){
    if(collection.complete)reviewRoute={name:'registerPromise'};
-   messages.splice(-1,0,{role:'system',content:JSON.stringify(collectionPrompt(collection))});
+   if(collection.missing.includes('payer')){
+     payerDirectory={payers:[],source:'unavailable',requested:requestsPayerDirectory(body.message),...(payerQuestionId?{questionId:payerQuestionId}:{})};
+     try{
+       const {payers}=await bank('promise-payers');
+       if(Array.isArray(payers) && payers.every(row=>typeof row?.name==='string')){
+         payerDirectory={...payerDirectory,payers:payers.map(({name})=>({name})),source:'bank'};
+       }
+     }catch(error){if(client.signal.aborted)throw error}
+   }
+   messages.splice(-1,0,{role:'system',content:JSON.stringify(collectionPrompt(collection,payerDirectory))});
    if(!collection.complete)promiseBinding=binding;
  }
 
@@ -742,7 +783,7 @@ export function makeHandler(env=process.env, request=fetch){
  let finishModel;
  try{
    const finalContext=toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards):messages;
-   const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать получателя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')}:m):messages;
+   const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать соответствующее имя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')}:m):messages;
    const rules=decision?.kind==='workspaceDecision'?proposalInstructions:narrationRules(facts);
    const hint=jev.status==='ok'?'Предполагаемая тема по классификатору JeV: '+jev.intent+'. Проверенные поля и фактические результаты инструментов имеют приоритет.':null;
    const instructions=[hint,facts && rules+' '+JSON.stringify(facts),(paymentIssue || rejectedPaymentNarration) && issueRules+' '+JSON.stringify(paymentIssue || rejectedPaymentNarration),rejectedPaymentNarration && 'Исправь предыдущую формулировку по этим проверенным фактам.'].filter(Boolean);
@@ -783,10 +824,10 @@ export function makeHandler(env=process.env, request=fetch){
    return providerFailure('model_'+category,completionErrors[category]);
  }
  if(collection && !collection.complete &&
-    (m.tool_calls?.length || !m.content?.trim() || inaccurateClarification(m.content,collection) || /<\s*\|\s*DSML/iu.test(m.content))){
+    (m.tool_calls?.length || !m.content?.trim() || inaccurateClarification(m.content,collection,payerDirectory) || /<\s*\|\s*DSML/iu.test(m.content))){
    if(retriedPromise || round>=4){
      await rememberPromise();
-     return send(200,{source:'system',code:'promise_clarification',error:clarificationQuestion(collection)});
+     return send(200,{source:'system',code:'promise_clarification',error:clarificationQuestion(collection),...(payerDirectory?{payerDirectory}:{})});
    }
    retriedPromise=true;
    messages.push({role:'system',content:'Ответь обычным текстом. '+clarificationQuestion(collection)});
@@ -855,7 +896,7 @@ export function makeHandler(env=process.env, request=fetch){
    if(selectedPayee){await remember({...session,collection:active,payeeOffer:undefined});transferUpdate={binding,operation:active.key,terms:Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]]))}}
    if(!selectedPayee && !directory && session.payeeOffer)await remember({...session,payeeOffer:undefined});
    if(directory && !cards.length){await remember({...session,payeeOffer:{listId:directory.listId,ids:directory.payees.map(p=>p.id),until:Date.now()+120000}})}
-   return send(200,{source:'model',message:answer,...(workspaceReview?{workspaceReview}:{}),...(promiseReview?{promiseReview}:{}),...(directory && !cards.length?{payeeDirectory:directory}:{}),...(accountRows?{accounts:accountRows}:{}),...cardData()});
+   return send(200,{source:'model',message:answer,...(payerDirectory?{payerDirectory}:{}),...(workspaceReview?{workspaceReview}:{}),...(promiseReview?{promiseReview}:{}),...(directory && !cards.length?{payeeDirectory:directory}:{}),...(accountRows?{accounts:accountRows}:{}),...cardData()});
  }
  if(sealed || round>=4 || m.tool_calls.length>3)return providerFailure('model_malformed',completionErrors.malformed);
  messages.push({...m,role:'assistant'});

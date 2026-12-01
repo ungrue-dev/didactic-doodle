@@ -41,6 +41,7 @@ const period=object({kind:{enum:['week','month']},start:date,endInclusive:date,a
  unassigned:array(object({currency:str,promisedMinor:{type:'integer'}})),currencies:array(inflows)})
 const promiseRecord=object({id:str,payer:str,dueDate:date,amountMinor:amount,currency:str,accountId:nullableId,version:{type:'integer'},status:{enum:['open','matched','overdue','cancelled']}})
 promiseRecord.properties.transactionId=str
+paths['/v1/promise-payers']={get:{summary:'Suggest payer names saved by this session, previously received in posted income or used in recorded promises',responses:{200:{description:'Known payer names',content:{'application/json':{schema:object({payers:{type:'array',items:object({name:str})}})}}}}}}
 paths['/v1/promises']??={}
 paths['/v1/promises'].get={summary:'Read promises and calendar week/month income totals from this session',
  description:'Per-account totals include posted income and outstanding assigned promises. Unallocated promises are shown separately. Legacy currency totals include unallocated promises.',
@@ -84,4 +85,12 @@ const documentPath = {name:'id',in:'path',required:true,schema:str}
 paths['/v1/documents']={get:{summary:'List business documents for the authenticated session',responses:{200:{description:'Document summaries and signing status'}}}}
 paths['/v1/documents/{id}']={get:{summary:'Read a business document and its revision or existing signature receipt',parameters:[documentPath],responses:{200:{description:'Full reviewed document'}}}}
 paths['/v1/documents/{id}/sign']={post:{summary:'Sign the displayed revision using a human approval and proposal bearer',parameters:[documentPath,{name:'Idempotency-Key',in:'header',required:true,schema:str}],requestBody:{required:true,content:{'application/json':{schema:object({revision:str,approval:approval.properties.approval})}}},responses:{200:{description:'Signed snapshot and durable receipt'},403:{description:'Missing approval for this revision'},409:{description:'Version or signature conflict'}}}}
+paths['/v1/promise-payers'].post={
+ summary:'Save a named incoming counterparty in this bank session after human confirmation',
+ description:'Approval target is promise-payer:create: followed by the lowercase hex SHA-256 digest of the submitted UTF-8 name. An equivalent saved name returns the original spelling. No payment details or promises are created.',
+ parameters:[{name:'Idempotency-Key',in:'header',required:true,schema:{type:'string',pattern:'^[A-Za-z0-9_-]{8,100}$'}}],
+ requestBody:{required:true,content:{'application/json':{schema:{...object({name:str,...approval.properties}),additionalProperties:false}}}},
+ responses:{200:{description:'Saved counterparty, including idempotent and equivalent-name replays',content:{'application/json':{schema:object({payer:object({name:str})})}}},
+   400:{description:'Invalid name or missing idempotency key'},403:{description:'Proposal credential and explicit human approval required'},409:{description:'Key already used for a different action'}}
+}
 writeFileSync('openapi.json',JSON.stringify({openapi:'3.1.0',info:{title:'Synthetic ИП bank',version:'1.0.0'},components:{securitySchemes:{bearer:{type:'http',scheme:'bearer'}}},security:[{bearer:[]}],paths},null,2)+'\n')

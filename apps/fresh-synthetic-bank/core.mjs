@@ -3,7 +3,8 @@ import {monthlyCashflow} from './monthly-cashflow.mjs'
 import {businessData} from './demo-data.mjs'
 import {listFloors,setFloor,reviewFloor,paymentCost} from './balance-floor.mjs'
 import {businessDocuments} from './documents.mjs'
-import {dueDate,promiseRoute} from './promises.mjs'
+import {createCounterparty} from './counterparties.mjs'
+import {dueDate,knownPromisePayers,promiseRoute} from './promises.mjs'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 function check(ok, status, code) {
   if (!ok) throw Object.assign(new Error(code), { status })
@@ -80,14 +81,15 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
         const [,version,resource,id,action,...extra]=pathname.split('/')
         check(version==='v1' && !extra.length,404,'route_missing')
         const key=headers.get('idempotency-key')
-        function approved(target) {
+        function approved(target,replayTarget=target) {
           check(typeof key==='string' && /^[A-Za-z0-9_-]{8,100}$/.test(key),400,'idempotency_key_required')
           const a=b.approval, now=clock()
           check(a && Number.isSafeInteger(a.expires) && a.expires>=now && a.expires<=now+300000 &&
             equal(a.signature,signature(approvalKey,row.id,target,key,a.expires)),403,'human_approval_required')
-          check(!Object.hasOwn(s.keys,'k:'+key) || s.keys['k:'+key]===target,409,'key_conflict')
-          s.keys['k:'+key]=target
+          check(!Object.hasOwn(s.keys,'k:'+key) || s.keys['k:'+key]===replayTarget,409,'key_conflict')
+          s.keys['k:'+key]=replayTarget
         }
+        if(pathname==='/v1/promise-payers' && method==='POST')return createCounterparty(s,b,approved)
         if(resource==='documents')return businessDocuments(row,method,id,action,b,approved,key,clock())
         if(pathname==='/v1/monthly-cashflow'){
           check(method==='GET',405,'cashflow_method')
@@ -126,6 +128,7 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           }
           result=listFloors(s,accounts)
         }
+        else if(method==='GET' && !id && resource==='promise-payers') result=knownPromisePayers(s,clock())
         else if(method==='GET' && !id && resource==='payees') result={payees:s.payees}
         else if(method==='GET' && !id && resource==='transactions'){
           const direction=q.get('direction')
