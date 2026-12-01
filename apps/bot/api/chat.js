@@ -1009,6 +1009,12 @@ export function makeHandler(env=process.env, request=fetch){
    await rememberPromise();
    return send(200,{code:'promise_clarification',error:clarificationQuestion(collection),...(payerDirectory?{payerDirectory}:{})});
  }
+ async function sendPromiseStatus(){
+   await rememberPromise();
+   const error=promiseReview?'Проверьте карточку. Для регистрации нажмите «Записать план-поступление».':
+     decision?.kind==='promiseDecision'?'Решение принимается в открытой карточке план-поступления.':'Карточка план-поступления ещё не подготовлена.';
+   return send(200,{code:'promise_review_status',error,...(promiseReview?{promiseReview}:{})});
+ }
  async function sendCounterpartyResult(narrative){
    if(counterpartyForm && !counterpartyForm.name)await remember({...session,counterpartyName:true});
    await rememberPromise();
@@ -1016,7 +1022,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  const providerFailure=(code,error)=>{
    if(code.startsWith('model_')){
-     if(promiseReview)return send(200,{code:'promise_review_status',error:'Проверьте карточку. Для регистрации нажмите «Записать план-поступление».',promiseReview});
+     if(promiseReview)return sendPromiseStatus();
      if(counterparty)return sendCounterpartyResult({code:'counterparty_form_status',error:counterpartyStatus(counterpartyForm)});
      if(collection && !collection.complete)return sendPromiseQuestion();
    }
@@ -1333,12 +1339,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
  if(!m.tool_calls?.length && (collection?.complete || decision?.kind==='promiseDecision') &&
     (claimsPromiseSaved(m.content) || collection?.complete && !promiseReview && claimsPromiseCard(m.content))){
-   if(retriedPromise || round>=4){
-     await rememberPromise();
-     const error=promiseReview?'Проверьте карточку. Для регистрации нажмите «Записать план-поступление».':
-       decision?.kind==='promiseDecision'?'Решение принимается в открытой карточке план-поступления.':'Карточка план-поступления ещё не подготовлена.';
-     return send(200,{code:'promise_review_status',error,...(promiseReview?{promiseReview}:{})});
-   }
+   if(retriedPromise || round>=4)return sendPromiseStatus();
    retriedPromise=true;
    messages.push({role:'system',content:'Запись в банке ещё не выполнена. Сообщи только фактическое состояние карточки и доступное действие пользователя.'});
    continue;
