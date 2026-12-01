@@ -38,13 +38,13 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
   async function swipe(dx,dy,returnToStart=false){
     const point=await evaluate(`(()=>{const stage=document.querySelector('${active} .cashflow-plot');stage.scrollIntoView({block:'center',behavior:'instant'});
       const r=stage.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
-    await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})
-    try{
-      await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
-      const positions=returnToStart?[1,2,3,4,5,4,3,2,1,0]:[1,2,3,4,5]
-      for(const i of positions)await command('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:point.x+dx*i/5,y:point.y+dy*i/5}]})
-      await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-    }finally{await command('Emulation.setTouchEmulationEnabled',{enabled:false})}
+    await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
+    const positions=returnToStart?[1,2,3,4,5,4,3,2,1,0]:[1,2,3,4,5]
+    for(const i of positions){
+      await command('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:point.x+dx*i/5,y:point.y+dy*i/5}]})
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))')
+    }
+    await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
   }
   async function revisit(){
     await evaluate("window.previousForecast=document.querySelector('#dashboard').firstElementChild")
@@ -147,10 +147,8 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     const point=await evaluate(`(()=>{const el=${node('.cashflow-plot')};el.scrollIntoView({block:'center',behavior:'instant'});const r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
     if(kind==='desktop')await command('Input.dispatchMouseEvent',{type:'mouseMoved',...point})
     else{
-      await command('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})
       await command('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]})
       await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
-      await command('Emulation.setTouchEmulationEnabled',{enabled:false})
     }
     const dayShown=(await dates())[accountId]
     const mid=days.findIndex(day=>day.date===dayShown)
