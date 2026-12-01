@@ -19,6 +19,7 @@ export function assistantActionModel(url,messages){
   const promise=/^Отмени обещание ([\w-]+)$/.exec(text||'');
   const entry=promise?['preparePromiseReview',{mode:'cancel',id:promise[1]}]:requests.get(text);
   if(!entry)return;
+  if(text===floorRequest && messages.at(-1).role==='tool')return new Response(null,{status:503});
   const [name,args]=entry;
   const message=messages.at(-1).role==='user'?
     {tool_calls:[{id:'review',type:'function',function:{name,arguments:JSON.stringify(args)}}]}:
@@ -51,6 +52,7 @@ export async function checkAssistantActions({evaluate,waitFor,view,press,api,key
   await newChat();
   const originalFloor=await floor();assert.notEqual(originalFloor,50000);
   let last=await ask(floorRequest);assert.equal(await floor(),originalFloor);
+  assert.match(await evaluate(last+'.innerText'),/Сообщение сервиса/);
   await openReview(last);await waitFor(element(settings));
   const displayed=await evaluate(element(settings)+'.innerText');assert.match(displayed,/500/);assert.match(displayed,/BYN/);
   await press(element(settings+' [data-cancel-review]'));await waitFor('!'+element(settings));
@@ -59,6 +61,7 @@ export async function checkAssistantActions({evaluate,waitFor,view,press,api,key
   // Return to the recorded conversation, resolve the review through the server and apply once.
   await command('Page.reload',{});
   await waitFor(element('#log .archived '+card+' '+button));
+  assert.match(await evaluate(element('#log .archived '+card)+".closest('article').innerText"),/Сообщение сервиса/);
   await press(element('#log .archived '+card+' '+button));
   await waitFor(element(settings+' [data-apply-review]'));
   await press(element(settings+' [data-apply-review]'));
