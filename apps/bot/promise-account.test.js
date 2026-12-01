@@ -146,14 +146,14 @@ async function intentHttp(t,mode,completion){
   env.APP_ORIGIN=await listen(app(makeHandler(env,transport)));
   t.after(redis.expire);
   const jar=new Map();
-  async function action(name,fields={}){
-    const headers={'content-type':'application/json',origin:env.APP_ORIGIN,cookie:[...jar.values()].join('; ')};
+  async function action(name,fields={},expected=200,clientJar=jar){
+    const headers={'content-type':'application/json',origin:env.APP_ORIGIN,cookie:[...clientJar.values()].join('; ')};
     const response=await fetch(env.APP_ORIGIN+'/api/chat',{method:'POST',headers,body:JSON.stringify({action:name,...fields})});
-    for(const entry of response.headers.getSetCookie()){const pair=entry.split(';')[0];jar.set(pair.split('=')[0],pair)}
-    const data=await response.json();assert.equal(response.status,200,name+' '+JSON.stringify(data));
+    for(const entry of response.headers.getSetCookie()){const pair=entry.split(';')[0];clientJar.set(pair.split('=')[0],pair)}
+    const data=await response.json();assert.equal(response.status,expected,name+' '+JSON.stringify(data));
     return {...data,timing:response.headers.get('server-timing')};
   }
-  return {action,decisions,modelCalls,writes};
+  return {action,jar,decisions,modelCalls,writes};
 }
 const say=content=>({role:'assistant',content});
 const call=(name,args)=>({role:'assistant',tool_calls:[{id:'p',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
@@ -246,4 +246,90 @@ test('incorrect JeV promise classifications cannot create a card from questions,
   assert.equal(decisions.length,examples.length+1);
   assert.deepEqual((await action('listPromises')).records,opening.records);
   assert.deepEqual(writes,[]);
+});
+
+test('only an explicit counterparty save reaches the bank and retries do not duplicate it',async t=>{
+  const local=await start(0);
+  t.after(local.close);
+  let cookie='';
+  async function post(data){
+    const res=await fetch(local.url+'/api/chat',{method:'POST',headers:{origin:local.url,'content-type':'application/json',cookie},body:JSON.stringify(data)});
+    const session=res.headers.getSetCookie().find(c=>c.startsWith('vsession='));
+    if(session)cookie=session.split(';')[0];
+    return {status:res.status,data:await res.json()};
+  }
+  const action={action:'createCounterparty',requestId:randomUUID(),name:'ООО «Мельница»',confirmed:true};
+  assert.equal((await post(action)).status,409);
+  const before=await post({action:'getOverview'});
+  assert.equal(before.status,200);
+  assert.equal((await post({...action,confirmed:false})).status,400);
+  assert.equal((await post({...action,name:'   '})).status,400);
+  const first=await post(action);
+  assert.deepEqual(first,{status:200,data:{counterparty:{name:action.name}}});
+  assert.deepEqual(await post(action),first);
+  assert.equal((await post({...action,name:'ИП Звон'})).status,409);
+  const after=await post({action:'getOverview'});
+  assert.deepEqual(after.data.accounts,before.data.accounts);
+});
+
+test('payer list follows the current promise question and preserves its amount and date until human review',async t=>{
+  const declaration='мне пообещали 100 руб 20 декабря';
+  const {action,jar,modelCalls,writes}=await intentHttp(t,'off',input=>{
+    const context=input.messages.filter(m=>m.role==='system' && m.content.startsWith('{'))
+      .map(m=>JSON.parse(m.content)).find(m=>m.promiseCollection)?.promiseCollection;
+    if(input.tool_choice?.function?.name==='registerPromise')return call('registerPromise',context.terms);
+    if(context && !context.complete){
+      assert.deepEqual(context.terms,{amountMinor:10000,date:'20 декабря',currency:'BYN'});
+      assert.deepEqual(context.missing,['payer']);
+      assert.equal(input.tool_choice,'none');assert.equal(input.tools,undefined);
+      return say(context.showList?'Выберите плательщика из списка или введите имя.':question);
+    }
+    return say('Проверьте карточку обещания.');
+  });
+  const chatId=(await action('newChat')).chat.id;
+  const ask=(message,fields={},status)=>action('chat',{message,chatId,requestId:randomUUID(),...fields},status);
+  const original=await action('listPromises');
+  const foreign=new Map();
+  await action('getOverview',{},200,foreign);
+  const ownPayer='ИП Только здесь 100';
+  await action('createCounterparty',{name:ownPayer,confirmed:true,requestId:randomUUID()});
+  const initialWrites=[...writes];
+  const first=await ask(declaration);
+  assert.equal(first.payerDirectory.requested,false);
+  assert.equal(first.payerDirectory.source,'bank');
+  assert.ok(first.payerDirectory.payers.length>1);
+  assert.ok(first.payerDirectory.payers.every(row=>Object.keys(row).join()==='name'));
+  assert.ok(first.payerDirectory.payers.some(row=>original.records.some(p=>p.payer===row.name)));
+  const list=await ask('покажи список');
+  assert.equal(list.payerDirectory.requested,true);
+  assert.equal(list.source,'model');assert.deepEqual(list.payerDirectory.payers,first.payerDirectory.payers);
+  const history=await action('getChat',{chatId});
+  assert.equal(history.messages.at(-1).payerDirectoryAvailable,true);
+  assert.ok(!history.messages.slice(0,-1).some(m=>m.payerDirectoryAvailable));
+  assert.ok(!history.messages.some(m=>m.payerDirectory));
+  assert.ok(list.payerDirectory.payers.some(p=>p.name===ownPayer));
+  const otherChat=(await action('newChat',{},200,foreign)).chat.id;
+  const foreignResult=await action('chat',{message:declaration,chatId:otherChat,requestId:randomUUID()},200,foreign);
+  assert.ok(!foreignResult.payerDirectory.payers.some(p=>p.name===ownPayer));
+  await action('openArchive',{chatId},404,foreign);
+  // Archive ownership alone cannot restore or answer a question from a different bank session.
+  const otherBank=new Map([['varchive',jar.get('varchive')],['vsession',foreign.get('vsession')]]);
+  assert.ok(!(await action('openArchive',{chatId},200,otherBank)).messages.some(m=>m.payerDirectoryAvailable));
+  await action('chat',{message:'Плательщик: '+ownPayer,chatId,requestId:randomUUID(),payerQuestionId:list.payerDirectory.questionId},409,otherBank);
+  const restored=await ask('Покажи список');
+  assert.deepEqual(restored.payerDirectory.payers,list.payerDirectory.payers);
+  const payer=ownPayer,selection='Плательщик: '+payer;
+  const stale=await ask(selection,{payerQuestionId:first.payerDirectory.questionId},409);
+  assert.equal(stale.code,'payer_question_changed');
+  const other=(await action('newChat')).chat.id;
+  await action('chat',{message:selection,chatId:other,payerQuestionId:list.payerDirectory.questionId},409);
+  const review=await ask(selection,{payerQuestionId:restored.payerDirectory.questionId});
+  assert.deepEqual(review.promiseReview?.terms,{payer,amountMinor:10000,date:'2026-12-20',currency:'BYN'});
+  assert.ok(!review.payerDirectory);
+  assert.deepEqual(writes,initialWrites);
+  assert.deepEqual((await action('listPromises')).records,original.records);
+  assert.ok(!(await action('openArchive',{chatId})).messages.some(m=>m.payerDirectoryAvailable));
+  for(const publicText of [declaration,'покажи список',selection]){
+    assert.ok(modelCalls.some(input=>input.messages.at(-1)?.content===publicText),'model receives '+publicText);
+  }
 });

@@ -1,3 +1,4 @@
+import {payerPicker} from './payer-directory.js';
 import {decisionLabels} from './workspace-review-labels.js';
 import {renderWorkspaceReview} from './workspace-review.js';
 import {openDocument} from './documents.js';
@@ -286,10 +287,16 @@ function serviceNotice(row,text,events,review){
  renderWorkspaceReview(row,review,workspaceUI);
 }
 let historyUI;
+const payerUI=payerPicker({
+ post,currentChat:()=>historyUI?.id,busy:()=>navigating||sending.has(historyUI?.thread),
+ send:(message,chatId,questionId)=>submitChat(message,undefined,chatId,questionId),
+ writeName(){if(!input.value.trim())input.value='Плательщик: ';input.focus()}
+});
 historyUI=installHistory({
  post,
  blocked(value){navigating=value;log.inert=value;updateComposer()},
  activate(messages,error,background,nodes){
+   payerUI.clear();
    log.replaceChildren(...(nodes||[]));input.value='';
    const lastDraftAnswer=messages.findLast(m=>m.actionLog?.includes('draft_created'));
    for(const message of messages){
@@ -297,6 +304,7 @@ historyUI=installHistory({
      if(message.role==='assistant')renderAssistantAnswer(row,message.text,message.actionLog,message.workspaceReview);
      else if(message.role==='notice')serviceNotice(row,message.text,message.actionLog,message.workspaceReview);
      else {row.textContent=message.text;row.classList.add('mine')}
+     if(message===messages.at(-1) && message.role!=='user' && message.payerDirectoryAvailable===true)payerUI.show(row,null,historyUI.id);
      if(message===lastDraftAnswer)archivedPending(row,historyUI.id);
    }
    if(error)notifyError(error);
@@ -392,10 +400,10 @@ function renderPayeeDirectory(line,directory,chatId){
  filter();
 }
 form.onsubmit=event=>{event.preventDefault();return submitChat(input.value.trim())};
-async function submitChat(message,selection,sourceChat){
+async function submitChat(message,selection,sourceChat,payerQuestionId){
  const thread=historyUI.thread;
- if(!message || navigating || sending.has(thread) || (selection && thread.id!==sourceChat))return;
- sending.add(thread);updateComposer();if(!selection)input.value='';
+ if(!message || navigating || sending.has(thread) || (sourceChat && thread.id!==sourceChat))return;
+ sending.add(thread);updateComposer();payerUI.submitted(thread.id);if(!sourceChat)input.value='';
  document.querySelector('#intro').hidden=true;
  add(log,'article',message).className='mine';
  const line=add(log,'article','Помощник готовит ответ…');line.className='waiting';line.setAttribute('role','status');scroll();
@@ -404,12 +412,13 @@ async function submitChat(message,selection,sourceChat){
  try{
    chatId=await historyUI.ensure(thread);
    historyUI.track(thread,nodes);
-   const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{})});
+   const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{}),...(payerQuestionId?{payerQuestionId}:{})});
    if(line.isConnected){
      if(d.source==='system')serviceNotice(line,d.error,d.actionLog,d.workspaceReview);
      else{renderAssistantAnswer(line,d.message,d.actionLog,d.workspaceReview);line.className='answer'}
      log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
      if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
+     if(d.payerDirectory)payerUI.show(line,d.payerDirectory,chatId);
      if(d.promiseReview)renderPromiseReview(line,d.promiseReview,chatId);
      if(d.draft)card(d);
      else if(d.drafts?.length){

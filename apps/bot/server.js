@@ -14,6 +14,9 @@ export function app(api=handler,readActivity=activity){return http.createServer(
    '/navigation.css':['navigation.css','text/css'], '/navigation.js':['navigation.js','text/javascript'],
    '/workspace-review-labels.js':['workspace-review-labels.js','text/javascript'],
    '/workspace-review.js':['workspace-review.js','text/javascript'],
+   '/markdown.js':['markdown.js','text/javascript'],'/markdown.css':['markdown.css','text/css'],
+   '/vendor/marked/marked.esm.js':['vendor/marked/marked.esm.js','text/javascript'],
+   '/vendor/marked/LICENSE':['vendor/marked/LICENSE','text/plain'],
    '/cashflow-chart.js':['cashflow-chart.js','text/javascript'],
    '/dashboard.js':['dashboard.js','text/javascript'],
    '/mark.svg':['mark.svg','image/svg+xml'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'],
@@ -22,6 +25,7 @@ export function app(api=handler,readActivity=activity){return http.createServer(
    '/fonts/OFL.txt':['fonts/OFL.txt','text/plain'],
    '/action-log.js':['action-log.js','text/javascript'],'/action-log.css':['action-log.css','text/css'],
    '/documents.js':['documents.js','text/javascript'],
+   '/payer-directory.js':['payer-directory.js','text/javascript'],
    '/balance-floor.js':['balance-floor.js','text/javascript'],
    '/promises.js':['promises.js','text/javascript'], '/views.js':['views.js','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
  const page=Object.hasOwn(pages,req.url)&&pages[req.url];if(!page){res.writeHead(404).end();return}

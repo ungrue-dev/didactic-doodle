@@ -1,3 +1,4 @@
+import {requestsPayerDirectory} from './promise-evidence.js';
 import {availableReviewKind} from './workspace-review-kinds.js';
 import {namespace} from './redis-config.js';
 import {actionLogFields} from './public/action-log.js';
@@ -12,6 +13,12 @@ local raw=redis.call('HGET',KEYS[1],ARGV[1])
 if not raw and redis.call('EXISTS',KEYS[2])==0 then return -1 end
 local turns=cjson.decode(raw or '[]')
 local turn=cjson.decode(ARGV[2])
+if ARGV[5]~='' then
+ local n=#turns
+ if turns[n] and turns[n].id==turn.id then n=n-1 end
+ local last=turns[n]
+ if not last or last.id~=ARGV[5] or not last.payerDirectoryAvailable or last.promiseBinding~=ARGV[6] then return -3 end
+end
 for i,old in ipairs(turns) do
  if old.id==turn.id then
   if old.user~=turn.user then return -2 end
@@ -67,8 +74,8 @@ export function chatHistory(env,request,sid,timing){
  const key=namespace(env)+':history:v2:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+sid;
  // The hash tag puts the reservation in the existing archive's Redis Cluster slot.
  const reservation=id=>'{'+key+'}:empty:'+id;
- async function save(id,turn){
-   return command(['EVAL',saveTurn,2,key,reservation(id),id,JSON.stringify(turn),turn.user.slice(0,60)||'Новый чат',new Date().toISOString()]);
+ async function save(id,turn,questionId='',binding=''){
+   return command(['EVAL',saveTurn,2,key,reservation(id),id,JSON.stringify(turn),turn.user.slice(0,60)||'Новый чат',new Date().toISOString(),questionId,binding]);
  }
  async function page(id,cursor,size){
    const [encoded,next,meta,turns]=await command(['EVAL',readPage,2,key,reservation(id),id,cursor,size],4*1024*1024);
@@ -82,7 +89,7 @@ export function chatHistory(env,request,sid,timing){
      if(await command(['SET',reservation(chat.id),JSON.stringify(chat),'EX',86400,'NX'])!=='OK')return null;
      return chat;
    },
-   async accept(id,requestId,message){return save(id,{id:requestId,user:archiveText(message,'user'),pending:true})},
+   async accept(id,requestId,message,questionId,binding){return save(id,{id:requestId,user:archiveText(message,'user'),pending:true},questionId,binding)},
    async conversation(id,requestId,query){
      const raw=await command(['HGET',key,id],4*1024*1024);
      if(!raw)return null;
@@ -98,7 +105,7 @@ export function chatHistory(env,request,sid,timing){
      const priorTurns=current<0?turns:turns.slice(0,current);
      const promiseBinding=priorTurns.at(-1)?.promiseBinding;
      const boundary=priorTurns.findLastIndex(t=>t.promiseBinding!==promiseBinding);
-     const promiseInputs=promiseBinding?priorTurns.slice(boundary+1).slice(-7).map(t=>t.user):[];
+     const promiseInputs=promiseBinding?priorTurns.slice(boundary+1).map(t=>t.user).filter(text=>!requestsPayerDirectory(text)).slice(-7):[];
      const lastTurn=turns.findLast(t=>t.id!==requestId);
      const pointer=lastTurn?.workspaceReview;
      const reminder=lastTurn?.reviewReminder;
@@ -112,12 +119,12 @@ export function chatHistory(env,request,sid,timing){
      const raw=await command(['HGET',key,id],4*1024*1024);
      return Boolean(raw && JSON.parse(raw).some(turn=>turn.workspaceReview?.id===reviewId && availableReviewKind(turn.workspaceReview.preview?.kind)));
    },
-   async read(id,cursor,includeIndex=false,allTurns=includeIndex){
+   async read(id,cursor,includeIndex=false,allTurns=includeIndex,binding){
      const {page:index,meta,turns:raw}=await page(id,0,includeIndex?100:0);
      if(!meta || !raw)return null;
      const chat=JSON.parse(meta);
      const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=allTurns?0:Math.max(0,end-25);
-     return {chat,...(includeIndex?index:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},...(t.pending?[]:[{role:t.source==='system'?'notice':'assistant',text:t.assistant,...(availableReviewKind(t.workspaceReview?.preview?.kind)?{workspaceReview:t.workspaceReview}:{}),...actionLogFields(t.actionLog)}])])};
+     return {chat,...(includeIndex?index:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},...(t.pending?[]:[{role:t.source==='system'?'notice':'assistant',text:t.assistant,...(binding && t===turns.at(-1) && t.promiseBinding===binding && t.payerDirectoryAvailable?{payerDirectoryAvailable:true}:{}),...(availableReviewKind(t.workspaceReview?.preview?.kind)?{workspaceReview:t.workspaceReview}:{}),...actionLogFields(t.actionLog)}])])};
    },
    async append(id,requestId,message,response,transferContext,reference,reviewReminder,previousGuide,promiseBinding){
      const user=archiveText(message,'user');
@@ -128,7 +135,7 @@ export function chatHistory(env,request,sid,timing){
      const preview=review?.preview;
      const guide=preview?{kind:preview.kind,...(preview.mode?{mode:preview.mode}:{}),...(preview.status?{status:preview.status}:{}),...(preview.label?{label:preview.label}:{})}:
        reviewReminder?.startsWith('workspace:')?previousGuide:undefined;
-     const turn={id:requestId||randomUUID(),user,assistant,...(promiseBinding?{promiseBinding}:{}),...(guide?{reviewGuide:guide}:{}),...(pointer?{workspaceReview:pointer}:{}),...(reviewReminder?{reviewReminder}:{}),...(response.source==='system'?{source:'system'}:{}),...actionLogFields(response.actionLog),...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
+     const turn={id:requestId||randomUUID(),user,assistant,...(promiseBinding?{promiseBinding,...(response.payerDirectory?{payerDirectoryAvailable:true}:{})}:{}),...(guide?{reviewGuide:guide}:{}),...(pointer?{workspaceReview:pointer}:{}),...(reviewReminder?{reviewReminder}:{}),...(response.source==='system'?{source:'system'}:{}),...actionLogFields(response.actionLog),...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
      return await save(id,turn)===1;
    }
  };

@@ -7,7 +7,15 @@ const normalize=text=>text.normalize('NFKC').toLowerCase().replace(/ё/g,'е').t
 const blocked=/(?:^|\s)(?:не|отмени|отмена|если|какие|сколько|покажи|какой|перечисли|прогноз|почему|объясни|оплати|переведи|подпиши|открой|спасибо|подтверждаю|подтверди|отказываюсь|готово|согласен|согласна|окей|привет|приветствую|пока|баланс|документы|операции|платеж|погода|как дела|отчёт|отчет|расскажи|проверь|забудь|помоги)(?=[\s,.!?]|$)|\?/iu;
 const corrections=/^(?:(?:нет|точнее|поправка|исправление)[,:\s]+|(?:исправь|поменяй|замени|смени)\s+(?:(?:сумму|дату|плательщика)\s+)?(?:на\s+)?)/iu;
 const moneyToken=/(?<![\p{L}\d.,+−-])([+−-]?\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?)(?!\d|[.,]\d)/gu;
-const currencies=new RegExp('(?<!\\p{L})(?:byn|бун(?:ах|ами|ов|ы|а)?|белорусск(?:их|ие|ий|ого|ими)\\s+рубл(?:ей|ями|я|ь|и)|usd|доллар(?:ов|ами|ах|а|ы)?|eur|евро|rub|рубл(?:ей|и|ях|я|ь))'+end,'giu');
+const ruble='руб(?:л(?:ей|ями|ях|и|я|ь)|\\.)?';
+const russianRuble='(?:(?:российск[а-я]*|рос[.]?)\\s+'+ruble+'|'+ruble+'\\s+(?:рф|россии)|rub|rur|₽)';
+const currencies=new RegExp('(?<!\\p{L})(?:'+russianRuble+'|byn|бун(?:ах|ами|ов|ы|а)?|белорусск(?:их|ие|ий|ого|ими)\\s+'+ruble+'|usd|доллар(?:ов|ами|ах|а|ы)?|eur|евро|'+ruble+')'+end,'giu');
+export function requestsPayerDirectory(input){
+  if(typeof input!=='string')return false;
+  const text=normalize(input).replace(/[,!.?]+/gu,' ').replace(/(?:^|\s)пожалуйста(?=\s|$)/gu,' ').replace(/\s+/gu,' ').trim();
+  return /^(?:(?:покажи(?:те)?|дай(?:те)?|выведи(?:те)?|открой(?:те)?|хочу (?:увидеть|посмотреть)|можно(?: посмотреть)?)\s+)?(?:весь\s+)?(?:список|варианты)(?:\s+(?:известных\s+)?(?:плательщиков|клиентов))?$/u.test(text) ||
+    /^(?:кто (?:есть )?в списке|(?:перечисли(?:те)?|покажи(?:те)?) (?:известных )?плательщиков)$/u.test(text);
+}
 const required=['payer','amountMinor','currency','date'];
 const minsk=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Minsk',year:'numeric',month:'2-digit',day:'2-digit'});
 const isoDate=(year,month,day)=>{
@@ -54,7 +62,7 @@ function promisedAccount(inputs){
   return {};
 }
 function currencyCode(raw){
-  if(/^(?:byn|бун|белорусск)/iu.test(raw))return 'BYN';
+  if(/^(?:byn|бун|белорусск)/iu.test(raw) || /^(?:руб[.]?|рубл(?:ей|ями|ях|и|я|ь))$/iu.test(raw))return 'BYN';
   if(/^(?:usd|доллар)/iu.test(raw))return 'USD';
   return null;
 }
@@ -91,6 +99,14 @@ export function promiseEvidence(messages,today=minsk.format(Date.now())){
   for(const entry of messages){
     if(typeof entry!=='string' || entry.length>1200)return null;
     let text=entry.normalize('NFKC').replace(/\s+/gu,' ').trim();
+    if(requestsPayerDirectory(text)){
+      if(terms.payer)active=false;
+      continue;
+    }
+    const selected=active && !terms.payer && /^плательщик:\s*(.+)$/iu.exec(text);
+    if(selected && selected[1].length<=80 && !/[\p{Cc}]/u.test(entry) && !requestsPayerDirectory(selected[1])){
+      terms.payer=selected[1].trim();errors.delete('payer');continue;
+    }
     const replacing=corrections.test(text);
     text=text.replace(corrections,'').replace(/^не\s+[^,]+,\s*а\s+/iu,'');
     const declared=declaration.test(text);

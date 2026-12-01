@@ -134,8 +134,8 @@ export async function checkAssistantActions({evaluate,waitFor,view,press,api,key
   const reserve='#dashboard .account-forecast[data-account-id="reserve"]';
   await waitFor(`location.hash==='#overview' && document.activeElement===${element(reserve+' [role=slider]')}`);
   assert.deepEqual(await readDates(),{...priorDates,reserve:target});
-  assert.equal(await evaluate("document.querySelector('#dashboard .account-forecast:not([hidden])')?.dataset.accountId"),'reserve');
-  assert.equal(await evaluate("document.querySelectorAll('#dashboard .account-forecast:not([hidden])').length"),1);
+  assert.equal(await evaluate("document.querySelector('#dashboard .account-forecast:not([inert])')?.dataset.accountId"),'reserve');
+  assert.equal(await evaluate("document.querySelectorAll('#dashboard .account-forecast:not([inert])').length"),1);
   assert.equal(await evaluate(`${element(reserve+' [role=slider]')}.getAttribute('aria-valuenow')`),String(Number(target.slice(-2))));
   assert.equal(await evaluate(`(()=>{const r=${element(reserve)}.getBoundingClientRect();return r.top>=-1 && r.top<innerHeight && r.bottom>0})()`),true);
   await evaluate("Promise.all(Array.from(document.querySelectorAll('.cashflow-plot')).flatMap(plot=>plot.getAnimations().map(animation=>animation.finished))).then(()=>true)");

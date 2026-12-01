@@ -51,3 +51,19 @@ test('day and month follow the next matching Minsk date, with explicit leap-year
   assert.equal(evidence(['Ромашка обещала 100 BYN 29 февраля'],'2025-12-31').complete,false);
   assert.ok(verifiedPromise({...full,date:'2028-02-29'},['Ромашка обещала 100 BYN 29 февраля 2028 года'],today));
 });
+
+test('directory queries preserve an active missing payer but never become a payer or replace other banking requests',()=>{
+  const text='мне пообещали 100 руб 20 декабря';
+  for(const request of ['покажи список','список','Пожалуйста, покажите варианты плательщиков!']){
+    assert.deepEqual(evidence([text,request],today),evidence([text],today));
+    assert.equal(evidence([request],today),null);
+  }
+  for(const request of ['Покажи список обещаний','Покажи список документов'])assert.equal(evidence([text,request],today),null);
+  const terms={...full,date:'20 декабря',payer:'ООО «Авто 100» и К'};
+  assert.deepEqual(evidence([text,'покажи список','Плательщик: '+terms.payer],today).terms,terms);
+  for(const suffix of ['российских рублей','руб. РФ','RUB','₽','рос. руб.']){
+    const candidate=evidence(['мне пообещали 100 '+suffix+' 20 декабря'],today);
+    assert.ok(candidate.missing.includes('currency'),suffix);
+    assert.ok(!candidate.terms.currency,suffix);
+  }
+});

@@ -29,6 +29,8 @@ export function fixtureRedis(){
      if(args[1].includes('table.insert(turns')){
        if(!hash.has(id) && !cache.has(reservation))return Response.json({result:-1});
        const turns=JSON.parse(hash.get(id)||'[]'),turn=JSON.parse(args[6]);
+       const last=turns.at(-1)?.id===turn.id?turns.at(-2):turns.at(-1);
+       if(args[9] && (last?.id!==args[9] || !last?.payerDirectoryAvailable || last.promiseBinding!==args[10]))return Response.json({result:-3});
        const position=turns.findIndex(x=>x.id===turn.id);
        if(position>=0){
          const previous=turns[position];

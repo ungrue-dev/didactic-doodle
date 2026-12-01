@@ -6,39 +6,7 @@ function element(parent,tag,text){
   parent.append(node);
   return node;
 }
-function inline(parent,text){
-  const markers=/(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\(https?:\/\/[^\s()]+\))/gi;
-  let pos=0;
-  for(const match of text.matchAll(markers)){
-    parent.append(text.slice(pos,match.index));
-    const token=match[0];
-    if(token[0]==='['){
-      const end=token.indexOf('](');
-      let url;
-      try{url=new URL(token.slice(end+2,-1))}catch{}
-      if(url && ['http:','https:'].includes(url.protocol) && !url.username && !url.password){
-        const link=element(parent,'a',token.slice(1,end));link.href=url.href;link.rel='noreferrer noopener';
-      }else parent.append(token);
-    }else{
-      const n=token.startsWith('**')?2:1;
-      element(parent,token[0]==='`'?'code':n===2?'strong':'em',token.slice(n,-n));
-    }
-    pos=match.index+token.length;
-  }
-  parent.append(text.slice(pos));
-}
-export function markdown(parent,text){
-  parent.replaceChildren();
-  let block;
-  for(const line of text.split(/\r?\n/)){
-    if(!line.trim()){block=null;continue}
-    const bullet=/^\s*([-*+]|\d+\.)\s+(.+)$/.exec(line);
-    const tag=bullet?(/^\d/.test(bullet[1])?'ol':'ul'):'p';
-    if(block?.localName!==tag) block=element(parent,tag);
-    else if(!bullet) block.append(document.createElement('br'));
-    inline(bullet?element(block,'li'):block,bullet?bullet[2]:line);
-  }
-}
+export {markdown} from './markdown.js';
 function emphasizeText(button){
   if (matchMedia('(prefers-reduced-motion: reduce)').matches)return;
   for(const animation of button.getAnimations())if(animation.id==='text-activation')animation.cancel();

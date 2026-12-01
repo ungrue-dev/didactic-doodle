@@ -1,3 +1,4 @@
+import {counterpartyKey} from './counterparties.mjs';
 import {accountCatalog, resolvePromiseAccount} from './forecast-accounts.mjs';
 import {randomUUID} from 'node:crypto';
 const formatter=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Minsk',year:'numeric',month:'2-digit',day:'2-digit'});
@@ -29,6 +30,25 @@ export function dueDate(input,now){
   if(Object.hasOwn(special,value))return dateOf(today+special[value]*day);
   const m=/^через (\d{1,3}) (день|дня|дней|неделю|недели|недель)$/.exec(value);
   return m?dateOf(today+Number(m[1])*(m[2].startsWith('нед')?7:1)*day):null;
+}
+// A payer can be new. Suggest only people this session knows from a posted
+// incoming payment or a recorded promise, without disclosing their transactions.
+export function knownPromisePayers(state,now){
+  const payees=new Map(state.payees.map(row=>[row.id,row.name]));
+  const names=new Map();
+  function add(raw){
+    if(typeof raw!=='string')return;
+    const name=raw.trim();
+    if(!name || name.length>80 || /[\p{Cc}]/u.test(name))return;
+    const key=counterpartyKey(name);
+    if(!names.has(key))names.set(key,name);
+  }
+  for(const row of state.counterparties||[])add(row.name);
+  for(const tx of state.tx){
+    if(tx.direction==='incoming' && (!tx.status || tx.status==='posted') && Date.parse(tx.at)<=Number(now))add(payees.get(tx.payeeId));
+  }
+  for(const promise of Object.values(state.promises||{}))add(promise.payer);
+  return {payers:[...names.values()].sort((a,b)=>a.localeCompare(b,'ru')).map(name=>({name}))};
 }
 export function promiseSnapshot(state,now,accounts=accountCatalog){
   const today=formatter.format(now),mid=epoch(today),d=new Date(mid);

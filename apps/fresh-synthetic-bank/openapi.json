@@ -714,6 +714,130 @@
         }
       }
     },
+    "/v1/promise-payers": {
+      "get": {
+        "summary": "Suggest payer names saved by this session, previously received in posted income or used in recorded promises",
+        "responses": {
+          "200": {
+            "description": "Known payer names",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "payers"
+                  ],
+                  "properties": {
+                    "payers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Save a named incoming counterparty in this bank session after human confirmation",
+        "description": "Approval target is promise-payer:create: followed by the lowercase hex SHA-256 digest of the submitted UTF-8 name. An equivalent saved name returns the original spelling. No payment details or promises are created.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,100}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "approval"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "approval": {
+                    "type": "object",
+                    "required": [
+                      "expires",
+                      "signature"
+                    ],
+                    "properties": {
+                      "expires": {
+                        "type": "integer",
+                        "description": "Unix milliseconds; up to five minutes ahead"
+                      },
+                      "signature": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved counterparty, including idempotent and equivalent-name replays",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "payer"
+                  ],
+                  "properties": {
+                    "payer": {
+                      "type": "object",
+                      "required": [
+                        "name"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name or missing idempotency key"
+          },
+          "403": {
+            "description": "Proposal credential and explicit human approval required"
+          },
+          "409": {
+            "description": "Key already used for a different action"
+          }
+        }
+      }
+    },
     "/v1/promises": {
       "get": {
         "summary": "Read promises and calendar week/month income totals from this session",
