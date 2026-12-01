@@ -137,7 +137,9 @@ test('banking questions use scoped read-only bank tools, including missing and u
   await t.test('retired settings cannot read or write bank data through the gateway or the model',async()=>{
     assert(!Object.hasOwn(a.overview,'taxes'));
     const offset=bankRequests.length;
-    for(const payload of [{action:'getTaxes'},{action:'setTaxes',version:1,inputs:{regime:'single-tax'}}]){
+    const inputs={regime:'income-tax',year:2026,quarter:1,incomeMinor:10000,thresholdIncomeMinor:10000,
+      expensesMinor:0,deductionsMinor:0,paidMinor:0,priorAccruedMinor:0};
+    for(const payload of [{action:'getTaxes'},{action:'setTaxes',version:1,inputs}]){
       const {status}=await a.http('/api/chat',payload);
       assert.equal(status,400);
     }
