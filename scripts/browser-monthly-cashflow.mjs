@@ -70,6 +70,13 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     await capture(label)
   }
   await showing(0)
+  assert.equal(await evaluate(element(previousButton)+'.getAttribute("aria-label")'),'Предыдущий счёт')
+  assert.equal(await evaluate(element(nextButton)+'.getAttribute("aria-label")'),'Следующий счёт')
+  await evaluate(element(nextButton)+'.focus()')
+  for(const [key,keyCode,index] of [['End',35,ids.length-1],['ArrowLeft',37,ids.length-2],['Home',36,0]]){
+    for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:keyCode})
+    await showing(index)
+  }
   await checkGeometry()
   await captureAtTop('account-forecasts')
   if(kind==='mobile'){
@@ -87,7 +94,7 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
   for(const [i,accountId] of ids.entries()){
     if(i>0)await press(element(nextButton))
     await showing(i);await checkGeometry()
-    const {currency,days}=model.accounts.find(series=>series.accountId===accountId)
+    const {currency,days,currentBalanceMinor}=model.accounts.find(series=>series.accountId===accountId)
     const account=open.find(row=>row.id===accountId)
     const card=cards+'[data-account-id="'+accountId+'"]'
     const node=selector=>element(card+' '+selector)
@@ -144,7 +151,7 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     }else if(i===2){
       await key('Home',36);await checkDay(0)
     }
-    let projected=series.currentBalanceMinor
+    let projected=currentBalanceMinor
     for(const day of days.filter(row=>row.date>=model.today)){
       assert(!Object.hasOwn(day,'taxDueMinor'))
       projected+=day.expectedIncomingMinor-day.estimatedOutgoingMinor
