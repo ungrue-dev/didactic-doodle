@@ -851,10 +851,11 @@ test('every fragment reaches the provider and only model-requested reviews can b
    assert.equal(url,'https://openrouter.ai/api/v1/chat/completions');
    const {messages}=JSON.parse(options.body);
    const user=messages.findLast(m=>m.role==='user').content;
-   if(user==='постоянный сбой формата' || user==='повтори ответ'){
+   if(['постоянный сбой формата','повтори ответ','поправь сумму пожалуйста'].includes(user)){
      const count=(malformedCalls.get(user)||0)+1;malformedCalls.set(user,count);
      assert(!JSON.stringify(messages).includes(markup));
-     const content=count===1 || user==='постоянный сбой формата'?markup:'Ответ модели после восстановления.';
+     const invalid=user==='поправь сумму пожалуйста'?'Названия из accountChoices есть в истории. Опиши проверенный результат по строкам.':markup;
+     const content=count===1 || user==='постоянный сбой формата'?invalid:'Ответ модели после восстановления.';
      return Response.json({choices:[{message:{role:'assistant',content}}]});
    }
    if(first){turns.push(user);first=false}
@@ -891,10 +892,10 @@ test('every fragment reaches the provider and only model-requested reviews can b
    else assert.equal(draftPosts,0);
  }
  const readsBefore=bankReads;
- for(const [message,status] of [['постоянный сбой формата',503],['повтори ответ',200]]){
+ for(const [message,status] of [['постоянный сбой формата',503],['повтори ответ',200],['поправь сумму пожалуйста',200]]){
    const r=await fetch(address+'/api/chat',{method:'POST',headers:{origin:address,cookie,'content-type':'application/json'},body:JSON.stringify({action:'chat',message})});
    const data=await r.json();assert.equal(r.status,status);assert.equal(malformedCalls.get(message),2);assert(!Object.hasOwn(data,'actionLog'));
-   assert(!JSON.stringify(data).includes('DSML'));
+   assert(!JSON.stringify(data).includes('DSML'));assert(!JSON.stringify(data).includes('accountChoices'));
    if(status===503)assert.equal(data.code,'model_malformed');else assert.equal(data.message,'Ответ модели после восстановления.');
  }
  assert.equal(bankReads,readsBefore);assert.equal(draftPosts,1);

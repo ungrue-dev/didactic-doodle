@@ -313,3 +313,85 @@ test('a complete single payment uses its named account and exact directory recip
   assert.deepEqual((await action({action:'getOverview'})).accounts,before.accounts);
   assert.deepEqual(await ledger(),initial);
 });
+
+test('spoken transfers, corrections and a declined repeat keep only the authorised bank terms',async t=>{
+  const calls=[],verified=[];
+  const requestTool=(name,args)=>({tool_calls:[{id:'one',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
+  let invalidRefusal=false,correctionSummaries=0;
+  const model=(_url,options)=>{
+    const {messages,tool_choice,tools}=JSON.parse(options.body),name=tool_choice?.function?.name;
+    const user=messages.findLast(m=>m.role==='user').content;
+    calls.push({user,name,tool_choice});
+    const contexts=messages.filter(m=>m.role==='tool' || m.role==='system' && m.content.startsWith('{'))
+      .map(m=>{try{return JSON.parse(m.content)}catch{return {}}});
+    const evidence=contexts.findLast(c=>c.verifiedTerms)?.verifiedTerms;
+    let message;
+    if(name==='proposeBatch'){
+      const rows=contexts.find(c=>c.requestedRows).requestedRows;
+      message=requestTool(name,{items:rows});
+    }else if(name==='propose')message=requestTool(name,evidence);
+    else if(name==='collect')message=requestTool(name,{mode:'start'});
+    else if(name==='transactions')message=requestTool(name,{});
+    else if(contexts.some(c=>c.repeatDeclined)){
+      assert.equal(tool_choice,'none');assert.equal(tools,undefined);
+      message=invalidRefusal?requestTool('propose',{payeeId:'p0',amountMinor:1000,accountId:'main',currency:'BYN'}):{content:'Не буду повторять перевод.'};
+    }else{
+      const latest=contexts.at(-1)||{};
+      if(latest.missingFields)verified.push(latest);
+      if(user.startsWith('12…') && latest.reviewedDrafts && correctionSummaries++===0){
+        message={content:'Что уточнить? Опиши проверенный результат по строкам. Названия из accountChoices есть в истории.'};
+      }else message={content:latest.missingFields?'Уточните '+latest.missingFields.join(', ')+'.':
+        latest.reviewedDrafts?'Проверьте карточку каждого черновика.':'Прочитайте доступные варианты.'};
+    }
+    return Response.json({choices:[{message}]});
+  };
+  const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+  const jar=new Map();
+  async function query(path,data){
+    const headers={Cookie:[...jar.values()].join('; '),Origin:demo.url,'Content-Type':'application/json'};
+    const res=await fetch(demo.url+path,{headers,method:data?'POST':'GET',body:JSON.stringify(data)});
+    for(const entry of res.headers.getSetCookie()){const cookie=entry.split(';')[0];jar.set(cookie.split('=')[0],cookie)}
+    const result=await res.json();assert.equal(res.status,200,data?.message+' '+(result.code||''));return result;
+  }
+  const action=data=>query('/api/chat',data), activity=async view=>(await query('/api/activity?view='+view))[view];
+  const newChat=async()=>(await action({action:'newChat'})).chat.id;
+  let chatId=await newChat();
+  const ask=message=>action({action:'chat',chatId,requestId:randomUUID(),message});
+  const accounts=(await action({action:'getOverview'})).accounts,before=await activity('transactions');
+  const payee=id=>before.find(tx=>tx.payeeId===id).payeeName;
+  const [p,q]=['p1','p0'].map(payee);
+  const batch=await ask('Два перевода нужны: с основного счёта 5,60 BYN получателю '+p+'; а с резервного счёта 8,35 BYN получателю '+q+'. Подготовь оба.');
+  assert.deepEqual(batch.drafts?.map(c=>[c.draft.payeeId,c.draft.accountId,c.draft.amountMinor]),[['p1','main',560],['p0','reserve',835]]);
+  chatId=await newChat();
+  const single=await ask('Платёж надо… ну, переведи с основного '+p+' 3,75 BYN. Только подготовь.');
+  assert.equal(single.draft?.amountMinor,375);assert.equal(single.draft?.payeeId,'p1');
+  chatId=await newChat();
+  const named=await ask('Оплати, пожалуйста, получателю '+p);
+  assert(!named.draft && !named.payeeDirectory);assert.equal(verified.at(-1).verifiedTerms.payeeId,'p1');
+  await ask('С основного в BYN. Сумму пока не указал.');
+  assert.deepEqual(verified.at(-1).verifiedTerms,{payeeId:'p1',currency:'BYN',accountId:'main'});
+  assert.equal(verified.at(-1).missingFields.length,1);
+  const fixed=await ask('12… нет, поправка: 7,25 BYN');
+  assert.equal(fixed.draft?.amountMinor,725);assert.equal(fixed.draft?.payeeId,'p1');
+  assert.equal(correctionSummaries,2);assert.doesNotMatch(fixed.message,/accountChoices|Опиши проверенный/iu);
+  assert.equal(fixed.draft?.accountId,'main');assert.equal(fixed.draft?.currency,'BYN');
+  const pending=await activity('pending');assert.equal(pending.length,4);
+
+  chatId=await newChat();
+  for(const text of ['Оплати, пожалуйста, получателю '+p+' при условии одобрения',
+    'Подготовь перевод минус 10 BYN с основного счёта получателю '+p,'Не повторяй последний перевод.']){
+    assert(!(await ask(text)).draft);assert.ok(!calls.some(c=>c.user===text && c.name==='propose'));
+  }
+  await ask('/повтор '+q);
+  const refusal='Не повторяй.';
+  invalidRefusal=true;
+  const declined=await ask(refusal);
+  assert.equal(declined.code,'repeat_declined');
+  assert.ok(calls.filter(c=>c.user===refusal).every(c=>c.tool_choice==='none'));
+  invalidRefusal=false;
+  const after=await ask('t198');assert(!after.draft);
+  assert.ok(!calls.some(c=>c.user==='t198' && c.name==='transactions'));
+  assert.deepEqual(await activity('pending'),pending);
+  assert.deepEqual((await action({action:'getOverview'})).accounts,accounts);
+  assert.deepEqual(await activity('transactions'),before);
+});

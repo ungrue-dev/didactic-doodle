@@ -1,5 +1,10 @@
 import {decisionLabels} from './public/workspace-review-labels.js';
 
+// These are internal field names and model-directed instructions that have appeared in visible completions.
+export function containsModelInstructions(text){
+ return /\b(?:accountChoices|requestedRows|workspaceInstructions|pending_human_review|tool_calls)\b|(?:опиши|сформулируй)\s+(?:проверенный результат|следующий шаг по проверенным фактам)|(?:не используй|не показывай)\s+(?:технические термины|(?:API|служебные)[- ]имена)|ответь(?:те)?\s+пользователю\s+(?:по-русски|своими словами)/iu.test(text);
+}
+
 // Expose only capabilities and public UI labels to the model. Tickets stay in the response to the browser.
 export const paymentFieldLabels={accountId:'счёт списания',payeeId:'получатель',amountMinor:'сумма',currency:'валюта'};
 export const draftActions=[decisionLabels.draft,decisionLabels.rejectDraft];

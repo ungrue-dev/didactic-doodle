@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareSettingsProposal as prepare,validateSettingsTool} from './settings-proposals.js';
+import {prepareSettingsProposal as prepare,validateSettingsTool,invalidFloorAmount,requestedSettingTool} from './settings-proposals.js';
 import {handler} from '../fresh-synthetic-bank/core.mjs';
 import {sqliteStore} from '../fresh-synthetic-bank/sqlite-store.mjs';
 
@@ -59,4 +59,17 @@ test('SQLite compares a reviewed floor atomically, supports replay and preserves
   assert.equal((await save(null,{expectedFloorMinor:300})).status,409);
   assert.equal((await save(null,{expectedFloorMinor:winner})).status,200);
   assert.equal((await save(50)).status,200);
+});
+
+test('prepare-only wording preserves a human-reviewed floor, and negative floors are caught before tool selection',async()=>{
+  const {read}=fixture();
+  const message='Подготовь изменение порога остатка основного счёта на 513,27 BYN. Не сохраняй без моего нажатия.';
+  assert.equal(requestedSettingTool(message),'prepareBalanceFloor');
+  assert.equal((await prepare('prepareBalanceFloor',{...mainFloor,floorMinor:51327},message,read)).preview.floorMinor,51327);
+  for(const amount of ['минус 50','−50','-50']){
+    const request='Поставь порог остатка '+amount+' BYN на основном счёте.';
+    assert.equal(requestedSettingTool(request),'prepareBalanceFloor');
+    assert.equal(invalidFloorAmount(request),true);
+  }
+  assert.equal(invalidFloorAmount(message),false);
 });

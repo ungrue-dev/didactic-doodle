@@ -116,3 +116,13 @@ test('a specific account scopes the monthly tool, the unassigned bucket and week
     assert.equal('currencies' in period,false);
   }
 });
+
+test('a guessed account cannot answer an explicit request for one unnamed BYN account',async()=>{
+  const {bank}=fixture();
+  const args={accountId:'main',date:'monthEnd'};
+  const result=await readFinanceTool('monthlyCashflow',args,bank,'Сколько будет на счёте в BYN? Нужен отдельный остаток одного счёта.');
+  assert.equal(result.status,'choose_one_account');
+  assert.deepEqual(result.choices.map(row=>row.accountId),['main','reserve']);
+  assert.deepEqual(result.accounts,[]);
+  assert.equal((await readFinanceTool('monthlyCashflow',args,bank,'Сколько на основном счёте в BYN?')).status,'ok');
+});

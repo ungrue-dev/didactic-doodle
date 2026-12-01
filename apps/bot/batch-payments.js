@@ -238,7 +238,7 @@ export function verifyBatch(message, items, accounts, payees, groundedRecipient,
   // The unquoted header can describe the request and a common source, but may
   // not contain another amount, recipient, exception or instruction.
   header=header.replace(separators,' ').trim();
-  const headerWord=/^(?:[2-8]|два|две|три|четыре|пять|шесть|семь|восемь|подготов[а-я]*|созда[а-я]*|сдела[а-я]*|оплат[а-я]*|переведи[а-я]*|отправ[а-я]*|нуж[а-я]*|пожалуйста|по|учебн[а-я]*|отдельн[а-я]*|платеж[а-я]*|перевод[а-я]*|черновик[а-я]*|кажд[а-я]*|обоим|двум|получател[а-я]*|с|со|из|на|для|счет[а-я]*|основн[а-я]*|резервн[а-я]*|валютн[а-я]*|main|reserve|usd|и|без|отправки)$/u;
+  const headerWord=/^(?:[2-8]|два|две|три|четыре|пять|шесть|семь|восемь|подготов[а-я]*|созда[а-я]*|сдела[а-я]*|оплат[а-я]*|переведи[а-я]*|отправ[а-я]*|нуж[а-я]*|пожалуйста|по|учебн[а-я]*|отдельн[а-я]*|платеж[а-я]*|перевод[а-я]*|черновик[а-я]*|кажд[а-я]*|оба|обе|обоим|двум|получател[а-я]*|с|со|из|на|для|счет[а-я]*|основн[а-я]*|резервн[а-я]*|валютн[а-я]*|main|reserve|usd|и|без|отправки)$/u;
   if(header && !header.split(' ').every(word=>headerWord.test(word)))return invalid('unaccounted_batch_text');
   const rows=[];
   for(const [i,{quote,terms}] of positions.entries()){

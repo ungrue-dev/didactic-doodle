@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {start} from '../../scripts/loopback.mjs';
 import {fixtureRedis} from '../../scripts/fixture-redis.mjs';
-import {workspaceProposals} from './workspace-proposals.js';
+import {workspaceProposals,claimsWorkspaceExecution,reviewPresentation} from './workspace-proposals.js';
 
 function client(url){
   const cookies=new Map();
@@ -274,4 +274,14 @@ test('removed HTTP actions and retired tool calls cannot expose or change a regi
     assert.equal(result.status,503);assert.equal(result.data.code,'model_malformed');
     assert.equal(result.data.workspaceReview,undefined);
   }
+});
+
+test('demo incoming is a bank-generated event with a separate human decision and no editable inputs',()=>{
+  const preview={kind:'incoming'};
+  const view=reviewPresentation(preview);
+  assert.deepEqual(view.editableFields,[]);assert.equal(view.parametersSelectedBy,'bank');
+  assert.equal(view.finalButton.label,'Сгенерировать');assert.equal(view.dismissButton,'Отклонить');
+  assert(claimsWorkspaceExecution('После открытия укажите сумму и выберите счёт.',preview));
+  assert(claimsWorkspaceExecution('Можно выбрать валюту поступления.',preview));
+  assert(!claimsWorkspaceExecution('Нажмите «Сгенерировать». Банк сам выберет сумму и счёт.',preview));
 });

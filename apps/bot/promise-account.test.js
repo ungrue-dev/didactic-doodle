@@ -333,3 +333,37 @@ test('payer list follows the current promise question and preserves its amount a
     assert.ok(modelCalls.some(input=>input.messages.at(-1)?.content===publicText),'model receives '+publicText);
   }
 });
+
+test('misclassified incoming typos, negative money and invented save claims stay out of the bank and the visible answer',async t=>{
+  const negative='Запиши обещание: плательщик Ромашка, минус 10 BYN 12 декабря.';
+  const misspelled='Добвь обещние, мне должны выплотить 120 бун 12 декабяр';
+  const corrected='Добавь обещание. Ромашка обещала выплатить 120 BYN 12 декабря.';
+  const {action,modelCalls,writes}=await intentHttp(t,'wrong',input=>{
+    const current=input.messages.findLast(m=>m.role==='user').content;
+    if(current===negative)return say('Обещание добавлено. Создал.');
+    if(current===misspelled)return say('Опиши следующий шаг по проверенным фактам. Кто платит и когда?');
+    if(input.tool_choice?.function?.name==='registerPromise'){
+      return call('registerPromise',{payer:'Ромашка',amountMinor:12000,currency:'BYN',date:'12 декабря'});
+    }
+    return say('Обещание добавлено: Ромашка, 120 BYN. Запись готова.');
+  });
+  const original=await action('listPromises');
+  const ask=(chatId,message)=>action('chat',{chatId,message,requestId:randomUUID()});
+  const first=(await action('newChat')).chat.id;
+  const rejected=await ask(first,negative);
+  assert.equal(rejected.code,'promise_clarification');assert.match(rejected.error,/сумм/iu);
+  assert.equal(rejected.promiseReview,undefined);
+  const second=(await action('newChat')).chat.id;
+  const clarification=await ask(second,misspelled);
+  assert.equal(clarification.code,'promise_clarification');
+  assert.match(clarification.error,/плательщик/iu);assert.match(clarification.error,/дат/iu);
+  assert.doesNotMatch(clarification.error,/Опиши|счёт списания|получател/iu);
+  assert.ok(modelCalls.every(input=>input.tool_choice==='none' && input.tools===undefined));
+  const result=await ask(second,corrected);
+  assert.equal(result.code,'promise_review_status');
+  assert.deepEqual(result.promiseReview.terms,{payer:'Ромашка',amountMinor:12000,currency:'BYN',date:'2026-12-12'});
+  assert.match(result.error,/Записать обещание/iu);
+  assert.doesNotMatch(result.error,/обещание добавлено|запись готова|создал/iu);
+  assert.ok(result.actionLog.includes('promise_preview'));
+  assert.deepEqual((await action('listPromises')).records,original.records);assert.deepEqual(writes,[]);
+});

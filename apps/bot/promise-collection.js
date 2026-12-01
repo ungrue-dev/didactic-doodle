@@ -17,9 +17,22 @@ export function clarificationQuestion(collection){
  return 'Уточните '+(fields.join(', ')||'условия обещанного поступления')+'.';
 }
 
+// No chat tool saves a promise. Only the separate human decision can do that.
+const past='(?:записал[аи]?|сохранил[аи]?|внес(?:ла|ли)?|добавил[аи]?|зарегистрировал[аи]?|создал[аи]?|зафиксировал[аи]?)';
+const done='(?:записан[ао]?|сохранен[ао]?|добавлен[ао]?|создан[ао]?|внесен[ао]?|зафиксирован[ао]?|зарегистрирован[ао]?)';
+const noun='(?:обещание|обещанную оплату|запись|поступление)';
+const asserted=new RegExp('(?:'+noun+'\\s+(?:(?:уже|успешно|было|была)\\s+)*'+done+'|'+past+'\\s+(?:(?:ваше|это|новое)\\s+)?'+noun+'|(?:^|[.!?;…\\n])\\s*(?:я\\s+)?(?:'+past+'|'+done+')\\s*(?=$|[.!?;…]))(?!\\p{L})','u');
+const denied=new RegExp('(?<!\\p{L})не\\s+(?:'+past+'|'+done+')(?!\\p{L})','gu');
+export function claimsPromiseSaved(text){
+ if(typeof text!=='string')return false;
+ const clear=text.toLowerCase().replace(/ё/gu,'е').replace(/[*_`]/gu,'');
+ return asserted.test(clear.replace(denied,''));
+}
+
 // Repeatedly inventing a registration or asking for a known field is not a
 // provider outage. A verified clarification is still available in that case.
 export function inaccurateClarification(text,collection,directory){
+ if(claimsPromiseSaved(text))return true;
  const affirmative=text.replace(/(?:ещ[её]\s+)?не\s+(?:зафиксирован[а-я]*|записан[а-я]*)/giu,'');
  if(/зафиксирова[лн][а-я]*/iu.test(affirmative))return true;
  if(/(?:обещание|карточк[ауи]|поступление)\s+(?:успешно\s+)?(?:зарегистрирован|записан|сохранен|сохранён|создан|готов)|(?:записал|зарегистрировал|сохранил|создал)\w*\s+(?:ваше\s+)?(?:обещание|карточку)|нажмите\s+[«"„“]?(?:записать обещание|подтвердить)/iu.test(text))return true;

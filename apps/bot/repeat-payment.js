@@ -10,6 +10,18 @@ const accounts = {main:'основного', reserve:'резервного', usd
 const months = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(' ');
 const booked = new Set(['posted', 'booked', 'settled', 'completed', 'success', 'successful', 'succeeded']);
 
+// Cancelling a repeat choice ends only the lookup. It never mutates a bank draft.
+export function declinesRepeat(message,awaitingChoice){
+  const text=message.trim().toLowerCase().replace(/ё/gu,'е').replace(/[.,!…]+/gu,' ').replace(/(?:^|\s)пожалуйста(?=\s|$)/gu,' ').replace(/\s+/gu,' ').trim();
+  return /^(?:(?:нет|передумал[аи]?) )?(?:не повторяй(?:те)?|не надо повторять|не нужно повторять)(?: (?:этот|последний|выбранный))?(?: (?:платеж|перевод))?$/u.test(text) ||
+    awaitingChoice && /^(?:нет|отмена|отмени(?:те)? повтор|передумал[аи]?|ничего не повторяй(?:те)?)$/u.test(text);
+}
+
+export function misstatesRepeatRefusal(answer){
+  const text=answer.toLowerCase().replace(/ё/gu,'е');
+  return /(?:укажите|назовите|выберите|уточните|нужны)[^.!?\n]{0,65}(?:получател|сумм|счет|валют)|(?:отменил[аи]?|удалил[аи]?)\s+(?:этот\s+)?(?:черновик|перевод|платеж)|(?:черновик|перевод|платеж)\s+(?:отменен|удален|подтвержден)/u.test(text);
+}
+
 // The bank's v1 ledger stores posted movements without a status. Drafts and
 // expected income live outside that ledger. Treat unknown explicit states as ineligible.
 export function postedOutgoing(tx) {
