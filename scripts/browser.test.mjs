@@ -200,12 +200,9 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
     assert.deepEqual(pending.messages,[{role:'user',text:archiveProbe}]);
     for(let n=0;n<100 && !firstReplyRequested;n++)await delay(30);
     assert(firstReplyRequested);
+    await clickControl('.archive-entry');
+    await waitFor('location.hash==="#chat" && document.querySelector("#log .waiting") && document.querySelector("#log .mine")?.textContent==='+JSON.stringify(archiveProbe));
   } finally {releaseFirstReply()}
-  for(let n=0;n<100;n++){
-    if((await api({action:'getChat',chatId:firstChatId})).messages.length===2)break;
-    await delay(30);
-  }
-  await clickControl('.archive-entry');
   await waitFor(ready+' && location.hash==="#chat" && document.querySelector("#log article:last-child")?.textContent.includes("Ответ на первое обращение.")');
   await evaluate("document.querySelector('#msg').value='баланс';document.querySelector('form').requestSubmit()");
   await waitFor('document.querySelectorAll("#log article").length===4 && !document.querySelector("form button").disabled');
