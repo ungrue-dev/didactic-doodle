@@ -9,7 +9,7 @@ const previousButton='[data-account-prev]',nextButton='[data-account-next]'
 const element=selector=>'document.querySelector('+JSON.stringify(selector)+')'
 
 // Compare the rendered accounts, selected dates and money with the bank in this browser session.
-export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,capture,view,press}){
+export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,capture,press}){
   const overview=await api({action:'getOverview'})
   const model=overview.monthlyCashflow
   assert(!Object.hasOwn(overview,'taxes'))
@@ -45,6 +45,16 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
       for(const i of positions)await command('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:point.x+dx*i/5,y:point.y+dy*i/5}]})
       await command('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
     }finally{await command('Emulation.setTouchEmulationEnabled',{enabled:false})}
+  }
+  async function revisit(){
+    await evaluate("window.previousForecast=document.querySelector('#dashboard').firstElementChild")
+    for(const route of ['chats','overview']){
+      const tab=element('[data-view="'+route+'"]')
+      await evaluate(tab+'.focus({preventScroll:true})')
+      for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+      await waitFor(`document.body.dataset.page==='${route}'`)
+    }
+    await waitFor('!window.previousForecast.isConnected')
   }
   async function checkGeometry(){
     const violations=await evaluate(`(()=>{
@@ -168,7 +178,7 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
     await swipe(74,0);await showing(0);assert.deepEqual(await dates(),selectedDates)
     await swipe(-74,0);await showing(1);assert.deepEqual(await dates(),selectedDates)
   }
-  await view('chats');await view('overview');await showing(1)
+  await revisit();await showing(1)
   assert.deepEqual(await dates(),selectedDates)
   const [main,reserve]=['main','reserve'].map(id=>model.accounts.find(row=>row.accountId===id))
   assert.equal(main.currency,reserve.currency)
@@ -192,18 +202,18 @@ export async function checkMonthlyCashflow({evaluate,waitFor,command,api,kind,ca
       return Response.json(data);
     };`)
   try{
-    await view('chats');await view('overview')
+    await revisit()
     await waitFor(`document.querySelectorAll('${cards}').length===1 && document.querySelector('${active} [role=slider]')`)
     assert.equal(await evaluate(element(active)+'.dataset.accountId'),ids[0])
     assert.equal(await evaluate("[...document.querySelectorAll('[data-account-prev],[data-account-next]')].filter(el=>el.checkVisibility() && !el.disabled && el.getAttribute('aria-disabled')!=='true').length"),0)
     await evaluate('window.forecastAccountCount=0')
-    await view('chats');await view('overview')
+    await revisit()
     await waitFor("document.querySelector('#dashboard')?.textContent.includes('Открытых счетов нет')")
     assert.equal(await evaluate(`document.querySelectorAll('${cards}').length`),0)
     assert.equal(await evaluate("document.querySelectorAll('#dashboard [data-account-prev],#dashboard [data-account-next]').length"),0)
   }finally{
     await evaluate('window.fetch=window.forecastFetch;delete window.forecastFetch;delete window.forecastAccountCount;true')
-    await view('chats');await view('overview')
+    await revisit()
     await waitFor(`document.querySelectorAll('${cards}').length===${ids.length}`)
   }
   await evaluate('window.scrollTo(0,0)')

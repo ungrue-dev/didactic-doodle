@@ -343,7 +343,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(kind==='desktop'?geometry.side:geometry.stack,true);
   assert.equal(geometry.hero,'rgb(18, 58, 54)');
   await capture('start')
-  await checkMonthlyCashflow({evaluate,waitFor,command,api,kind,capture,view,press})
+  await checkMonthlyCashflow({evaluate,waitFor,command,api,kind,capture,press})
   await evaluate(`window.responses=[];
     const originalFetch=window.fetch.bind(window);
     window.fetch=async (...args)=>{
