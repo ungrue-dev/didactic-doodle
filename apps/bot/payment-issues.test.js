@@ -263,14 +263,14 @@ test('a currency clarification survives a transient bank directory failure witho
   }
   const env={...redis.env,BANK_URL:await listen(bank({filename:':memory:',serviceKey,approvalKey:'a'.repeat(32),seed:()=>42})),
     BANK_SERVICE_KEY:serviceKey,OPENROUTER_API_KEY:'local-test',SESSION_SECRET:'k'.repeat(32),SESSION_DB:':memory:'};
-  const writes=[];let failures=0,lookups=0;
+  const writes=[];let failures=0,lookups=0,failFromRead=1,failedResource='payees';
   const handler=makeHandler(env,async(url,o)=>{
     if(url===redis.url)return redis.request(o);
     const {origin,pathname}=new URL(url);
     if(origin===env.BANK_URL){
-      if(pathname==='/v1/payees' && o.method==='GET'){
+      if(pathname==='/v1/'+failedResource && o.method==='GET'){
         lookups++;
-        if(failures>0){failures--;return Response.json({error:'bank_storage_unavailable'},{status:503})}
+        if(failures>0 && lookups>=failFromRead){failures--;return Response.json({error:'bank_storage_unavailable'},{status:503})}
       }
       if(o.method==='POST' && pathname!=='/v1/sessions')writes.push(pathname);
       return fetch(url,o);
@@ -303,4 +303,16 @@ test('a currency clarification survives a transient bank directory failure witho
   const payee=question.payeeDirectory.payees.find(person=>person.id==='p1');
   const [ok,review]=await ask('получателю '+payee.name);assert.equal(ok,200);
   assert.deepEqual([review.draft?.payeeId,review.draft?.accountId,review.draft?.amountMinor],['p1','main',7500]);assert.deepEqual(writes,['/v1/drafts']);
+  // The full order reads the directory for parsing, then reads it again immediately before proposing.
+  const complete=async()=>({action:'chat',chatId:(await post({action:'newChat'}))[1].chat.id,requestId:randomUUID(),message:'Подготовь перевод получателю '+payee.name+' 75 с основного счёта'});
+  for(const resource of ['accounts','payees']){
+    const request=await complete();failFromRead=2;failedResource=resource;failures=1;lookups=0;writes.length=0;
+    const [status,created]=await post(request);assert.equal(status,200,resource);assert.equal(lookups,3);
+    assert.deepEqual([created.draft?.payeeId,created.draft?.accountId,created.draft?.amountMinor],['p1','main',7500]);
+    const [repeatStatus,same]=await post(request);assert.equal(repeatStatus,200);assert.equal(same.draft?.id,created.draft.id);
+    assert.deepEqual(same.actionLog,['status_read','awaiting_confirmation']);assert.deepEqual(writes,['/v1/drafts']);
+    const blocked=await complete();lookups=0;failures=2;writes.length=0;
+    const [down,reason]=await post(blocked);assert.equal(down,503);assert.equal(reason.code,'bank_read_unavailable');
+    assert(!reason.draft);assert.equal(lookups,3);assert.deepEqual(writes,[]);
+  }
 });
