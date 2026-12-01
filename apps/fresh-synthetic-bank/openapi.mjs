@@ -18,6 +18,9 @@ for(const [method,path,summary,input] of [
  if(path.includes('{id}'))parameters.push({name:'id',in:'path',required:true,schema:str})
  if(input===approval || input===payment)parameters.push({name:'Idempotency-Key',in:'header',required:input===approval,schema:{type:'string',pattern:'^[A-Za-z0-9_-]{8,100}$'}})
  if(path==='transactions')for(const [name,schema] of [['direction',{enum:['incoming','outgoing']}],['payeeId',str],['accountId',str]])parameters.push({name,in:'query',schema})
+ if(path==='pending-drafts')parameters.push(
+   {name:'key',in:'query',explode:true,schema:{type:'array',maxItems:8,items:{type:'string',pattern:'^[a-f0-9]{64}$'}},description:'Exact draft idempotency keys originally issued by the bot. Requires chatId. Returns matched count and live review cards in key order.'},
+   {name:'chatId',in:'query',schema:{type:'string',format:'uuid'},description:'Source chat scope for key lookup, within the authenticated bank session.'})
  const op={summary,parameters,responses:{[method==='post' && ['sessions','drafts'].includes(path)?201:200]:{description:summary},default:{description:'JSON error code'}}}
  if(input===payment)op.responses[200]={description:'Replay of the existing draft for the same optional Idempotency-Key'}
  if(input===replacement)op.responses={200:{description:'Same replacement replay'},201:{description:'New pending draft'},409:{description:'Draft unavailable, replacement conflict or session draft limit'},default:{description:'JSON error code'}}

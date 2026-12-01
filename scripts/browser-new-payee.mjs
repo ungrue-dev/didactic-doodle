@@ -7,7 +7,8 @@ export async function checkNewPayee({evaluate,waitFor,view,press,api}){
   const search=node(picker+' input[type=search]'),edit=node(picker+' .payer-editor input');
   const activity=key=>evaluate('fetch("/api/activity?view='+key+'").then(r=>r.json()).then(d=>d.'+key+')');
   const balances=async()=>(await api({action:'getOverview'})).accounts.map(({id,balanceMinor})=>({id,balanceMinor}));
-  const baseline=await Promise.all([balances(),activity('transactions'),activity('receipts'),activity('pending')]);
+  const openingBalances=await balances(); // Establish the bank cookie before parallel activity reads.
+  const baseline=[openingBalances,...await Promise.all([activity('transactions'),activity('receipts'),activity('pending')])];
   const send=message=>evaluate('document.querySelector("#msg").value='+JSON.stringify(message)+';document.querySelector("footer form").requestSubmit()');
   await view('chats');await press(node('.archive-new'));
   const ready='!document.querySelector("footer form button").disabled';
@@ -19,6 +20,8 @@ export async function checkNewPayee({evaluate,waitFor,view,press,api}){
         const body=JSON.parse(args[1].body);
         if(['chat','createCounterparty'].includes(body.action)){
           window.payeeResults.push({body,status:response.status,data:await response.clone().json()});
+          if(body.message==='37 BYN с основного' && response.ok && window.payeeResults.filter(r=>r.body.message===body.message).length===1)
+            throw TypeError('Connection dropped after the bank returned the draft');
           if(body.purpose==='payee' && response.ok && window.payeeResults.filter(r=>r.body.purpose==='payee').length===1)
             return Response.json({error:'Ответ банка не доставлен.'},{status:503});
         }
@@ -58,7 +61,17 @@ export async function checkNewPayee({evaluate,waitFor,view,press,api}){
     })()`);
     assert.equal(stale,409);
     await send('37 BYN с основного');
+    const retryButton='[...document.querySelectorAll("#log button")].find(b=>b.textContent==="Повторить запрос")';
+    await waitFor(retryButton+' && '+ready);
+    assert.equal((await activity('pending')).filter(d=>!baseline[3].some(old=>old.id===d.id)).length,1);
+    await press(retryButton);
     await waitFor(node('#log .transfer-card')+' && '+ready);
+    const attempts=await evaluate("window.payeeResults.filter(r=>r.body.message==='37 BYN с основного')");
+    assert.equal(attempts.length,2);
+    assert.deepEqual(attempts[1].body,attempts[0].body);
+    assert.equal(attempts[1].data.draft.id,attempts[0].data.draft.id);
+    assert.deepEqual(attempts[1].data.actionLog,['status_read','awaiting_confirmation']);
+    assert.equal(await evaluate('[...document.querySelectorAll("#log .mine")].filter(el=>el.textContent==="37 BYN с основного").length'),1);
     const draft=(await evaluate('window.payeeResults.at(-1)')).data.draft;
     assert.deepEqual([draft.payeeId,draft.payeeName,draft.accountId,draft.amountMinor,draft.status],[payee.id,name,'main',3700,'pending']);
     assert.equal((await activity('pending')).filter(d=>!baseline[3].some(old=>old.id===d.id)).length,1);

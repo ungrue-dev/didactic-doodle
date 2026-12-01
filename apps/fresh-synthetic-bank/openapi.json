@@ -102,7 +102,31 @@
     "/v1/pending-drafts": {
       "get": {
         "summary": "List active unexpired drafts for the authenticated bank session",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "query",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "description": "Exact draft idempotency keys originally issued by the bot. Requires chatId. Returns matched count and live review cards in key order."
+          },
+          {
+            "name": "chatId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Source chat scope for key lookup, within the authenticated bank session."
+          }
+        ],
         "responses": {
           "200": {
             "description": "List active unexpired drafts for the authenticated bank session"

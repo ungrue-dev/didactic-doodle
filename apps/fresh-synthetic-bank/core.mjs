@@ -137,6 +137,22 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           const accountId=q.get('accountId')
           check(accountId===null || accounts.some(a=>a.id===accountId),400,'invalid_account')
           result={transactions:s.tx.filter(t=>(accountId===null || t.accountId===accountId) && (!direction || t.direction===direction) && (!q.has('payeeId') || t.payeeId===q.get('payeeId')))}
+        } else if(method==='GET' && pathname==='/v1/pending-drafts' && q.has('key')){
+          const keys=q.getAll('key'),chatId=q.get('chatId'),now=clock()
+          check(keys.length<=8 && keys.every(k=>/^[0-9a-f]{64}$/.test(k)) && /^[a-f0-9-]{36}$/i.test(chatId||''),400,'invalid_draft_lookup')
+          const drafts=[]
+          let matched=0
+          for(const k of new Set(keys)){
+            const d=s.drafts[s.draftKeys?.['k:'+k]]
+            if(!d || s.draftChats?.[d.id]!==chatId)continue
+            matched++
+            const expiresAt=Math.min(d.expiresAt??row.expires,Number(row.expires))
+            if(d.status!=='pending' || d.replacedBy || expiresAt<=now)continue
+            const account=accounts.find(a=>a.id===d.accountId && a.currency===d.currency && a.status==='open')
+            const payee=s.payees.find(p=>p.id===d.payeeId)
+            if(account && payee)drafts.push({...reviewFloor(s,accounts,d),expiresAt,accountName:account.name,payeeName:payee.name})
+          }
+          result={matched,drafts}
         } else if(method==='GET' && pathname==='/v1/pending-drafts'){
           const now=clock()
           // Legacy drafts have no per-draft expiration and live until the session expires.

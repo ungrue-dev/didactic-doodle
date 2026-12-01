@@ -47,7 +47,9 @@ function namedAccount(account,text){
   return new RegExp('(?:^| )'+name.slice(0,-2)+'(?:ый|ой|ий|ого|его|ому|ему|ом|ем)(?: |$)','u').test(text);
 }
 
-async function chart(args,text,raw,bankGet){
+const chartDayPattern=new RegExp(String.raw`^(?:(?:а|теперь|тогда|лучше|покажи) )*(?:на |за )?(?:сегодня|завтра|конец месяца|\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2} (?:${months.join('|')})(?: \d{4})?)$`,'iu');
+export const chartDateReply=message=>chartDayPattern.test(message.trim().replace(/[!?.]+$/u,'').replace(/\s+/gu,' ').trim());
+async function chart(args,text,raw,bankGet,previous){
   const flow=await bankGet('monthly-cashflow');
   const range='Доступный период графика с '+flow.start+' по '+flow.endInclusive+'.';
   const units=new Set();
@@ -76,7 +78,8 @@ async function chart(args,text,raw,bankGet){
   }
   if(date<flow.start || date>flow.endInclusive)return generic('not_found',range);
   if(!Array.isArray(flow.accounts))return generic('not_found','account_forecast_unavailable');
-  const named=flow.accounts.filter(account=>namedAccount(account,text));
+  if(previous && !flow.accounts.some(a=>a.accountId===previous.accountId && a.currency===previous.currency))return generic('not_found','account_unavailable');
+  const named=flow.accounts.filter(account=>previous?account.accountId===previous.accountId:namedAccount(account,text));
   if(/(?:^| )(?:архивн(?:ый|ой|ого|ому|ом)|archive)(?: |$)/u.test(text))return generic('not_found','График доступен только для открытых счетов.');
   const options=named.length?named:flow.accounts.filter(account=>!currency || account.currency===currency);
   if(named.some(account=>currency && account.currency!==currency)){
@@ -287,6 +290,8 @@ async function currentDocument(args,text,bankGet,evidence){
 
 async function selectDestination(name,args,userMessage,bankGet,priorChoice){
   validateDestinationTool(name,args);
+  if(args.kind==='cashflow' && priorChoice?.kind==='cashflow' && priorChoice.accountId && chartDateReply(userMessage))
+    return chart(args,normalize(userMessage),userMessage,bankGet,priorChoice);
   if(args.kind==='document' && refersToReadDocument(userMessage))return currentDocument(args,userMessage,bankGet,priorChoice);
   if(isDestinationChoiceReply(userMessage,priorChoice))return resolveChoice(args,userMessage,bankGet,priorChoice);
   const text=normalize(userMessage.replace(/[‐‑–—]/gu,'-'));

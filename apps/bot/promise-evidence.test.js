@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {promiseDateChange,correctedPromiseDate} from './promise-evidence.js';
 import assert from 'node:assert/strict';
 import {promiseEvidence as evidence,verifiedPromise} from './promised-incoming.js';
 const today='2026-12-01';
@@ -166,4 +167,16 @@ test('historic assistant wording migrates for display while preserving a user’
   const result=conversationMessages(turns,'two','');
   assert.equal(result[0].content,text);assert.equal(result[1].content,display);
   assert.equal(turns[0].assistant,text);
+});
+
+
+test('changing a pending plan date requires an unambiguous date and matching prior date if negated',()=>{
+  const previous='2026-12-12';
+  for(const [text,expected] of [['Нет, не 12 декабря, а 19 декабря.','19 декабря'],['Лучше на завтра','завтра'],['Перенеси на 2026-12-21','2026-12-21']])
+    assert.equal(correctedPromiseDate(promiseDateChange(text),previous,today),expected);
+  for(const text of ['На 12 или 19 декабря','На 12 декабря и 19 декабря','Если завтра?','Нет, не 13 декабря, а 19 декабря',
+    '12 декабря кому-то ещё','Не на завтра','Лучше на 31 февраля','Перенеси платёж на завтра']){
+    const change=promiseDateChange(text);
+    assert.equal(change && correctedPromiseDate(change,previous,today),undefined,text);
+  }
 });

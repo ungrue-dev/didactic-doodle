@@ -39,8 +39,8 @@ async function sendRequest(body){
    response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
    data=await response.json();
  }catch(error){
-   if(error instanceof SyntaxError)throw Error('Сервис вернул нечитаемый ответ.');
-   if(error instanceof TypeError)throw Error('Связь с сервисом прервалась. Проверьте историю чата.');
+   if(error instanceof SyntaxError)throw Object.assign(Error('Сервис вернул нечитаемый ответ.'),{uncertain:body.action==='chat'});
+   if(error instanceof TypeError)throw Object.assign(Error('Связь с сервисом прервалась. Проверьте историю чата.'),{uncertain:body.action==='chat'});
    throw error;
  }
  if(!response.ok)throw Object.assign(Error(data.error||'Сервис недоступен.'),{code:data.code,status:response.status,actionLog:data.actionLog,historySaved:data.historySaved});
@@ -429,14 +429,20 @@ async function submitChat(message,selection,sourceChat,payerQuestionId){
  if(!message || navigating || sending.has(thread) || (sourceChat && thread.id!==sourceChat))return;
  sending.add(thread);updateComposer();payerUI.submitted(thread.id);if(!sourceChat)input.value='';
  document.querySelector('#intro').hidden=true;
- add(log,'article',message).className='mine';
- const line=add(log,'article','Помощник готовит ответ…');line.className='waiting';line.setAttribute('role','status');scroll();
+ const prior=thread.retry;
+ const retry=prior?.message===message && prior.line.isConnected && prior.payerQuestionId===payerQuestionId &&
+   prior.selection?.listId===selection?.listId && prior.selection?.id===selection?.id?prior:null;
+ prior?.button.remove();delete thread.retry;
+ const requestId=retry?.requestId??crypto.randomUUID();
+ if(!retry)add(log,'article',message).className='mine';
+ const line=retry?.line || add(log,'article','');
+ line.textContent='Помощник готовит ответ…';line.className='waiting';line.setAttribute('role','status');scroll();
  const nodes=[...log.children];
  let chatId,followReply=false;
  try{
    chatId=await historyUI.ensure(thread);
    historyUI.track(thread,nodes);
-   const d=await post({action:'chat',chatId,message,requestId:crypto.randomUUID(),...(selection?{selection}:{}),...(payerQuestionId?{payerQuestionId}:{})});
+   const d=await post({action:'chat',chatId,message,requestId,...(selection?{selection}:{}),...(payerQuestionId?{payerQuestionId}:{})});
    if(line.isConnected){
      followReply=nearChatEnd();
      if(d.source==='system')serviceNotice(line,d.error,d.actionLog,d.workspaceReview);
@@ -464,7 +470,15 @@ async function submitChat(message,selection,sourceChat,payerQuestionId){
  }catch(error){
    followReply=nearChatEnd();
    serviceNotice(line,error.message,error.actionLog);
-   if(!error.historySaved)historyUI.failed(chatId,error.message);
+   if(chatId && (error.uncertain || error.code==='draft_status_unknown') && line.isConnected && historyUI.thread===thread){
+     const button=add(line,'button','Повторить запрос');button.type='button';
+     thread.retry={message,selection,payerQuestionId,requestId,line,button};
+     button.onclick=()=>{
+       if(historyUI.thread!==thread || thread.retry?.requestId!==requestId)return;
+       if(input.value.trim()===message)input.value='';
+       submitChat(message,selection,chatId,payerQuestionId);
+     };
+   }else if(!error.historySaved)historyUI.failed(chatId,error.message);
    if(!selection && line.isConnected && historyUI.thread===thread && !input.value)input.value=message;
  }finally{
    sending.delete(thread);historyUI.finished(chatId);updateComposer();

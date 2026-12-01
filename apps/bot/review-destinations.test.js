@@ -118,6 +118,17 @@ test('proposed screens resolve against the exact session without bank decisions'
       const selected=await prepare('reviewDestination',{kind:'cashflow'},answer,read,prior);
       assert.equal(selected.preview.accountId,'reserve');assert.equal(selected.preview.date,options.date);
     }
+    const previous={kind:'cashflow',accountId:'reserve',currency:'BYN'};
+    const follow=(args,text,ref=previous,get=read)=>prepare('reviewDestination',{kind:'cashflow',...args},text,get,ref);
+    const next=await follow({date:'tomorrow'},'А на завтра?');
+    assert.equal(next.preview.accountId,'reserve');assert.equal(next.preview.date,'2026-12-17');
+    assert(!((await follow({date:'today'},'А на завтра?')).preview));
+    assert(!((await follow({accountId:'main'},'А на завтра?')).preview));
+    assert(!((await follow({},'А на завтра?',null)).preview));
+    assert(!((await follow({},'А завтра или сегодня?')).preview));
+    assert.equal((await follow({},'А на завтра?',previous,async path=>{
+      const flow=await read(path);return {...flow,accounts:flow.accounts.filter(a=>a.accountId!=='reserve')};
+    })).status,'not_found');
     const selected=await a('cashflow','Открой график резервного счёта за завтра',{accountId:'reserve',date:'tomorrow'});
     assert.deepEqual(selected.preview,{kind:'cashflow',label:'Открыть график',date:'2026-12-17',currency:'BYN',accountId:'reserve',accountName:'Резервный'});
     assert.equal((await a('cashflow','Открой график резервного счёта за завтра',{accountId:'main'})).status,'clarify');
@@ -158,7 +169,7 @@ test('HTTP dialogue restores the chosen document from accountable options and le
    }
    if(['смету','резервный'].includes(msg))assert.equal(tool_choice?.function?.name,'reviewDestination');
    let kind='document';if(msg.includes('демо'))kind='incoming';
-   if(msg.includes('график') || msg==='резервный')kind='cashflow';
+   if(msg.includes('график') || ['резервный','А на завтра?'].includes(msg))kind='cashflow';
    return Response.json({choices:[{message:{role:'assistant',tool_calls:[{id:'destination',type:'function',function:{name:'reviewDestination',arguments:JSON.stringify(msg==='смету'?{kind,id:'estimate'}:{kind})}}]}}]});
   };
   const demo=await start(0,{model,seed:()=>42});
@@ -182,6 +193,15 @@ test('HTTP dialogue restores the chosen document from accountable options and le
    assert.equal(account.workspaceReview.preview.date,initial.monthlyCashflow.today);
    const current=await http({action:'openWorkspaceReview',chatId:thread,reviewId:account.workspaceReview.id});
    assert.deepEqual(current.preview,account.workspaceReview.preview);
+   const other=(await http({action:'newChat'})).chat.id;
+   const detached=await http({action:'chat',chatId:other,message:'А на завтра?',requestId:randomUUID()});
+   assert.equal(detached.workspaceReview,undefined);
+   const follow=await ask('А на завтра?');
+   const nextDay=new Date(Date.parse(initial.monthlyCashflow.today+'T12:00Z')+86400000).toISOString().slice(0,10);
+   if(nextDay<=initial.monthlyCashflow.endInclusive){
+     assert.equal(follow.workspaceReview.preview.accountId,'reserve');assert.equal(follow.workspaceReview.preview.date,nextDay);
+     assert.deepEqual((await http({action:'openWorkspaceReview',chatId:thread,reviewId:follow.workspaceReview.id})).preview,follow.workspaceReview.preview);
+   }else assert.equal(follow.workspaceReview,undefined);
    const opening=await ask('Открой документ');
    assert(!opening.workspaceReview);assert(observed.at(-1).choices.length>=2);
    const selected=await ask('смету');

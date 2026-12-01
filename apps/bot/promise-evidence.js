@@ -173,8 +173,10 @@ export function promiseEvidence(messages,today=minsk.format(Date.now())){
 }
 export function verifiedPromise(args,messages,today=minsk.format(Date.now())){
   const found=promiseEvidence(messages,today);
-  if(!found?.complete || !args || typeof args.payer!=='string' || typeof args.date!=='string')return null;
-  const {terms}=found;
+  return found?.complete?verifyPromiseFields(args,found.terms,today):null;
+}
+export function verifyPromiseFields(args,terms,today){
+  if(!args || typeof args.payer!=='string' || typeof args.date!=='string')return null;
   const comparableName=s=>identityUnp(s)??normalize(s).replace(/[«»„“”]/gu,'"');
   const name=comparableName(terms.payer);
   const simplified=name.replace(/^(?:ооо|оао|зао|ип)\s+/u,'').replace(/^[«"]|[»"]$/gu,'');
@@ -182,4 +184,19 @@ export function verifiedPromise(args,messages,today=minsk.format(Date.now())){
      terms.currency!==args.currency || calendar(args.date,today)!==calendar(terms.date,today) ||
      (args.accountId!==undefined && args.accountId!==terms.accountId))return null;
   return terms;
+}
+
+// Only a standalone date correction can reuse the payer and amount of an existing card.
+export function promiseDateChange(message){
+  const text=normalize(message).replace(/[.!]+$/u,'').trim();
+  const dates=[...text.matchAll(dateTokens)].map(match=>match[0]);
+  const pattern=text.replace(dateTokens,'@').replace(/\s+/gu,' ').trim();
+  if(dates.length===2 && /^(?:нет[, ]+)?не (?:на )?@,? (?:а )?(?:на )?@$/u.test(pattern))
+    return {previous:dates[0],date:dates[1]};
+  if(dates.length===1 && /^(?:(?:нет[, ]+|поправка[: ,]+|точнее |лучше |тогда |давай |перенеси(?:те)? |(?:измени|поменяй|исправь) дату )*)(?:на |к )?@$/u.test(pattern))
+    return {date:dates[0]};
+}
+export function correctedPromiseDate(change,previous,today){
+  if(change.previous && calendar(change.previous,today)!==previous)return;
+  return calendar(change.date,today)?change.date:undefined;
 }

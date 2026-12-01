@@ -104,7 +104,7 @@ test('batch proposals preserve source order and independent human decisions acro
   assert.deepEqual((await activity('pending')).map(r=>r.id),[b.draft.id]);
   const afterDecision=await post(message,requestId);
   assert.equal(afterDecision.draft.id,b.draft.id);
-  assert.deepEqual(toolResult.transfers,[{id:a.draft.id,status:'confirmed'},{id:b.draft.id,status:'pending'}]);
+  assert.deepEqual(afterDecision.actionLog,['status_read','awaiting_confirmation']);
   assert.equal((await activity('transactions')).length,originals.length+1);
 
   const common='Переведи по 10 BYN с основного счёта каждому: p0 и p2.';
@@ -394,4 +394,58 @@ test('spoken transfers, corrections and a declined repeat keep only the authoris
   assert.deepEqual(await activity('pending'),pending);
   assert.deepEqual((await action({action:'getOverview'})).accounts,accounts);
   assert.deepEqual(await activity('transactions'),before);
+});
+
+test('retry of the exact last payment fragment reopens only a live draft in its original bank session',async t=>{
+  let time=Date.now(),calls=0;
+  t.mock.method(Date,'now',()=>time);
+  const model=(_url,options)=>{
+    calls++;
+    const input=JSON.parse(options.body),tool=input.tool_choice?.function?.name;
+    const message=tool==='collect'?{tool_calls:[{id:'one',type:'function',function:{name:'collect',arguments:'{"mode":"update"}'}}]}:
+      {content:tool==='propose'?'Черновик готов.':'Проверьте реквизиты в карточке.'};
+    return Response.json({choices:[{message}]});
+  };
+  const host=await start(0,{model,seed:()=>42});t.after(host.close);
+  const jar=new Map();
+  async function post(data,session=jar){
+    const res=await fetch(host.url+'/api/chat',{method:'POST',
+      headers:{'Content-Type':'application/json',Origin:host.url,Cookie:[...session.values()].join('; ')},body:JSON.stringify(data)});
+    for(const entry of res.headers.getSetCookie()){const pair=entry.split(';')[0];session.set(pair.split('=')[0],pair)}
+    return {status:res.status,data:await res.json()};
+  }
+  const action=async body=>{const r=await post(body);assert.equal(r.status,200,JSON.stringify(r.data));return r.data};
+  await action({action:'getOverview'});
+  async function prepare(amount){
+    const {chat}=await action({action:'newChat'});
+    const ask=message=>({action:'chat',chatId:chat.id,requestId:randomUUID(),message});
+    const first=await action(ask('Переведи Типография «Демо-473» '+amount+' BYN'));
+    assert.equal(first.draft,undefined);
+    const final=ask('с основного'),response=await action(final);
+    assert.ok(response.draft,JSON.stringify(response));
+    return {final,id:response.draft.id};
+  }
+  const {final,id}=await prepare(19);
+  const before=calls,first=await action(final);
+  assert.equal(first.draft.id,id);assert.equal(first.draft.amountMinor,1900);
+  assert.deepEqual(first.actionLog,['status_read','awaiting_confirmation']);
+  assert.equal((await action(final)).draft.id,id);
+  assert.equal(calls,before,'A transport retry only reads the original bank records');
+  assert.equal((await post({...final,message:'с резервного'})).status,409);
+  const other=new Map();await post({action:'getOverview'},other);
+  other.set('varchive',jar.get('varchive'));
+  assert.equal((await post(final,other)).status,409);
+  await action({action:'cancel',ticket:first.ticket});
+  assert.equal((await action(final)).draft,undefined);
+  const second=await prepare(23),confirmed=await action(second.final);
+  await action({action:'confirm',ticket:confirmed.ticket});
+  assert.equal((await action(second.final)).draft,undefined);
+  const changed=await prepare(5),old=await action(changed.final);
+  const replacement=await action({action:'replaceDraft',ticket:old.ticket,terms:{accountId:'main',payeeId:'p1',amountMinor:400,currency:'BYN'}});
+  assert.notEqual(replacement.draft.id,changed.id);
+  assert.equal((await action(changed.final)).draft,undefined);
+  const expiring=await prepare(7);
+  time+=301000;
+  const expired=await action(expiring.final);
+  assert.equal(expired.draft,undefined);assert.deepEqual(expired.actionLog,['status_read']);
 });
