@@ -1,3 +1,4 @@
+import {namespace} from './redis-config.js';
 import {actionLogFields} from './public/action-log.js';
 import {archiveText,conversationMessages} from './conversation-text.js';
 import {randomUUID} from 'node:crypto';
@@ -45,7 +46,7 @@ return {cjson.encode(page),last<#index and last or -1,meta,redis.call('HGET',KEY
 export const threadId=id=>typeof id==='string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id);
 export function chatHistory(env,request,sid){
  const {command}=redisTransport(env,request);
- const key='vadarod:history:v2:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+sid;
+ const key=namespace(env)+':history:v2:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+sid;
  async function page(id,cursor,size){
    const [encoded,next,meta,turns]=await command(['EVAL',readPage,1,key,id,cursor,size],4*1024*1024);
    const rows=JSON.parse(encoded);
