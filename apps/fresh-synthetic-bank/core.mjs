@@ -1,4 +1,4 @@
-import {accountCatalog} from './forecast-accounts.mjs'
+import {accountCatalog,resolvePromiseAccount} from './forecast-accounts.mjs'
 import {monthlyCashflow} from './monthly-cashflow.mjs'
 import {businessData} from './demo-data.mjs'
 import {listFloors,setFloor,reviewFloor,paymentCost} from './balance-floor.mjs'
@@ -89,6 +89,15 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
         if(method==='POST') check(equal(digest(token),row.proposal),403,'proposal_credential_required')
         const s=row.state
         const accounts=accountsFor(s)
+        // Persist historical assignments during the next successful bank write.
+        // Read-only snapshots apply the same defaults without writing to storage.
+        if(write){
+          for(const plan of Object.values(s.promises||{})){
+            if(plan.accountId!=null)continue
+            const credit=plan.transactionId && s.tx.find(tx=>tx.id===plan.transactionId)
+            plan.accountId=credit?.accountId ?? resolvePromiseAccount(plan,accounts)
+          }
+        }
         const [,version,resource,id,action,...extra]=pathname.split('/')
         check(version==='v1' && !extra.length,404,'route_missing')
         const key=headers.get('idempotency-key')
@@ -107,7 +116,13 @@ export function handler({store,serviceKey,approvalKey,clock=Date.now,seed=()=>ra
           return {status:200,result:monthlyCashflow(s,accounts,clock())}
         }
         if(resource==='promise-reviews'){
-          if(method==='GET' && !id && !action)return {status:200,result:{date:dueDate(q.get('date'),clock())}};
+          if(method==='GET' && !id && !action){
+            const date=dueDate(q.get('date'),clock());
+            if(!q.has('currency'))return {status:200,result:{date}};
+            const accountId=resolvePromiseAccount({currency:q.get('currency'),accountId:q.get('accountId')},accounts);
+            const account=accounts.find(a=>a.id===accountId);
+            return {status:200,result:{date,account:account?{id:account.id,name:account.name}:null}};
+          }
           check(method==='POST' && id===key && /^[a-f0-9-]{36}$/i.test(id) && ['accept','decline'].includes(action),400,'invalid_promise_decision');
           const terms=b.terms;
           check(terms && Object.keys(terms).length===(Object.hasOwn(terms,'accountId')?5:4) && ['payer','amountMinor','currency','date'].every(k=>Object.hasOwn(terms,k)),400,'promise_fields');

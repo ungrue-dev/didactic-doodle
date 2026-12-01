@@ -7,7 +7,7 @@ export const reviewLabels={
 
 export const decisionLabels={
   balanceFloor:'Сохранить порог',
-  documentReview:'Перейти к подписи',document:'Подписать в демо-среде',
+  document:'Подписать',
   draft:'Подтвердить',cancelAction:'Отменить',incoming:'Сгенерировать',
   promise:'Записать план-поступление',
   edit:'Сохранить',cancel:'Подтвердить отмену',match:'Подтвердить сверку'

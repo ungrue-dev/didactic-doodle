@@ -119,6 +119,34 @@ test('list retains a pre-expiry-schema pending draft without inventing its creat
   } finally { sqlite.close() }
 })
 
+test('cold SQLite sessions resolve and persist historical plan accounts without changing balances or duplicating income',async()=>{
+  const blobs=fakeBlob(), first=worker(blobs);
+  const [,session]=await first(serviceKey,'sessions',{});
+  const hash=createHash('sha256').update(session.proposalToken).digest('hex');
+  const raw=blobSqliteStore(blobs);
+  await raw.access(hash,now,true,({state})=>{
+    const row=Object.values(state.promises).find(p=>p.status==='open' && p.currency==='BYN');
+    row.accountId=null;
+    const matched=Object.values(state.promises).find(p=>p.status==='matched');
+    delete matched.accountId;
+  },session.sessionId);
+  const cold=worker(blobs);
+  const before=await cold(session.sessionToken,'accounts');
+  const [,snapshot]=await cold(session.sessionToken,'promises');
+  const [,forecast]=await cold(session.sessionToken,'monthly-cashflow');
+  assert(snapshot.records.every(p=>p.accountId));
+  assert.deepEqual(forecast.unassigned,[]);
+  const plan=snapshot.records.find(p=>p.status==='open' && p.currency==='BYN' && p.accountId==='main');
+  assert(plan);
+  await raw.access(hash,now,false,({state})=>assert.equal(state.promises[plan.id].accountId,null),session.sessionId);
+  assert.equal((await cold(session.proposalToken,'balance-floors',{accountId:'main',currency:'BYN',floorMinor:50}))[0],200);
+  await raw.access(hash,now,false,({state})=>{
+    for(const row of snapshot.records)assert.equal(state.promises[row.id].accountId,row.accountId);
+  },session.sessionId);
+  assert.deepEqual(await cold(session.sessionToken,'monthly-cashflow'),[200,forecast]);
+  assert.deepEqual(await cold(session.sessionToken,'accounts'),before);
+});
+
 test('cold workers open legacy SQLite sessions without exposing the retired resource or reducing forecasts',async()=>{
   const {default:contract}=await import('./openapi.json',{with:{type:'json'}});
   assert.equal(Object.hasOwn(contract.paths,'/v1/taxes'),false);

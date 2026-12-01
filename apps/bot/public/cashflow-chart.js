@@ -49,37 +49,29 @@ function balancePath(points) {
   for(let i=1;i<points.length;i++){
     const [x0,y0]=points[i-1],[x1,y1]=points[i];
     const dx=(x1-x0)/3;
-    // Today can have both a posted balance and a different projected close.
-    if(dx===0)path.push('L'+x1+' '+y1);
-    else path.push('C'+[x0+dx,y0+dx*tangents[i-1],x1-dx,y1-dx*tangents[i],x1,y1].join(' '));
+    path.push('C'+[x0+dx,y0+dx*tangents[i-1],x1-dx,y1-dx*tangents[i],x1,y1].join(' '));
   }
-  if(points.length===1)path.push('l0 0');
   return path.join(' ');
 }
 
 export function renderCashflow(parent,model,today,selectedDate,onDayChange) {
-  const {days,currency,accountName}=model;
-  const current=days.findIndex(day=>day.date===today);
+  const {currency,accountName}=model;
+  const days=model.days.filter(day=>day.date>=today && Number.isSafeInteger(day.projectedCloseMinor));
   const figure=element(parent,'figure','monthly-cashflow');
-  figure.setAttribute('aria-label','Остаток и движение денег за месяц · '+accountName+' · '+currency);
-  const legend=element(figure,'figcaption','cashflow-legend');
-  for(const [cls,text] of [['fact','Факт'],['forecast','Прогноз'],['credit','Приходы'],['debit','Оплаты']]){
-    element(legend,'span','key-'+cls,text);
-  }
-
+  figure.setAttribute('aria-label','Прогноз остатка · '+accountName+' · '+currency);
   const plot=element(figure,'div','cashflow-layout');
   const scale=element(plot,'div','cashflow-scale');
   scale.setAttribute('aria-hidden','true');
   const stage=element(plot,'div','cashflow-stage');
   stage.tabIndex=0;
   stage.setAttribute('role','slider');
-  stage.setAttribute('aria-label','День месяца · '+accountName);
-  stage.setAttribute('aria-valuemin','1');
-  stage.setAttribute('aria-valuemax',String(days.length));
+  stage.setAttribute('aria-label','День прогноза · '+accountName);
+  stage.setAttribute('aria-valuemin',String(Number(days[0].date.slice(-2))));
+  stage.setAttribute('aria-valuemax',String(Number(days.at(-1).date.slice(-2))));
   const svg=shape(stage,'svg',{viewBox:'0 0 1000 192',preserveAspectRatio:'none','aria-hidden':'true',class:'cashflow-plot'});
-  const x=i=>14+972*i/Math.max(1,days.length-1);
-  const marks=balanceScale(days.flatMap(d=>[d.actualCloseMinor,d.projectedCloseMinor]).filter(Number.isSafeInteger));
-  const y=value=>20+100*(marks[0]-value)/(marks[0]-marks.at(-1));
+  const x=i=>days.length===1?500:14+972*i/(days.length-1);
+  const marks=balanceScale(days.map(d=>d.projectedCloseMinor));
+  const y=value=>14+158*(marks[0]-value)/(marks[0]-marks.at(-1));
   let captions=marks.map(value=>compact.format(value/100));
   if(new Set(captions).size!==marks.length)captions=marks.map(fmt);
   function scaleLabel(top,text) {
@@ -92,58 +84,20 @@ export function renderCashflow(parent,model,today,selectedDate,onDayChange) {
     shape(svg,'line',{x1:0,x2:1000,y1:top,y2:top,class:'cashflow-grid'});
   });
 
-  // Signed daily movements use a separate zero line underneath the balance scale.
-  const baseline=161;
-  const totals=days.map(day=>({
-    incoming:(day.actualIncomingMinor||0)+(day.expectedIncomingMinor||0),
-    outgoing:(day.actualOutgoingMinor||0)+(day.estimatedOutgoingMinor||0)
-  }));
-  const maxFlow=Math.max(0,...totals.flatMap(d=>[d.incoming,d.outgoing]));
-  const barHeight=value=>value?Math.max(3,Math.min(25,25*value/(maxFlow||1))):0;
-  scaleLabel(baseline,'0');
-  shape(svg,'line',{x1:0,x2:1000,y1:baseline,y2:baseline,class:'cashflow-baseline'});
-  const barWidth=640/days.length;
-  for(const [i,day] of days.entries()){
-    const bar=(value,actual,credit)=>{
-      const height=barHeight(value);
-      if(!height)return;
-      const base={x:x(i)-barWidth/2,width:barWidth,class:credit?'cashflow-credit':'cashflow-debit'};
-      shape(svg,'rect',{...base,y:credit?baseline-height:baseline,height,opacity:.76});
-      if(actual>0){
-        const part=height*actual/value;
-        shape(svg,'rect',{...base,y:credit?baseline-part:baseline,height:part});
-      }
-    };
-    bar(totals[i].incoming,day.actualIncomingMinor,true);
-    bar(totals[i].outgoing,day.actualOutgoingMinor,false);
+  const points=days.map((day,i)=>[x(i),y(day.projectedCloseMinor)]);
+  if(points.length>1){
+    shape(svg,'path',{d:balancePath(points),class:'cashflow-forecast',fill:'none','stroke-linecap':'round','vector-effect':'non-scaling-stroke'});
   }
-
-  function line(points,cls) {
-    if(!points.length)return;
-    const path=balancePath(points.map(([i,value])=>[x(i),y(value)]));
-    shape(svg,'path',{d:path,class:cls,fill:'none','stroke-linecap':'round','stroke-linejoin':'round','vector-effect':'non-scaling-stroke'});
-  }
-  const actual=[],forecast=[];
-  days.forEach((day,i)=>{
-    if(Number.isSafeInteger(day.actualCloseMinor))actual.push([i,day.actualCloseMinor]);
-    if(Number.isSafeInteger(day.projectedCloseMinor))forecast.push([i,day.projectedCloseMinor]);
-  });
-  const last=actual.at(-1),first=forecast[0];
-  if(last && first && last[0]===first[0] && last[1]!==first[1])forecast.unshift(last);
-  line(forecast,'cashflow-forecast');
-  line(actual,'cashflow-actual');
-  if(current>=0){
-    shape(svg,'line',{x1:x(current),x2:x(current),y1:9,y2:188,class:'cashflow-today'});
-    const marker=element(stage,'span','cashflow-today-label','Сегодня');
-    marker.style.left=(x(current)/10)+'%';
-    marker.classList.toggle('at-start',current<3);
-    marker.classList.toggle('at-end',current>days.length-4);
-  }
-  const cursor=shape(svg,'line',{y1:15,y2:188,class:'cashflow-cursor'});
+  const cursor=shape(svg,'line',{y1:7,y2:182,class:'cashflow-cursor'});
+  const dot=shape(svg,'circle',{r:3,class:'cashflow-point','vector-effect':'non-scaling-stroke'});
   const axis=element(stage,'div','cashflow-dates');
-  for(const i of [0,7,14,21,days.length-1]){
-    const label=element(axis,'span',null,String(Number(days[i].date.slice(-2))));
+  const end=days.length-1;
+  const ticks=Array.from({length:Math.min(5,days.length)},(_,i)=>Math.round(i*end/Math.min(4,end||1)));
+  for(const i of ticks){
+    const label=element(axis,'span',null,i===0?'Сегодня':String(Number(days[i].date.slice(-2))));
     label.style.left=(x(i)/10)+'%';
+    if(!i && end)label.className='at-start';
+    if(i===end && end)label.className='at-end';
   }
 
   const info=element(figure,'div','cashflow-day');
@@ -151,7 +105,7 @@ export function renderCashflow(parent,model,today,selectedDate,onDayChange) {
   const title=element(header,'div','cashflow-day-title');
   element(title,'small',null,'Выбранный день');
   const time=element(title,'time');
-  element(header,'span',null,currency);
+
   const detail=element(info,'dl');
   let selected=-1;
   function show(index,remember=true) {
@@ -160,29 +114,17 @@ export function renderCashflow(parent,model,today,selectedDate,onDayChange) {
     selected=index;
     const day=days[index];
     if(remember)onDayChange?.(day.date);
-    const fact=Number.isSafeInteger(day.actualCloseMinor),projected=Number.isSafeInteger(day.projectedCloseMinor);
     time.dateTime=day.date;time.textContent=dateLabel(day.date);
-    const columns=Number(fact)+Number(projected);
-    detail.dataset.columns=String(columns);
     detail.replaceChildren();
-    function row(name,values,heading=false){
-      const group=element(detail,'div',heading?'cashflow-table-head':null);
-      element(group,'dt',null,name);
-      for(const value of values)element(group,'dd',null,value);
+    for(const [label,value] of [['Поступления',day.expectedIncomingMinor],['Оплаты',day.estimatedOutgoingMinor],['Остаток',day.projectedCloseMinor]]){
+      const metric=element(detail,'div');
+      element(metric,'dt',null,label);
+      element(metric,'dd',null,fmt(value)+' '+currency);
     }
-    const pair=(a,b)=>[...(fact?[a]:[]),...(projected?[b]:[])];
-    const value=n=>Number.isSafeInteger(n)?fmt(n):'—';
-    row('За день',pair('Факт','Прогноз'),true);
-    row('Поступления',pair(value(day.actualIncomingMinor),value(day.expectedIncomingMinor)));
-    row('Оплаты',pair(value(day.actualOutgoingMinor),value(day.estimatedOutgoingMinor)));
-    row('Остаток',pair(value(day.actualCloseMinor),value(day.projectedCloseMinor)));
     cursor.setAttribute('x1',x(index));cursor.setAttribute('x2',x(index));
-    cursor.classList.toggle('same-day',current===index);
-    const summary=[time.textContent];
-    if(fact)summary.push('факт '+fmt(day.actualCloseMinor)+' '+currency);
-    if(projected)summary.push('прогноз '+fmt(day.projectedCloseMinor)+' '+currency);
-    stage.setAttribute('aria-valuenow',String(index+1));
-    stage.setAttribute('aria-valuetext',summary.join(', '));
+    dot.setAttribute('cx',x(index));dot.setAttribute('cy',y(day.projectedCloseMinor));
+    stage.setAttribute('aria-valuenow',String(Number(day.date.slice(-2))));
+    stage.setAttribute('aria-valuetext',time.textContent+', прогноз '+fmt(day.projectedCloseMinor)+' '+currency);
   }
   function pickDay(clientX) {
     const rect=svg.getBoundingClientRect();
@@ -199,7 +141,7 @@ export function renderCashflow(parent,model,today,selectedDate,onDayChange) {
       event.preventDefault();show(next[event.key]);
     }
   });
-  const initial=selectedDate?days.findIndex(day=>day.date===selectedDate):current;
-  show(initial<0?Math.max(0,current):initial,Boolean(selectedDate) && initial>=0);
+  const initial=selectedDate?days.findIndex(day=>day.date===selectedDate):0;
+  show(Math.max(0,initial),Boolean(selectedDate) && initial>=0);
   return pickDay;
 }

@@ -1,3 +1,4 @@
+import {installTransactionFilters} from './transaction-search.js';
 import {newDocumentForm,renderDocuments} from './documents.js';
 import {renderPromises} from './promises.js';
 function element(parent,tag,text){
@@ -31,11 +32,13 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,
     document.body.dataset.page = view;
     document.body.classList.toggle('viewing-forecast',view==='overview' && review?.kind==='cashflow');
     currentSection(view);
+    historyUI.showHistory(view==='chat',review?.kind==='chatHistory');
     if(changed)document.querySelector('main').scrollTop=0;
     const creatingDocument=view==='documents' && review?.kind==='newDocument';
-    const hash=creatingDocument?'#documents/new':'#'+view;
+    const archiveRoute=view==='chat' && review?.kind==='chatHistory';
+    const hash=creatingDocument?'#documents/new':archiveRoute?'#chat/history':'#'+view;
     if (location.hash !== hash && (view !== 'overview' || location.hash)) {
-      history.pushState(null,'',location.pathname+location.search+hash);
+      history.pushState(archiveRoute?{fromChat:location.hash==='#chat'}:null,'',location.pathname+location.search+hash);
     }
     const current=++version,chat=view==='chat'||view==='overview';
     for(const button of tabs){
@@ -60,7 +63,6 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,
       }
       return;
     }
-    if(view==='chats'){await historyUI.showArchive(panel);return}
     if(view==='documents'){
       if(creatingDocument){
         newDocumentForm(panel,id=>{
@@ -119,37 +121,61 @@ export function installViews(openReceipt,historyUI,refreshDashboard,reviewDraft,
         status.hidden=true;
         return;
       }
-      if(view==='receipts'){
-        const [{receipts},{transactions}]=await Promise.all([read('receipts'),read('transactions')]);
-        rows=[...receipts,...transactions.filter(tx=>tx.direction==='incoming' && tx.eventKey)]
-          .sort((a,b)=>(b.transaction||b).at.localeCompare((a.transaction||a).at));
-      }else rows=(await read(view))[view];
+      const {transactions}=await read('transactions');
+      rows=transactions.toSorted((a,b)=>b.at.localeCompare(a.at));
+      let receiptIndex;
+      async function recordFor(tx){
+        if(tx.direction!=='outgoing')return tx;
+        receiptIndex??=read('receipts').then(({receipts})=>new Map(receipts.map(r=>[r.transaction.id,r])))
+          .catch(error=>{receiptIndex=undefined;throw error});
+        return (await receiptIndex).get(tx.id) || tx;
+      }
       if(current!==version)return;
-      if(!rows.length){status.textContent=view==='receipts'?'Квитанции появятся после подтверждения перевода или демо-поступления.':'В этой сессии пока нет операций.';return}
-      status.remove();
-      const list=element(panel,'ul');
-      for(const row of rows){
+      installTransactionFilters(panel,status,rows,(list,row)=>{
         const tx=row.transaction||row;
         const item=element(list,'li');
         const money=new Intl.NumberFormat('ru-RU',{style:'currency',currency:tx.currency}).format(tx.amountMinor/100);
         const label=(tx.direction==='incoming'?'Поступление':'Списание')+' · '+money;
         const link=element(item,'button',label);
-        link.className='activity-text';
-        link.onclick=()=>{
-          emphasizeText(link);
-          openReceipt(row,{id:row.draftId,payeeId:tx.payeeId,payeeName:row.payeeName});
+        link.className='activity-text';link.dataset.transactionId=tx.id;
+        link.onclick=async()=>{
+          if(link.getAttribute('aria-busy')==='true')return;
+          emphasizeText(link);link.setAttribute('aria-busy','true');
+          try{
+            const receipt=await recordFor(tx);
+            if(current===version && link.isConnected)openReceipt(receipt,{id:receipt.draftId,payeeId:tx.payeeId,payeeName:tx.payeeName},link);
+          }catch{
+            if(current===version){
+              status.textContent='Не удалось загрузить чек. Нажмите на операцию ещё раз.';
+              status.hidden=false;
+            }
+          }finally{link.removeAttribute('aria-busy')}
         };
         element(item,'small',[row.payeeName||tx.payeeId,tx.accountName||tx.accountId,new Date(tx.at).toLocaleString('ru-RU')].join(' · '));
-      }
+      });
     }catch(error){
       if(current!==version)return;
-      status.textContent='Не удалось загрузить раздел.';
+      status.textContent='Банк временно недоступен. Повторите загрузку или откройте «Обзор», чтобы проверить последние операции.';
       element(panel,'button','Повторить').onclick=()=>select(view);
+      element(panel,'button','Открыть обзор').onclick=()=>select('overview');
     }
   }
   for(const button of tabs)button.onclick=()=>{select(button.dataset.view);if(button.dataset.view!=='chat')emphasizeText(button)};
-  const route=()=>location.hash==='#documents/new'?select('documents',false,{kind:'newDocument'}):
+  const route=()=>{
+    if(location.hash==='#chats'){
+      history.replaceState(null,'',location.pathname+location.search+'#chat/history');
+    }
+    if(location.hash==='#chat/history')return select('chat',false,{kind:'chatHistory'});
+    if(location.hash==='#receipts')history.replaceState(null,'',location.pathname+location.search+'#transactions');
+    return location.hash==='#documents/new'?select('documents',false,{kind:'newDocument'}):
     select(tabs.find(tab=>tab.dataset.view===location.hash.slice(1))?.dataset.view || 'overview',false);
+  };
+  document.querySelector('#history-toggle').onclick=()=>{
+    if(location.hash!=='#chat/history')return select('chat',false,{kind:'chatHistory'});
+    if(history.state?.fromChat)return history.back();
+    history.replaceState(null,'',location.pathname+location.search+'#chat');
+    select('chat',false);
+  };
   window.addEventListener('hashchange',route);
   route();
   return {openSection:(view,review)=>select(view,true,review),pendingChanged(){refreshPending();pendingChannel?.postMessage('refresh')}};
@@ -161,7 +187,29 @@ export function installHistory({post,activate,blocked,showError}){
   const key='vadarod.activeChat';
   function saved(){try{return localStorage.getItem(key)}catch{return null}}
   function persist(id){try{if(id)localStorage.setItem(key,id);else localStorage.removeItem(key)}catch{}}
-  function changed(){document.querySelector('#activity .archive-panel')?.dispatchEvent(new Event('archive-updated'))}
+  const section=document.querySelector('#chat-archive');
+  const toggle=document.querySelector('#history-toggle');
+  const compact=matchMedia('(max-width:800px)');
+  const rows=section.querySelector('ul'),status=section.querySelector('[role=status]'),more=section.querySelector('.archive-more');
+  const entries=new Map();
+  let cursor=0,version=0,recheck;
+  function changed(){if(!section.hidden)section.dispatchEvent(new Event('archive-updated'))}
+  function markActive(){
+    for(const [id,item] of entries){
+      if(id===thread.id)item.firstElementChild.setAttribute('aria-current','true');
+      else item.firstElementChild.removeAttribute('aria-current');
+    }
+  }
+  function showHistory(inAssistant,expanded=false){
+    const visible=inAssistant && (!compact.matches || expanded);
+    const opening=section.hidden && visible;
+    section.hidden=!visible;
+    toggle.setAttribute('aria-expanded',String(visible));
+    toggle.textContent=visible?'К диалогу':'Чаты';
+    if(opening)changed();
+    if(!visible)clearTimeout(recheck);
+  }
+  compact.addEventListener('change',()=>showHistory(document.body.dataset.page==='chat',location.hash==='#chat/history'));
   async function select(id,background=false){
     const own=++generation,page=document.body.dataset.page;
     blocked(true);
@@ -170,6 +218,7 @@ export function installHistory({post,activate,blocked,showError}){
       const result=pending?null:await post({action:'openArchive',chatId:id,includeIndex:false});
       if(own!==generation || document.body.dataset.page!==page)return;
       thread=pending?.thread || {id:result.chat.id};persist(thread.id);
+      markActive();
       activate(result?.messages||[],errors.get(id),background,pending?.nodes);
       return thread.id;
     }catch(error){
@@ -180,7 +229,7 @@ export function installHistory({post,activate,blocked,showError}){
     }finally{if(own===generation)blocked(false)}
   }
   function fresh(background=false){
-    generation++;thread={id:null};persist(null);
+    generation++;thread={id:null};persist(null);markActive();
     blocked(false);activate([],null,background);
   }
   function restoreChat(){
@@ -188,81 +237,74 @@ export function installHistory({post,activate,blocked,showError}){
     const id=saved();return id?select(id,true):null;
   }
   document.querySelector('#assistant-new-chat').onclick=()=>fresh();
+  function update(chat){
+    let item=entries.get(chat.id);
+    if(!item){
+      item=document.createElement('li');
+      const button=element(item,'button');button.className='archive-entry';
+      element(button,'strong');element(button,'time');
+      button.onclick=async()=>{
+        button.disabled=true;
+        if(!await select(chat.id))status.textContent='Не удалось открыть чат.';
+        button.disabled=false;
+      };
+      entries.set(chat.id,item);
+    }
+    const button=item.firstElementChild,title=button.firstElementChild,time=button.lastElementChild;
+    if(title.textContent!==chat.title){title.textContent=chat.title;button.title=chat.title}
+    time.hidden=!chat.updatedAt;
+    if(chat.updatedAt && time.dateTime!==chat.updatedAt){
+      time.dateTime=chat.updatedAt;
+      time.textContent=new Date(chat.updatedAt).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'});
+    }
+    if(chat.id===thread.id)button.setAttribute('aria-current','true');
+    else button.removeAttribute('aria-current');
+    return item;
+  }
+  async function page(refresh=false){
+    const current=++version;
+    clearTimeout(recheck);more.disabled=true;
+    try{
+      let offset=refresh?0:cursor;
+      const batch=new Map(),visibleCount=entries.size;
+      do{
+        const data=await post({action:'listChats',cursor:offset});
+        if(section.hidden || current!==version)return;
+        for(const chat of data.chats)batch.set(chat.id,chat);
+        offset=data.nextCursor;
+      }while(refresh && offset!==undefined && batch.size<visibleCount);
+      const focus=document.activeElement;
+      let anchor=refresh?rows.firstElementChild:null;
+      for(const chat of batch.values()){
+        const item=update(chat);
+        if(refresh || !item.parentNode){
+          if(item!==anchor)rows.insertBefore(item,anchor);
+          anchor=item.nextElementSibling;
+        }
+      }
+      if(refresh)for(const [id,item] of entries){
+        if(!batch.has(id)){item.remove();entries.delete(id)}
+      }
+      if(focus?.isConnected && rows.contains(focus) && document.activeElement===document.body)focus.focus({preventScroll:true});
+      cursor=offset;more.hidden=cursor===undefined;more.textContent='Показать ещё';
+      status.textContent=entries.size?'':'В этой сессии ещё нет сохранённых чатов.';
+      // A first turn may reach the archive between this read and the long model reply.
+      if([...inflight.keys()].some(id=>!entries.has(id))){
+        recheck=setTimeout(changed,750);
+      }
+    }catch(error){
+      if(section.hidden || current!==version)return;
+      status.textContent=error.message;more.hidden=false;more.textContent='Повторить';
+      more.onclick=()=>page(refresh);
+      return;
+    }finally{if(current===version)more.disabled=false}
+    more.onclick=()=>page();
+  }
+  section.addEventListener('archive-updated',()=>page(true));
   return {
     get id(){return thread.id},get thread(){return thread},
     newDashboard(){fresh(true)},
-    restoreChat,
-    async showArchive(panel){
-      const section=element(panel,'section');section.className='archive-panel';
-      const head=element(section,'div');head.className='archive-head';
-      const h=element(head,'h1','Все чаты');h.tabIndex=-1;h.focus();
-      const add=element(head,'button','Новый чат');add.className='archive-new';add.onclick=()=>fresh();
-      const status=element(section,'p','Загружаю чаты…');status.setAttribute('role','status');
-      const rows=element(section,'ul');
-      const more=element(section,'button','Показать ещё');more.className='archive-more';more.hidden=true;
-      const entries=new Map();let cursor=0,version=0,recheck;
-      function update(chat){
-        let item=entries.get(chat.id);
-        if(!item){
-          item=document.createElement('li');
-          const button=element(item,'button');button.className='archive-entry';
-          element(button,'strong');element(button,'time');
-          button.onclick=async()=>{button.disabled=true;if(!await select(chat.id))status.textContent='Не удалось открыть чат.';button.disabled=false};
-          entries.set(chat.id,item);
-        }
-        const button=item.firstElementChild,title=button.firstElementChild,time=button.lastElementChild;
-        if(title.textContent!==chat.title)title.textContent=chat.title;
-        time.hidden=!chat.updatedAt;
-        if(chat.updatedAt && time.dateTime!==chat.updatedAt){
-          time.dateTime=chat.updatedAt;
-          time.textContent=new Date(chat.updatedAt).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'});
-        }
-        if(chat.id===thread.id)button.setAttribute('aria-current','true');
-        else button.removeAttribute('aria-current');
-        return item;
-      }
-      async function page(refresh=false){
-        const current=++version;
-        clearTimeout(recheck);more.disabled=true;
-        try{
-          let offset=refresh?0:cursor;
-          const batch=new Map(),visibleCount=entries.size;
-          do{
-            const data=await post({action:'listChats',cursor:offset});
-            if(!section.isConnected || current!==version)return;
-            for(const chat of data.chats)batch.set(chat.id,chat);
-            offset=data.nextCursor;
-          }while(refresh && offset!==undefined && batch.size<visibleCount);
-          const focus=document.activeElement;
-          let anchor=refresh?rows.firstElementChild:null;
-          for(const chat of batch.values()){
-            const item=update(chat);
-            if(refresh || !item.parentNode){
-              if(item!==anchor)rows.insertBefore(item,anchor);
-              anchor=item.nextElementSibling;
-            }
-          }
-          if(refresh)for(const [id,item] of entries){
-            if(!batch.has(id)){item.remove();entries.delete(id)}
-          }
-          if(focus?.isConnected && rows.contains(focus) && document.activeElement===document.body)focus.focus({preventScroll:true});
-          cursor=offset;more.hidden=cursor===undefined;more.textContent='Показать ещё';
-          status.textContent=entries.size?'':'В этой сессии ещё нет сохранённых чатов.';
-          // A first turn may reach the archive between this read and the long model reply.
-          if([...inflight.keys()].some(id=>!entries.has(id))){
-            recheck=setTimeout(()=>{if(section.isConnected)changed()},750);
-          }
-        }catch(error){
-          if(!section.isConnected || current!==version)return;
-          status.textContent=error.message;more.hidden=false;more.textContent='Повторить';
-          more.onclick=()=>page(refresh);
-          return;
-        }finally{if(current===version)more.disabled=false}
-        more.onclick=()=>page();
-      }
-      section.addEventListener('archive-updated',()=>page(true));
-      await page();
-    },
+    restoreChat,showHistory,
     openChat(id){return select(id)},
     ensure(target){
       if(target.id)return target.id;

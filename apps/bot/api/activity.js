@@ -80,7 +80,7 @@ export function makeActivity(env=process.env, request=fetch) {
       if(view==='draft' && error.bankStatus===404 && error.path==='drafts/'+draftId)return send(404,{error:'Черновик недоступен в этой сессии.'});
       if(error.retryAfter)res.setHeader('Retry-After',error.retryAfter);
       if(error.bankStatus===429)return send(429,{error:'Банк временно ограничил частоту запросов. Попробуйте позже.'});
-      return send(503,{error:'Не удалось загрузить данные. Попробуйте ещё раз.'});
+      return send(503,{code:'bank_read_unavailable',error:'Банк временно недоступен. Обновите список позже или проверьте последние операции в разделе «Обзор».'});
     }
   };
 }

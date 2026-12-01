@@ -1,0 +1,14 @@
+.assistant-pane .voice-button {
+  display:inline-grid; place-items:center; flex:0 0 auto; align-self:center;
+  width:40px; height:40px; padding:0; border:0; border-radius:10px;
+  color:var(--deep,#123a36); background:transparent;
+}
+.assistant-pane .voice-button:hover {background:#edf4ee}
+.assistant-pane .voice-button[aria-pressed=true] {color:#116545;background:#e2f1e7}
+.assistant-pane .voice-button svg {width:20px;height:20px}
+.assistant-pane .voice-button[hidden],.voice-status:empty {display:none}
+.assistant-pane .voice-speak {width:34px;height:34px;margin-top:3px}
+.assistant-pane .voice-speak svg {width:16px;height:16px}
+.assistant-pane article audio {max-width:100%;display:block}
+.assistant-pane .voice-status {margin:0 0 5px;font-size:13px;color:var(--deep,#123a36);text-align:left}
+@media(max-width:800px){.assistant-pane .voice-button{width:44px;height:44px}}

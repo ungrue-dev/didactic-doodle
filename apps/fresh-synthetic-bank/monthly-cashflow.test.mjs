@@ -208,19 +208,20 @@ test('account projections isolate balances, debit fees, recurring costs and old 
   assert.deepEqual([byId('main').days[10].actualIncomingMinor,byId('reserve').days[10].actualIncomingMinor],[0,400])
   assert.deepEqual([byId('main').days[14].expectedIncomingMinor,byId('reserve').days[14].expectedIncomingMinor,byId('usd').days[19].expectedIncomingMinor],[0,3000,1100])
   assert.deepEqual([byId('main').days[20].estimatedOutgoingMinor,byId('reserve').days[20].estimatedOutgoingMinor],[1013,0])
-  assert.deepEqual(monthly.unassigned,[{currency:'BYN',expectedIncomingMinor:70,days:[{date:'2026-07-14',expectedIncomingMinor:70}]},
-    {currency:'USD',expectedIncomingMinor:303,days:[{date:'2026-07-14',expectedIncomingMinor:303}]}])
-  assert.equal(byn.days.at(-1).projectedCloseMinor,byId('main').days.at(-1).projectedCloseMinor+byId('reserve').days.at(-1).projectedCloseMinor+70)
+  assert.deepEqual(monthly.unassigned,[])
+  assert.equal(byId('main').days[13].expectedIncomingMinor,70)
+  assert.equal(byId('usd').days[13].expectedIncomingMinor,303)
+  assert.equal(byn.days.at(-1).projectedCloseMinor,byId('main').days.at(-1).projectedCloseMinor+byId('reserve').days.at(-1).projectedCloseMinor)
   const snapshot=promiseSnapshot(state,july14,accounts)
   assert.deepEqual(snapshot.records.filter(row=>['today','next','dollars','settled','explicit'].includes(row.id)).map(row=>[row.id,row.accountId]),[
-    ['today',null],['explicit',null],['next','reserve'],['dollars','usd'],['settled','reserve']])
+    ['today','main'],['explicit','usd'],['next','reserve'],['dollars','usd'],['settled','reserve']])
   for(const period of snapshot.periods){
     const [main,reserve,usd]=period.accounts
     assert.equal(main.accountId,'main');assert.equal(reserve.accountId,'reserve');assert.equal(usd.accountId,'usd')
-    assert.deepEqual([main.promisedMinor,reserve.promisedMinor,usd.promisedMinor],[0,3000,period.kind==='week'?0:1100]);
+    assert.deepEqual([main.promisedMinor,reserve.promisedMinor,usd.promisedMinor],[70,3000,period.kind==='week'?303:1403]);
     assert.deepEqual([main.actualMinor,reserve.actualMinor,usd.actualMinor],period.kind==='week'?[0,0,0]:[0,1900,1600]);
-    assert.deepEqual(period.unassigned,[{currency:'BYN',promisedMinor:70},{currency:'USD',promisedMinor:303}]);
-    assert.equal(main.totalMinor+reserve.totalMinor+70,period.currencies.find(c=>c.currency==='BYN').totalMinor)
+    assert.deepEqual(period.unassigned,[]);
+    assert.equal(main.totalMinor+reserve.totalMinor,period.currencies.find(c=>c.currency==='BYN').totalMinor)
   }
   assert.deepEqual(state,original)
 })
@@ -230,10 +231,10 @@ test('assigning an old promise and posting it to the reserve account preserves t
   const {state,accounts}=dataset();state.tx=[];state.promises={old:promise('old','2026-07-16','BYN',4100)}
   const graph=()=>monthlyCashflow(state,accounts,july14)
   const close=(graph,id)=>graph.accounts.find(a=>a.accountId===id).days.at(-1).projectedCloseMinor
-  const old=graph();assert.equal(old.unassigned[0].expectedIncomingMinor,4100)
+  const old=graph();assert.deepEqual(old.unassigned,[]);assert.equal(close(old,'main'),accounts[0].balanceMinor+4100)
   state.promises.old.accountId='reserve'
   const allocated=graph();assert.deepEqual(allocated.unassigned,[])
-  assert.equal(close(allocated,'main'),close(old,'main'));assert.equal(close(allocated,'reserve'),close(old,'reserve')+4100)
+  assert.equal(close(allocated,'main'),close(old,'main')-4100);assert.equal(close(allocated,'reserve'),close(old,'reserve')+4100)
   state.tx.push(tx('received','2026-07-13T21:02:00Z','reserve','incoming',4100));accounts[1].balanceMinor+=4100
   Object.assign(state.promises.old,{status:'matched',transactionId:'received'})
   const matched=graph();assert.equal(close(matched,'reserve'),close(allocated,'reserve'))

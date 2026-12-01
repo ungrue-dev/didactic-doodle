@@ -85,6 +85,8 @@ function actOnDocument(doc, action, body, approved, key, now, customer) {
     doc.status = 'signed'
   }
   if (action !== 'sign') {
+    if (doc.status !== 'signed' || doc.receipt?.revision !== doc.revision || doc.receipt?.documentId !== doc.id)
+      fail(409,'document_signature_required')
     doc.sendReceipt = {...event(),sentAt:at,sender:customer,recipient:'Учебный банк',action}
     doc.status = 'sent'
   }

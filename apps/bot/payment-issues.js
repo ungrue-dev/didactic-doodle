@@ -25,7 +25,7 @@ export function localPaymentIssue(result) {
   const [detail,next]=textChecks[aliases[result.validation]||result.validation] || ['Не удалось проверить условия поручения.', 'Уточните условия перевода.'];
   const fields=result.missingFields;
   const amountOnly=fields?.length===1 && fields[0]==='сумма' && ['ambiguous_amount','nonpositive_amount'].includes(result.validation);
-  return {stage:'проверка условий',draftRequestSent:false,detail:result.funds?fundsDescription(result.funds):detail,...(result.funds?{funds:result.funds}:{}),
+  return {stage:'проверка условий',draftRequestSent:false,...(result.validation==='nonpositive_amount'?{invalidAmount:true}:{}),detail:result.funds?fundsDescription(result.funds):detail,...(result.funds?{funds:result.funds}:{}),
     next:amountOnly?next:fields?.length?'Укажите '+fieldList.format(fields.map(field=>accusativeFieldNames[field]??field))+'.':result.funds?'Укажите меньшую сумму или другой счёт списания.':next,...(fields?.length?{missingFields:fields}:{}),...(Number.isInteger(result.item)?{row:result.item}:{})};
 }
 

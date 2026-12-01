@@ -1,3 +1,4 @@
+import {openDismissibleDialog} from './dialog.js';
 import {decisionLabels} from './workspace-review-labels.js';
 function element(parent, tag, text, className) {
   const node=document.createElement(tag);
@@ -15,7 +16,7 @@ async function request(payload) {
   try{res=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})}
   catch{throw Error('Не удалось связаться с банком. Проверьте подключение и повторите.')}
   const data=await res.json().catch(()=>null);
-  if(!res.ok || !data)throw Error(data?.error || (res.status===413?'Файл слишком большой. Предельный размер PDF — 2 МиБ.':'Банк временно недоступен.'));
+  if(!res.ok || !data)throw Error(typeof data?.error==='string' && data.error.trim() || (res.status===413?'Файл слишком большой. Предельный размер PDF — 2 МиБ.':'Банк временно недоступен. Откройте список документов заново и проверьте статус перед повтором.'));
   return data;
 }
 const date=value=>new Date(value.length===10 ? value+'T12:00:00Z' : value).toLocaleDateString('ru-RU',{timeZone:'Europe/Minsk'});
@@ -23,7 +24,7 @@ const documentTime=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:
 const documentStatus={pending:'Ожидает подписи',signed:'Подписан',sent:'Отправлен',cancelled:'Отменён'};
 const statusLabel=doc=>doc.cancelReceipt?.withdrawn || doc.withdrawn?'Отозван':documentStatus[doc.status]||'Статус недоступен';
 const operations={
-  signDocument:{choose:decisionLabels.documentReview,confirm:decisionLabels.document,question:'Подписать эту версию документа?',detail:'Банк сохранит учебную подпись и выдаст квитанцию.'},
+  signDocument:{choose:decisionLabels.document},
   sendDocument:{choose:'Отправить',confirm:'Подтвердить отправку',question:'Отправить документ в демобанк?'},
   signAndSendDocument:{choose:'Подписать и отправить',confirm:'Подтвердить подпись и отправку',question:'Подписать документ и отправить его в демобанк?',detail:'Банк сохранит учебную подпись и зарегистрирует отправку.'},
   cancelDocument:{choose:'Отменить',confirm:'Подтвердить отмену',question:'Отменить документ?',detail:'Документ останется в списке со статусом «Отменён».'}
@@ -33,7 +34,7 @@ function actionTickets({tickets,ticket,document:doc}){
 }
 function actionCopy(action,doc){
   const copy=operations[action];
-  if(action==='sendDocument')return {...copy,detail:doc.receipt?'Документ будет отправлен с сохранённой подписью.':'Документ будет отправлен без подписи.'};
+  if(action==='sendDocument')return {...copy,detail:'Документ будет отправлен с сохранённой подписью.'};
   if(action==='signAndSendDocument' && doc.receipt)return {...copy,confirm:operations.sendDocument.confirm,question:'Отправить подписанный документ в демобанк?',detail:'Существующая подпись сохранится.'};
   if(action==='cancelDocument' && doc.status==='sent')return {...copy,question:'Отозвать отправленный документ из демобанка?',detail:'Банк сохранит квитанцию об отправке и зарегистрирует отзыв.'};
   return copy;
@@ -218,7 +219,7 @@ function showDocument(response,trigger,refresh) {
   function render(selected,focus=false,warning=''){
     state.replaceChildren();
     const status=element(state,'p',statusLabel(doc),doc.status==='pending'?'document-status':'document-stamp');
-    status.setAttribute('role','status');
+    status.setAttribute('role','status');status.id='document-current-status';
     facts();
     if(warning)element(state,'p',warning).setAttribute('role','alert');
     let question;
@@ -229,12 +230,17 @@ function showDocument(response,trigger,refresh) {
       const approve=button(state,copy.confirm,()=>apply(selected));
       approve.dataset.documentConfirm=selected;
     }
-    const available=Object.keys(operations).filter(key=>tickets[key] && key!==selected);
+    const available=Object.keys(operations).filter(key=>key!==selected && (tickets[key] || key==='sendDocument' && doc.status==='pending'));
     if(available.length){
       const choices=element(state,'div',undefined,'document-action-options');
       for(const key of available){
-        const choice=button(choices,operations[key].choose,()=>render(key,true));
+        const choice=button(choices,operations[key].choose,()=>key==='signDocument'?apply(key):render(key,true));
         choice.dataset.documentAction=key;
+        if(!tickets[key]){
+          choice.disabled=true;
+          choice.title='Сначала подпишите документ';
+          choice.setAttribute('aria-describedby',status.id);
+        }
       }
     }
     const nav=element(state,'div',undefined,'document-navigation');
@@ -274,5 +280,5 @@ function showDocument(response,trigger,refresh) {
   }
   render();
   dialog.addEventListener('close',()=>{dialog.remove();if(!busy)refreshList()},{once:true});
-  dialog.showModal();
+  openDismissibleDialog(dialog);
 }

@@ -32,13 +32,14 @@ export function reviewPresentation(preview){
   const buttonLabel=preview.label || reviewLabels[kind];
   const finalKey=kind==='reviewPromise'?mode:kind==='document'&&status!=='pending'?undefined:kind;
   let finalLabel=decisionLabels[finalKey];
-  let nextLabel=kind==='document' && status==='pending'?decisionLabels.documentReview:undefined;
+  let nextLabel;
   if(kind==='document' && ['send','signAndSend','cancel'].includes(mode)){
-    const allowed=status==='pending' || status==='signed' || mode==='cancel' && status==='sent';
+    const allowed=status==='signed' || status==='pending' && mode!=='send' || status==='sent' && mode==='cancel';
     const labels={send:['Отправить','Подтвердить отправку'],
       signAndSend:['Подписать и отправить',status==='signed'?'Подтвердить отправку':'Подтвердить подпись и отправку'],
       cancel:['Отменить','Подтвердить отмену']};
     [nextLabel,finalLabel]=allowed?labels[mode]:[];
+    if(mode==='send' && status==='pending')finalLabel=decisionLabels.document;
   }
   return {buttonLabel,opensOnUserClick:true,screenOpened:false,bankChanged:false,
     cardButton:{label:buttonLabel,effect:'open_screen_only',appliesChange:false},
@@ -48,7 +49,7 @@ export function reviewPresentation(preview){
     ...(kind==='incoming'?{amountKnown:false,detailsShownBeforeCredit:false,editableFields:[],parametersSelectedBy:'bank',dismissButton:decisionLabels.cancelAction}:{})};
 }
 
-export const proposalInstructions='По явной просьбе пользователя изменить порог используй prepareBalanceFloor, изменить, отменить или сверить план-поступление — preparePromiseReview. По явной просьбе перейти к конкретному документу, квитанции, черновику, графику или форме демопоступления вызывай reviewDestination. Для вопросов о состоянии используй инструменты чтения. При status=review карточка подготовлена, экран ещё не открыт. Назови настоящую кнопку из presentation.buttonLabel и объясни своими словами, что пользователь может нажать её. Кнопка карточки только открывает экран и никогда не сохраняет изменение. Если объясняешь, как применить предложение, раздельно назови первую кнопку и точное имя finalButton.label внутри открытой формы. Если указан nextButton, он открывает отдельное подтверждение перед finalButton. Об отправке документа сообщай только как об отправке внутри демобанка. При отмене отправленного документа происходит отзыв внутри демобанка. Для finalButton=null описывай доступный просмотр, не предлагай подпись или проведение. Фразы «я открыл», «открываю» и «форма уже открыта» неверны. В диалоге демопоступления нет полей ввода: «Сгенерировать» поручает учебному банку выбрать параметры и провести поступление, «Отменить» закрывает диалог. Подготовка карточки ничего не меняет. Не утверждай, что документ подписан, план-поступление отменено или деньги переведены. Если status иной, объясни результат и уточни недостающие данные; не заявляй о карточке.';
+export const proposalInstructions='По явной просьбе пользователя изменить порог используй prepareBalanceFloor, изменить, отменить или сверить план-поступление — preparePromiseReview. По явной просьбе перейти к конкретному документу, квитанции, черновику, графику или форме демопоступления вызывай reviewDestination. Для вопросов о состоянии используй инструменты чтения. При status=review карточка подготовлена, экран ещё не открыт. Назови настоящую кнопку из presentation.buttonLabel и объясни своими словами, что пользователь может нажать её. Кнопка карточки только открывает экран и никогда не сохраняет изменение. Если объясняешь, как применить предложение, раздельно назови первую кнопку и точное имя finalButton.label внутри открытой формы. Если указан nextButton, он открывает отдельное подтверждение перед finalButton. Для отправки неподписанного документа сначала нужна отдельная подпись пользователя кнопкой «Подписать». Об отправке документа сообщай только как об отправке внутри демобанка. При отмене отправленного документа происходит отзыв внутри демобанка. Для finalButton=null описывай доступный просмотр, не предлагай подпись или проведение. Фразы «я открыл», «открываю» и «форма уже открыта» неверны. В диалоге демопоступления нет полей ввода: «Сгенерировать» поручает учебному банку выбрать параметры и провести поступление, «Отменить» закрывает диалог. Подготовка карточки ничего не меняет. Не утверждай, что документ подписан, план-поступление отменено или деньги переведены. Если status иной, объясни результат и уточни недостающие данные; не заявляй о карточке.';
 
 // When the reply attributes a bank change to a button, ground the instruction
 // in the actual final control of that form. Opening a card alone has no effect.

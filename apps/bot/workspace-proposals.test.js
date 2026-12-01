@@ -188,7 +188,7 @@ test('review guidance uses the human controls of each actual screen',async()=>{
   const {reviewPresentation,conflatesReviewButtons}=await import('./workspace-proposals.js');
   const cases=[
     [{kind:'balanceFloor'},'Сохранить порог'],
-    [{kind:'document',status:'pending'},'Подписать в демо-среде'],[{kind:'document',status:'signed'},null],
+    [{kind:'document',status:'pending'},'Подписать'],[{kind:'document',status:'signed'},null],
     [{kind:'incoming'},'Сгенерировать'],[{kind:'draft'},'Подтвердить'],
     [{kind:'reviewPromise',mode:'edit'},'Сохранить'],[{kind:'reviewPromise',mode:'cancel'},'Подтвердить отмену'],
     [{kind:'reviewPromise',mode:'match'},'Подтвердить сверку'],[{kind:'cashflow'},null],[{kind:'receipt'},null]
@@ -198,7 +198,7 @@ test('review guidance uses the human controls of each actual screen',async()=>{
     assert.equal(steps.finalButton?.label??null,final);
     if(final)assert.equal(steps.finalButton.requiresSeparateHumanClick,true);
   }
-  assert.equal(reviewPresentation({kind:'document',status:'pending'}).nextButton.label,'Перейти к подписи');
+  assert.equal(reviewPresentation({kind:'document',status:'pending'}).nextButton,undefined);
   const floor=reviewPresentation({kind:'balanceFloor'});
   assert(conflatesReviewButtons('Нажмите «Проверить изменение порога» — именно она сохранит и вносит изменение.',floor));
   assert(!conflatesReviewButtons('«Проверить изменение порога» откроет форму. Эта кнопка не вносит изменения. Для сохранения нажмите «Сохранить порог».',floor));

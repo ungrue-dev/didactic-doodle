@@ -6,7 +6,7 @@ export const documentEnvelopeBytes=4*Math.ceil(maxPdfBytes/3)+65536;
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu;
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const decisions={
-  sendDocument:{path:'send',statuses:['pending','signed']},
+  sendDocument:{path:'send',statuses:['signed']},
   signAndSendDocument:{path:'sign-and-send',statuses:['pending','signed']},
   cancelDocument:{path:'cancel',statuses:['pending','signed','sent']}
 };

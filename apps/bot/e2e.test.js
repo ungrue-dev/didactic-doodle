@@ -1139,6 +1139,9 @@ test('Minsk calendar boundary, overdue promises, reconciliation and exact curren
  assert.equal(snap().today,'2026-11-30');assert.equal(snap().periods[0].start,'2026-11-30');
  assert.deepEqual(snap().periods[0].currencies.map(c=>c.totalMinor),[300,250]);
  assert.deepEqual(snap().periods[1].currencies.map(c=>c.totalMinor),[300,0]);
+ assert.equal(snap().incoming.length,0,'a historical credit without a verified account is unavailable for matching');
+ assert.throws(()=>promiseRoute(state,'POST',link,'match',{version:1,transactionId:'posted'},now),e=>e.status===409);
+ state.tx[0].accountId='main';
  promiseRoute(state,'POST',link,'match',{version:1,transactionId:'posted'},now);
  assert.deepEqual(snap().periods[0].currencies.map(c=>c.totalMinor),[150,250]);
  assert.throws(()=>promiseRoute(state,'POST',add('сегодня','BYN',150),'match',{version:1,transactionId:'posted'},now));

@@ -5,7 +5,7 @@ const calendar = new Intl.DateTimeFormat('sv-SE', {timeZone: zone, year:'numeric
 const dayMs = 86_400_000
 const dayNumber = iso => Date.parse(iso + 'T00:00:00Z') / dayMs
 const dateString = day => new Date(day * dayMs).toISOString().slice(0, 10)
-const method = 'В прогнозе каждое открытое план-поступление учитывается на ожидаемую дату оплаты. Расходы оценены по повторяющимся проведённым платежам за последние 180 дней. План-поступления без указанного счёта показаны отдельно, если банк не смог определить счёт.'
+const method = 'В прогнозе каждое открытое план-поступление учитывается на ожидаемую дату оплаты. Расходы оценены по повторяющимся проведённым платежам за последние 180 дней.'
 
 function median(values) {
   const sorted = values.slice().sort((a, b) => a - b)
@@ -73,7 +73,7 @@ export function monthlyCashflow(state, accounts, now) {
   for (const tx of state.tx || []) {
     const series = byAccount.get(tx.accountId)
     const at = Date.parse(tx.at)
-    if (!series || tx.currency !== series.currency || !Number.isFinite(at) || at > Number(now)) continue
+    if ((tx.status && tx.status !== 'posted') || !series || tx.currency !== series.currency || !Number.isFinite(at) || at > Number(now)) continue
     const day = dayNumber(calendar.format(at)), outgoing = tx.direction === 'outgoing'
     if ((!outgoing && tx.direction !== 'incoming') || day < current - 179) continue
     const amount = outgoing ? debited.get(tx.id) ?? (tx.amountMinor + (tx.feeMinor ?? 0)) : tx.amountMinor

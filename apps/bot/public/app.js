@@ -1,7 +1,9 @@
+import {installVoice} from './voice.js';
 import {samePayer,payerLabel} from './counterparty-identity.js';
 import {openCounterpartyEditor,payerPicker} from './payer-directory.js';
 import {decisionLabels} from './workspace-review-labels.js';
 import {renderWorkspaceReview} from './workspace-review.js';
+import {openDismissibleDialog} from './dialog.js';
 import {openDocument} from './documents.js';
 import {installDashboard} from './dashboard.js';
 import {installBalanceFloor,showFloorWarning} from './balance-floor.js';
@@ -18,13 +20,17 @@ function scroll(){chatScroll.scrollTop=log.childElementCount?chatScroll.scrollHe
 // A short bank read installs the session cookie before the first model call.
 // Replies in different conversations can then finish independently.
 let sessionRequest=Promise.resolve(),bankReady=false,bootstrap;
+async function ensureBankSession(){
+ await sessionRequest;
+ if(!bankReady){
+   bootstrap??=post({action:'getFloors'}).finally(()=>{bootstrap=undefined});
+   await bootstrap;
+ }
+}
+const voice=installVoice({input,prepareSession:ensureBankSession});
 async function post(body){
  if(body.action==='chat'){
-   await sessionRequest;
-   if(!bankReady){
-     bootstrap??=post({action:'getFloors'}).finally(()=>{bootstrap=undefined});
-     await bootstrap;
-   }
+   await ensureBankSession();
    return sendRequest(body);
  }
  if(body.action==='newChat' && historyUI?.id)return sendRequest(body);
@@ -39,11 +45,16 @@ async function sendRequest(body){
    response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
    data=await response.json();
  }catch(error){
-   if(error instanceof SyntaxError)throw Object.assign(Error('Сервис вернул нечитаемый ответ.'),{uncertain:body.action==='chat'});
+   if(response?.status>=500)throw Object.assign(Error('Сервис временно недоступен. Проверьте состояние в разделах «На подтверждении» и «История операций» перед повтором.'),{status:response.status,uncertain:true});
+   if(error instanceof SyntaxError)throw Object.assign(Error('Сервис вернул нечитаемый ответ. Откройте историю чата для проверки.'),{uncertain:body.action==='chat'});
    if(error instanceof TypeError)throw Object.assign(Error('Связь с сервисом прервалась. Проверьте историю чата.'),{uncertain:body.action==='chat'});
    throw error;
  }
- if(!response.ok)throw Object.assign(Error(data.error||'Сервис недоступен.'),{code:data.code,status:response.status,actionLog:data.actionLog,historySaved:data.historySaved,funds:data.funds,fundsRows:data.fundsRows});
+ if(!response.ok){
+   const fallback=response.status>=500?'Сервис временно недоступен. Проверьте состояние в разделах «На подтверждении» и «История операций».':'Сервис недоступен.';
+   const detail=typeof data?.error==='string' && data.error.trim();
+   throw Object.assign(Error(detail||fallback),{code:data?.code,status:response.status,actionLog:data?.actionLog,historySaved:data?.historySaved,funds:data?.funds,fundsRows:data?.fundsRows});
+ }
  return data;
 }
 const fields={totalMinor:'Всего к списанию',expiresAt:'Действителен до',accountName:'Название счёта',payeeName:'Получатель',balanceAfterMinor:'Остаток',transaction:'Операция',draftId:'Черновик',at:'Время',direction:'Направление',eventKey:'Номер события',id:'Номер',accountId:'Счёт',payeeId:'Код получателя',amountMinor:'Сумма',currency:'Валюта',status:'Статус',feeMinor:'Комиссия'};
@@ -79,7 +90,7 @@ function showReceipt(dialog,receipt,draft){
  add(details,'summary','Реквизиты операции');
  show(details,{id:receipt.id,draftId:receipt.draftId,transaction:{id:tx.id,accountId:tx.accountId,payeeId:tx.payeeId,at:tx.at}});
 }
-function openReceipt(receipt,draft,trigger){const dialog=add(document.body,'dialog','');dialog.setAttribute('aria-label','Квитанция');showReceipt(dialog,receipt,draft);add(dialog,'button','Закрыть').onclick=()=>dialog.close();dialog.onclose=()=>{dialog.remove();if(trigger?.isConnected)trigger.focus()};dialog.showModal()}
+function openReceipt(receipt,draft,trigger){const dialog=add(document.body,'dialog','');dialog.className='operation-receipt';dialog.setAttribute('aria-label','Квитанция');showReceipt(dialog,receipt,draft);add(dialog,'button','Закрыть').onclick=()=>dialog.close();dialog.onclose=()=>{dialog.remove();if(trigger?.isConnected)trigger.focus()};openDismissibleDialog(dialog)}
 function notifyIncome(tx){
  const notice=document.querySelector('#income-notice'),open=document.querySelector('#income-open');
  const amount=new Intl.NumberFormat('ru-RU',{style:'currency',currency:tx.currency}).format(tx.amountMinor/100);
@@ -239,7 +250,7 @@ async function reviewDraft(id,trigger){
 const readSections=new Map([
  ['documents_read','documents'],['document_read','documents'],
  ['pending_drafts_read','pending'],
- ['receipts_read','receipts'],['receipt_read','receipts'],
+ ['receipts_read','transactions'],['receipt_read','transactions'],
  ['balance_floors_read','floor']
 ]);
 function renderFunds(parent,data){
@@ -259,6 +270,7 @@ function renderFunds(parent,data){
 }
 function renderAssistantAnswer(row,text,events,review){
  markdown(row,text);
+ voice.addSpeaker(row);
  renderActionLog(row,events);
  renderWorkspaceReview(row,review,workspaceUI);
  if(!Array.isArray(events))return;
@@ -297,6 +309,7 @@ let navigating=false;
 function updateComposer(){
  const disabled=navigating || sending.has(historyUI?.thread);
  form.querySelector('button').disabled=disabled;
+ voice.setBlocked(disabled);
 }
 function notifyError(message){
  const note=add(log,'p',message);note.setAttribute('role','alert');
@@ -323,6 +336,7 @@ historyUI=installHistory({
  blocked(value){navigating=value;log.inert=value;updateComposer()},
  activate(messages,error,background,nodes){
    payerUI.clear();
+   voice.reset();input.setCustomValidity('');
    log.replaceChildren(...(nodes||[]));input.value='';
    const lastDraftAnswer=messages.findLast(m=>m.actionLog?.includes('draft_created'));
    for(const message of messages){
@@ -379,7 +393,7 @@ function renderPromiseReview(line,review,chatId){
  const terms=review.terms;
  const money=new Intl.NumberFormat('ru-RU',{style:'currency',currency:terms.currency});
  const rows=add(section,'dl','');
- for(const [label,value] of [['Плательщик',terms.payer],['Сумма',money.format(terms.amountMinor/100)],['Срок',terms.date],['Счёт зачисления',review.accountName||'Счёт не указан']]){
+ for(const [label,value] of [['Плательщик',terms.payer],['Сумма',money.format(terms.amountMinor/100)],['Срок',terms.date],['Счёт зачисления',review.accountName||('Счёт по умолчанию в '+terms.currency)]]){
    const row=add(rows,'div','');add(row,'dt',label);add(row,'dd',value);
  }
  const status=add(section,'p','Запись появится в списке план-поступлений после подтверждения.');status.setAttribute('role','status');

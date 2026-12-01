@@ -130,17 +130,22 @@ test('document decisions use the reviewed session, operation, status and a singl
   const read=async(id)=>(await user({action:'readDocument',id})).data
   const doAction=(action,ticket,person=user,confirmed=true)=>person({action,ticket,confirmed})
   const pending=await read('estimate'),tickets=pending.tickets
-  assert.equal(tickets.signDocument,pending.ticket);assert.equal(new Set(Object.values(tickets)).size,4)
+  assert.equal(tickets.signDocument,pending.ticket);assert.equal(new Set(Object.values(tickets)).size,3)
+  assert.equal(tickets.sendDocument,undefined)
   for(const [name,ticket] of Object.entries(tickets)){
     assert.equal((await doAction(name,ticket,foreign)).status,409)
     assert.equal((await doAction(name,ticket,user,false)).status,400)
     for(const other of Object.keys(tickets).filter(n=>n!==name))assert.equal((await doAction(other,ticket)).status,409)
   }
   assert.equal((await read('estimate')).document.status,'pending')
-  const [a,b]=await Promise.all([doAction('sendDocument',tickets.sendDocument),doAction('sendDocument',tickets.sendDocument)])
+  assert.equal((await doAction('sendDocument',tickets.signAndSendDocument)).status,409)
+  const signed=await doAction('signDocument',tickets.signDocument)
+  assert.equal(signed.data.document.status,'signed')
+  const deliveryApproval=(await read('estimate')).tickets.sendDocument
+  const [a,b]=await Promise.all([doAction('sendDocument',deliveryApproval),doAction('sendDocument',deliveryApproval)])
   assert.equal(a.status,200);assert.deepEqual(a.data,b.data)
   assert.equal(a.data.document.status,'sent');assert.ok(a.data.document.sendReceipt.sentAt)
-  assert(!a.data.document.receipt);assert(!('key' in a.data.document.sendReceipt))
+  assert.deepEqual(a.data.document.receipt,signed.data.document.receipt);assert(!('key' in a.data.document.sendReceipt))
   assert.equal((await doAction('cancelDocument',tickets.cancelDocument)).status,409)
   const sent=await read('estimate')
   assert.deepEqual(Object.keys(sent.tickets),['cancelDocument'])
@@ -185,7 +190,7 @@ test('in-chat document send and withdrawal requests open a scoped read-only revi
   const read=async()=>(await http({action:'readDocument',id:'estimate'})).data
   const ask=async message=>{const res=await http({action:'chat',chatId:chat.id,requestId:randomUUID(),message});assert.equal(res.status,200,JSON.stringify(res.data));return res.data}
   await http({action:'listDocuments'})
-  for(const [phrase,mode,label] of [['Отправь смету № СМ-008.','send','Подтвердить отправку'],
+  for(const [phrase,mode,label] of [['Отправь смету № СМ-008.','send','Подписать'],
     ['Подпиши и отправь его.','signAndSend','Подтвердить подпись и отправку'],['Отмени документ СМ-008.','cancel','Подтвердить отмену']]){
     const reply=await ask(phrase)
     assert.equal(reply.workspaceReview?.preview.id,'estimate',phrase);assert.equal(reply.workspaceReview.preview.mode,mode,phrase)
@@ -199,7 +204,7 @@ test('in-chat document send and withdrawal requests open a scoped read-only revi
   const pick=await ask('второй')
   assert.equal(pick.workspaceReview.preview.id,'delivery')
   assert.equal(pick.workspaceReview.preview.mode,'send')
-  assert.equal(captured.at(-1).presentation.finalButton.label,'Подтвердить отправку')
+  assert.equal(captured.at(-1).presentation.finalButton.label,'Подписать')
   const approve=async action=>http({action,ticket:(await read()).tickets[action],confirmed:true})
   await approve('signAndSendDocument');await approve('cancelDocument')
   await ask('Прочитай смету и напомни историю отправки.')
