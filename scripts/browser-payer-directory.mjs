@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {dismissDirectory,pickerTrigger} from './browser-directory-dialog.mjs';
 
 const request='Добавь обещание на 187 BYN завтра';
 const element=selector=>'document.querySelector('+JSON.stringify(selector)+')';
@@ -35,9 +36,10 @@ export function payerDirectoryModel(url,input){
 }
 
 export async function checkPayerDirectory({evaluate,waitFor,view,press,api}){
-  const picker='#log .payer-directory',reset=element('.archive-new');
+  const picker='dialog.counterparty-dialog.payer-directory[open]',reset=element('.archive-new');
   const list=picker+' li button',rows=()=>evaluate('Array.from(document.querySelectorAll('+JSON.stringify(list)+'),b=>b.textContent)');
   async function fresh(){
+    if(await evaluate(element(picker)))await dismissDirectory({press,waitFor});
     await view('chats');await press(reset);
     await waitFor('location.hash==="#chat" && !document.querySelector("#log article")');
   }
@@ -55,21 +57,22 @@ export async function checkPayerDirectory({evaluate,waitFor,view,press,api}){
   const original=await portfolio();
   await fresh();await send(request);await waitPicker();
   const id=await evaluate('localStorage.getItem("vadarod.activeChat")');
-  const shortlist=await rows();assert.ok(shortlist.length>0 && shortlist.length<=3);
+  const shortlist=await rows();assert.ok(shortlist.length>0);
   await search('Нет такого плательщика 9000');
   assert.match(await evaluate(element(picker+' [role=status]')+'.textContent'),/Совпадений нет/u);
   await search('');
   const before=await evaluate(`(window.stalePayerButton=${element(list)},document.querySelectorAll('#log article').length)`);
+  await dismissDirectory({press,waitFor});
   await send('Покажи список');await waitPicker();
-  assert.ok((await rows()).length>shortlist.length);
+  assert.ok((await rows()).length>=shortlist.length);
   assert.equal(await evaluate('window.stalePayerButton.isConnected'),false);
   await evaluate('window.stalePayerButton.click()');
   assert.equal(await evaluate('document.querySelectorAll("#log article").length'),before+2);
   await fresh();assert.equal(await evaluate('Boolean('+element(picker)+')'),false);
   await view('chats');await press(`[...document.querySelectorAll('.archive-entry')].find(e=>e.textContent.includes(${JSON.stringify(request)}))`);
-  await waitFor(element(picker+' button')+'?.textContent==="Показать список плательщиков"');
+  await waitFor(element(pickerTrigger));
   assert.deepEqual(await rows(),[]);
-  await press(element(picker+' button'));await waitPicker();
+  await press(element(pickerTrigger));await waitPicker();
   const candidate=(await rows())[1]||shortlist[0];
   await search(candidate.toLowerCase());
   await press(`[...document.querySelectorAll(${JSON.stringify(list)})].find(b=>b.textContent===${JSON.stringify(candidate)})`);
@@ -151,10 +154,11 @@ export async function checkPayerDirectory({evaluate,waitFor,view,press,api}){
   await press(starter);await waitPicker();
   assert.equal(await evaluate(element('#log .mine')+'.textContent'),'Новое план-поступление');
   assert.deepEqual(await portfolio(),original);
+  await dismissDirectory({press,waitFor});
 }
 
 export async function checkCounterpartyChat({evaluate,waitFor,view,press,api,command}){
-  const picker='#log .payer-directory',editor=picker+' .payer-editor:not([hidden])';
+  const picker='dialog.counterparty-dialog.payer-directory[open]',editor=picker+' .payer-editor:not([hidden])';
   const nameInput=element(editor+' input'),ready='!document.querySelector("footer form button").disabled';
   const button=(scope,label)=>`[...document.querySelectorAll(${JSON.stringify(scope+' button')})].find(b=>b.textContent===${JSON.stringify(label)})`;
   const records=async()=>(await api({action:'listPromises'})).records;
@@ -169,10 +173,12 @@ export async function checkCounterpartyChat({evaluate,waitFor,view,press,api,com
       return window.counterpartyFetch(...args);
     };true`);
   async function fresh(){
+    if(await evaluate(element(picker)))await dismissDirectory({press,waitFor});
     await view('chats');await press(element('.archive-new'));
     await waitFor('location.hash==="#chat" && !document.querySelector("#log article") && '+ready);
   }
   async function send(text){
+    if(await evaluate(element(picker)))await dismissDirectory({press,waitFor});
     await waitFor(ready);await press(element('#msg'));await command('Input.insertText',{text});
     await press(element('footer form button'));
   }

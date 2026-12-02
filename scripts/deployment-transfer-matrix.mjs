@@ -130,6 +130,10 @@ async function begin(output, recipientName) {
       assert.deepEqual([draft.payeeId, draft.accountId, draft.amountMinor, draft.currency, draft.status],
         [payee.id, accountId, wanted, account.currency, 'pending'], 'Incorrect bank draft')
       assert.ok(ticket && reply.actionLog?.includes('draft_created'), 'Missing ticket or draft creation tool event')
+      const {data:review} = await client.request('/api/activity?view=draft&id='+encodeURIComponent(draft.id))
+      for (const field of ['id','payeeId','accountId','amountMinor','currency','feeMinor','totalMinor','status']) {
+        assert.equal(review.draft[field], draft[field], 'Bank review disagrees with chat card on '+field)
+      }
       draftId = draft.id
     }
     assert.equal(actions.filter(action => action === 'draft_created').length, wanted === undefined ? 0 : 1, 'Wrong number of draft creation events in this turn')
@@ -263,6 +267,21 @@ cases.push({group:'extras',name:'extras/insufficient-funds',async run(ctx) {
   const reply = await ctx.say('Просто объясни, что означает счёт списания, никакой платёж готовить не нужно')
   await ctx.check(reply)
   assert.ok(!reply.payeeDirectory, 'Recipient picker on an informational question')
+}})
+
+cases.push({group:'extras',name:'extras/replace-source-before-amount',recipient:'Кружок «Оттиск»',async run(ctx) {
+  await ctx.check(await ctx.say('Подготовь перевод с основного счёта получателю '+ctx.payee.name),undefined,{knownPayee:true})
+  await ctx.check(await ctx.say('Нет, с резервного'),undefined,{knownPayee:true})
+  await ctx.check(await ctx.say('17,77 BYN'),1777,{accountId:'reserve'})
+}}, {group:'extras',name:'extras/replace-currency-and-source',recipient:'Кружок «Оттиск»',async run(ctx) {
+  await ctx.check(await ctx.say('Переведи 17,77 BYN получателю '+ctx.payee.name),undefined,{knownPayee:true})
+  await ctx.check(await ctx.say('нет, в долларах с валютного счёта'),1777,{accountId:'usd'})
+}}, {group:'extras',name:'extras/payment-order-with-kopecks',async run(ctx) {
+  await ctx.check(await ctx.say('Нужна платёжка для '+ctx.payee.name+' на 84 рубля 50 копеек с основного счёта. Только на проверку.'),8450)
+}}, {group:'extras',name:'extras/repeated-source-with-amount',async run(ctx) {
+  await ctx.check(await ctx.say('Подготовь перевод для '+ctx.payee.name),undefined,{knownPayee:true})
+  await ctx.check(await ctx.say('С резервного счёта'),undefined,{knownPayee:true})
+  await ctx.check(await ctx.say('Да, с резервного; сумма 52 рубля 14 копеек.'),5214,{accountId:'reserve'})
 }})
 
 const selected = cases.filter(spec=>(group === 'all' || group === spec.group) && (!filter || spec.name === filter))

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import {dismissDirectory,pickerTrigger} from './browser-directory-dialog.mjs';
 import {markdownRequest} from './browser-markdown.mjs';
 
 export async function checkChatScroll({command,evaluate,waitFor,view,press,width,height}){
   const element=selector=>'document.querySelector('+JSON.stringify(selector)+')';
   const floor='#balance-floor';
-  const name='#log .payer-editor:not([hidden]) input';
+  const name='dialog.counterparty-dialog[open] .payer-editor:not([hidden]) input';
   const ready='!document.querySelector("footer form button").disabled';
   const setHeight=nextHeight=>command('Emulation.setDeviceMetricsOverride',{
     width,height:nextHeight,deviceScaleFactor:1,mobile:width<=800
@@ -41,6 +42,7 @@ export async function checkChatScroll({command,evaluate,waitFor,view,press,width
   await waitFor('document.querySelector("#log .markdown table") && '+ready);
   await send('Добавь контрагента');
   await waitFor(element(name)+' && '+ready);
+  await dismissDirectory({press,waitFor});
   if(!await evaluate(element(floor)+'.open'))await press(element(floor+' summary'));
   try{
     if(width<=390){
@@ -49,7 +51,7 @@ export async function checkChatScroll({command,evaluate,waitFor,view,press,width
       await waitFor('innerHeight==='+compactHeight);
     }
     const atTop=await reachable(floor+' button');
-    for(const selector of ['#log .markdown table th',name,floor+' summary']){
+    for(const selector of ['#log .markdown table th',pickerTrigger,floor+' summary']){
       const atControl=await reachable(selector);
       assert.ok(Math.abs(atTop-atControl)<=1,'Composer moves when scrolling the conversation');
     }

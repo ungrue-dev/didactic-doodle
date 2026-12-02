@@ -545,7 +545,7 @@ header nav svg{display:none}
 }
 dialog.counterparty-dialog {
   box-sizing:border-box; width:min(32rem,calc(100vw - 1.5rem)); max-width:none;
-  margin:auto; padding:0; max-height:calc(100dvh - 2rem); overflow:auto;
+  inset:0; margin:auto; padding:0; max-height:calc(100dvh - 3rem); overflow:auto;
   border:1px solid #cddbd3; border-radius:1rem; background:#fff; color:#172f29;
   box-shadow:0 12px 42px #082c2333; overscroll-behavior:contain;
 }
@@ -563,3 +563,10 @@ dialog.counterparty-dialog {
 .counterparty-dialog .directory-content label {font-weight:600; margin-bottom:.65rem}
 .counterparty-dialog .directory-content input {font-weight:400}
 .counterparty-dialog .directory-content button:hover {background:#eff6f0}
+
+.counterparty-dialog .directory-content ul {
+  max-height:clamp(7rem,45dvh,23rem); overflow:auto; overscroll-behavior:contain;
+}
+.counterparty-dialog .directory-content li button {
+  border:none; border-radius:.4rem; border-bottom:1px solid #e1e9e4;
+}

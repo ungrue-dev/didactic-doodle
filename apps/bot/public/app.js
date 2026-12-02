@@ -447,6 +447,10 @@ function renderPayeeDirectory(line,directory,chatId,questionId=directory?.questi
    try{
      await renew();
      if(!current() || !dialog.open)return;
+     if(!directory.payees.some(row=>row.id===payee.id)){
+       empty.textContent='Справочник изменился. Выберите получателя из актуального списка.';
+       return;
+     }
      dialog.close();
      const message='Выбираю получателя: '+payee.name+' ('+payee.id+')';
      await submitChat(message,{listId:directory.listId,id:payee.id},chatId);

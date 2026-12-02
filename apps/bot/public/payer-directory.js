@@ -51,9 +51,8 @@ function directoryChoices(container,directory,button,selectName,writeName,create
   function filter(){
     const query=fold(search.value);
     const matches=payers.filter(payer=>fold(payerLabel(payer)).includes(query));
-    const visible=matches;
     list.replaceChildren();
-    for(const payer of visible)button(append(list,'li'),payerLabel(payer),()=>selectName(payer.name));
+    for(const payer of matches)button(append(list,'li'),payerLabel(payer),()=>selectName(payer.name));
     newPayer.textContent=query?'Создать контрагента':'Новый контрагент';
     newPayer.hidden=Boolean(query && payers.some(payer=>samePayer(search.value,payer)));
     status.textContent=directory.source!=='bank'?'Не удалось загрузить список плательщиков.':
