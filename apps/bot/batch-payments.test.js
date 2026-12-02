@@ -450,3 +450,49 @@ test('retry of the exact last payment fragment reopens only a live draft in its 
   const expired=await action(expiring.final);
   assert.equal(expired.draft,undefined);assert.deepEqual(expired.actionLog,['status_read']);
 });
+
+test('a numbered amount clarification keeps the verified accounts and recipients and creates two separate pending drafts once',async t=>{
+  const rounds=[];
+  const model=(_url,options)=>{
+    const {messages,tools,tool_choice}=JSON.parse(options.body),name=tool_choice?.function?.name;
+    const context=messages.find(m=>m.role==='system' && m.content.includes('"requestedRows"'));
+    let message;
+    if(name==='proposeBatch'){
+      assert.deepEqual(tools.map(t=>t.function.name),[name]);
+      rounds.push(JSON.parse(context.content).requestedRows);
+      message={tool_calls:[{id:'wrong',type:'function',function:{name:'payees',arguments:'{}'}}]};
+    }else if(messages.some(m=>m.content?.includes('requiresIndividualHumanConfirmation')))message={content:'Проверьте каждый черновик.'};
+    else message={content:'Подтвердите получателя, а затем назовите сумму.'};
+    return Response.json({choices:[{message:{role:'assistant',...message}}]});
+  };
+  const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+  const jar=new Map();
+  async function query(path,data){
+    const headers={Cookie:[...jar.values()].join('; '),Origin:demo.url,'Content-Type':'application/json'};
+    const res=await fetch(demo.url+path,{headers,method:data?'POST':'GET',body:data?JSON.stringify(data):undefined});
+    for(const entry of res.headers.getSetCookie()){const cookie=entry.split(';')[0];jar.set(cookie.split('=')[0],cookie)}
+    const result=await res.json();assert.equal(res.status,200,JSON.stringify(result));return result;
+  }
+  const action=data=>query('/api/chat',data), activity=async view=>(await query('/api/activity?view='+view))[view];
+  const chatId=(await action({action:'newChat'})).chat.id;
+  const ask=(message,requestId=randomUUID())=>action({action:'chat',chatId,requestId,message});
+  const accounts=(await action({action:'getOverview'})).accounts,before=await activity('transactions');
+  const first=await ask('Подготовь два перевода. Первый: 5 BYN с основного счёта получателю Бумага „Крапинка“. Второй: с резервного счёта получателю Типография «Демо-473»; сумму второго уточню.');
+  assert.equal(first.drafts,undefined);
+  assert.match(first.message,/сумм.*2/u);
+  assert.deepEqual(rounds[0].map(r=>[r.payeeId,r.accountId,r.amountMinor]),[['p3','main',500],['p1','reserve',undefined]]);
+  for(const invalid of ['Первый — 51 BYN','Второй — -7 рублей','Второй — 7 USD','Второй — 7 или 8 рублей']){
+    const reply=await ask(invalid);
+    assert.ok(!reply.draft && !reply.drafts,invalid);
+  }
+  assert.deepEqual(await activity('pending'),[]);
+  const requestId=randomUUID(),answer='Второй — 7 рублей',completed=await ask(answer,requestId);
+  assert.deepEqual(completed.drafts?.map(({draft})=>[draft.payeeId,draft.accountId,draft.amountMinor,draft.currency,draft.status]),
+    [['p3','main',500,'BYN','pending'],['p1','reserve',700,'BYN','pending']]);
+  assert.equal(new Set(completed.drafts.map(c=>c.ticket)).size,2);
+  assert.deepEqual((await ask(answer,requestId)).drafts.map(c=>c.draft.id),completed.drafts.map(c=>c.draft.id));
+  const later=await ask('Второй — 8 рублей');assert.ok(!later.draft && !later.drafts);
+  assert.deepEqual((await activity('pending')).map(d=>d.id).sort(),completed.drafts.map(c=>c.draft.id).sort());
+  assert.deepEqual(await activity('transactions'),before);
+  assert.deepEqual((await action({action:'getOverview'})).accounts,accounts);
+});

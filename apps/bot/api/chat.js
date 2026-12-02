@@ -11,7 +11,7 @@ import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspacePro
 import {workspaceReadTools,isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
 import {containsModelInstructions,actionFacts,canonicalCardLabels,draftActions,promiseActions,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
-import {batchCount,commonBatchReply,explicitBatchRequest,batchRows,completeRowQuotes,batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
+import {batchCount,numberedAmountReply,numberedPaymentPlan,commonBatchReply,explicitBatchRequest,batchRows,completeRowQuotes,batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
 import {documentAction,validDocumentRequest,humanDocumentAction,documentEnvelopeBytes,requestsDocumentForm} from '../business-documents.js';
 import {invalidFloorAmount} from '../settings-proposals.js';
@@ -215,7 +215,7 @@ function writtenPaymentFields(message,accounts,payees){
    const name=body.includes(normalized(payee.name))?normalized(payee.name):payee.id.toLowerCase();
    const index=body.indexOf(name);
    if((index>0 && !/[\s,]/u.test(body[index-1])) || (index+name.length<body.length && !/[\s,.!]/u.test(body[index+name.length])))return;
-   const before=body.slice(0,index).replace(/(?:^|\s)(?:получатель|получателю|для)\s*[:—]?\s*$/u,' ');
+   const before=body.slice(0,index).replace(/(?:^|\s)(?:получатель|получателю|контрагенту?|для)\s*[:—]?\s*$/u,' ');
    rest=(before+' '+body.slice(index+name.length)).trim();
  }
  rest=rest.replace(/(?:^|\s)на(?: сумму)? (?=\d)/u,' ').trim();
@@ -244,7 +244,7 @@ function paymentSlots(text,accounts,payees){
  const recipientSelection=/^([а-яё]+)\s+(?:хочу\s+)?(?:перевести|отправить)[.!]?$/iu.exec(rest);
  if(recipientSelection)rest=recipientSelection[1];
  else rest=rest.replace(/^переведи,?\s+пожалуйста,?\s+/iu,'').replace(/^подготовь\s+(?:чек|черновик)\s+/iu,'').replace(/(?:^|\s)(?:переведи|отправь)(?=\s)/iu,' ');
- rest=rest.replace(/(?<!\p{L})(?:рублей|рубля|рубль)\s+в\s+белорусских\s+рублях(?!\p{L})|(?<!\p{L})белорусск(?:их\s+рублей|ий\s+рубль|их\s+рубля)(?!\p{L})/giu,'BYN');
+ rest=rest.replace(/(?<!\p{L})(?:(?:рублей|рубля|рубль)\s+)?в\s+белорусских\s+рублях(?!\p{L})|(?<!\p{L})белорусск(?:их\s+рублей|ий\s+рубль|их\s+рубля)(?!\p{L})/giu,'BYN');
  rest=rest.replace(/(?<![\p{L}\d.,+−-])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d{1,8})\s+руб(?:ль|ля|лей|\.?)\s+(\d{1,2})\s+коп(?:ейка|ейки|еек|\.?)(?!\p{L})/iu,
    (_,whole,minor)=>whole+','+minor.padStart(2,'0')+' BYN');
  rest=rest.replace(/(?<!\p{L})руб\.?(?!\p{L})/giu,'BYN');
@@ -331,7 +331,7 @@ export function makeHandler(env=process.env, request=fetch){
  let timing;
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
  let record,archiveOwner,reviewChat,workspaceReview,payerQuestionId,payerDirectory,counterpartyTurn,counterpartyForm;
- let replayPromise=false,conversation=[],promiseInputs=[],priorPromiseBinding,promiseBinding,paymentTrail=[],awaitingTransfer=false,lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
+ let replayPromise=false,conversation=[],promiseInputs=[],priorPromiseBinding,promiseBinding,paymentTrail=[],awaitingTransfer=false,transferInterrupted=false,lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
  const actions=agentActions();
  const reviewedKeys=[];
  let replay,requestProof,originalBinding;
@@ -511,7 +511,7 @@ export function makeHandler(env=process.env, request=fetch){
          return send(409,{code:'draft_unavailable',error:'Исходная банковская сессия недоступна.'});
      }
      replayPromise=window.replayPromise;
-     conversation=window.messages;promiseInputs=window.promiseInputs;priorPromiseBinding=window.promiseBinding;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;awaitingTransfer=window.awaitingTransfer;lastReview=window.lastReview;lastReviewGuide=window.lastReviewGuide;reference=window.reference;
+     conversation=window.messages;promiseInputs=window.promiseInputs;priorPromiseBinding=window.promiseBinding;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;awaitingTransfer=window.awaitingTransfer;transferInterrupted=window.transferInterrupted;lastReview=window.lastReview;lastReviewGuide=window.lastReviewGuide;reference=window.reference;
 
    }
  }
@@ -830,10 +830,10 @@ export function makeHandler(env=process.env, request=fetch){
    return {payeeId:payee.id,accountId:sources[0].id,currency,choices,until:Date.now()+120000,key:randomUUID()};
  }
  const binding=originalBinding;
- let active=session.collection?.until>Date.now()?session.collection:null;
- const verified=savedTransfer?.binding===binding?savedTransfer.terms:null;
- // A warm Redis entry must obey the same conversation boundary as an archived transfer.
- if(active && savedTransfer?.operation===active.key && !awaitingTransfer)active=null;
+ const resumeRequested=/^продолж(?:и|им)(?: этот)? перевод[.!]?$/iu.test(body.message.trim());
+ const continuePayment=!transferInterrupted || resumeRequested;
+ let active=continuePayment && session.collection?.until>Date.now()?session.collection:null;
+ const verified=continuePayment && savedTransfer?.binding===binding?savedTransfer.terms:null;
  const outstanding=active || (awaitingTransfer?verified:null);
  let fragment=continuationSlots(body.message,null,[]);
  if(!fragment && outstanding && (!outstanding.payeeId || /^(?:получател[ью]|поправка|точнее|нет[, ]+лучше)(?:[,:—\s]|$)/iu.test(body.message.trim())) && !body.selection && !body.message.includes('?')){
@@ -943,16 +943,18 @@ export function makeHandler(env=process.env, request=fetch){
  const savedBatch=!counterparty && !collection && unresolvedBatch && (!unresolvedBatch.answered || unresolvedBatch.answered===body.requestId)?unresolvedBatch:null;
  if(savedBatch)messages.splice(-1,0,{role:'system',content:JSON.stringify({batchAwaitingDetails:{item:savedBatch.item,quotes:savedBatch.spans.map(([start,length])=>savedBatch.text.slice(start,start+length))}})});
  const commonFollow=savedBatch && commonBatchReply(savedBatch,body.message);
- const batchText=commonFollow?savedBatch.text+'\n'+body.message:body.message;
- const needsBatch=!counterparty && !collection && !repeating && !body.selection && Boolean(commonFollow || explicitBatchRequest(body.message));
+ const numberedReply=numberedAmountReply(savedBatch,body.message);
+ const batchText=numberedReply?savedBatch.text:commonFollow?savedBatch.text+'\n'+body.message:body.message;
+ const needsBatch=!counterparty && !collection && !repeating && !body.selection && Boolean(numberedReply || commonFollow || explicitBatchRequest(body.message));
  const requestedCount=needsBatch?batchCount(batchText):0;
  const batchOverLimit=requestedCount>8;
- let batchDirectory;
+ let batchDirectory,numberedPlan;
  if(batchOverLimit){
    messages.splice(-1,0,{role:'system',content:JSON.stringify({validation:'batch_limit',requested:requestedCount,maximum:8,draftCreated:false})});
  }else if(needsBatch){
    const [{accounts},{payees}]=await paymentDirectory();
-   batchDirectory={accounts,payees,rows:batchRows(batchText,accounts,payees,groundedRecipient,explicitAmountMinor)};
+   numberedPlan=numberedPaymentPlan(batchText,accounts,payees,writtenPaymentFields,numberedReply?savedBatch:null,numberedReply);
+   batchDirectory={accounts,payees,rows:numberedPlan?.rows??batchRows(batchText,accounts,payees,groundedRecipient,explicitAmountMinor)};
    messages.splice(-1,0,{role:'system',content:JSON.stringify({
      requestedTool:'proposeBatch',requestedRows:batchDirectory.rows,sourceAccounts:accounts.map(({id,name,currency,status})=>({id,name,currency,status})),
      recipientDirectory:payees.map(({id,name})=>({id,name})),
@@ -1093,7 +1095,7 @@ export function makeHandler(env=process.env, request=fetch){
  const barePayment=!repeating && !body.selection && /^(?:оплати|переведи(?:те)? (?:деньги|денег)|подготовь плат[её]ж)[.!]?$/iu.test(body.message.trim());
  const amountChoice=session.amountChoice?.until>Date.now()?session.amountChoice:null;
  const choiceReply=amountChoice && /^(\d{1,8}(?:[.,]\d{1,2})?)(?:\s*(USD|BYN|доллар(?:ов|а)?|бакс(?:ов|а)?|рублей|рубля|рубль))?[.!]?$/iu.exec(body.message.trim());
- const resumesPayment=Boolean(active && /^продолж(?:и|им)(?: этот)? перевод[.!]?$/iu.test(body.message.trim()));
+ const resumesPayment=Boolean(active && resumeRequested);
  const acceptsPayee=Boolean(active?.confirmPayee && /^да[.!]?$/iu.test(body.message.trim()));
  const namesCandidate=Boolean(active?.recipientHint?.length && /^да,\s+/iu.test(body.message.trim()));
  const collecting=!declinedRepeat && !collection && !repeating && !body.selection && Boolean(
@@ -1143,7 +1145,7 @@ export function makeHandler(env=process.env, request=fetch){
      finish('terms_cleared');sealed=true;return {cleared:true};
    }
    const [{accounts},{payees}]=await paymentDirectory();
-   const resume=mode==='resume' && /^продолж(?:и|им)(?: этот)? перевод[.!]?$/iu.test(body.message.trim());
+   const resume=mode==='resume' && resumeRequested;
    const yes=mode==='update' && acceptsPayee;
    const options=amountChoices(accounts,payees);
    if(options && !writtenFields?.amountUnspecified){await remember({...session,collection:undefined,amountChoice:options});active=null;sealed=true;finish('terms_incomplete');return {currency:options.currency,choices:options.choices};}
@@ -1286,6 +1288,27 @@ export function makeHandler(env=process.env, request=fetch){
    if(!repeating || collection || (pending && !choice))await remember(repeating?{...rest,repeatChoice:nextChoice}:rest);
    sealed=true;return {status:'pending_human_review'};
  }
+ async function prepareBatchRows(rows,finish){
+   finish('terms_ready');
+   const requestId=body.requestId||randomUUID(),outcomes=[];
+   for(const [index,row] of rows.entries()){
+     try{
+       const funds=await shortfallForGroup(row.args,row.account);
+       if(funds){
+         actions.events.push('terms_insufficient');outcomes.push({status:'insufficient_funds',funds});continue;
+       }
+       const item=await review(row.args,row.account,row.payee,requestId,index,true);
+       if(item.closed){outcomes.push(item.closed);continue}
+       cards.push(item);outcomes.push({id:item.draft.id,status:item.draft.status});
+     }catch(error){
+       outcomes.push({index:index+1,status:failedDraftState(error),funds:error.funds});if(error.name==='TimeoutError')break;
+     }
+   }
+   const requested=rows.length;
+   paymentReport=draftIssue(outcomes,requested);
+   paymentIssue=outcomes.length<requested || outcomes.some(o=>!['pending','confirmed','cancelled'].includes(o.status))?paymentReport:null;
+   return {transfers:outcomes,requested,...(paymentIssue?{paymentIssue}:{}),requiresIndividualHumanConfirmation:true};
+ }
  modelLoop: for(let round=0;round<5;round++){
  let m,category='network';
  const requestedTool=newDocument || counterparty || negativeFloor || declinedRepeat?undefined:repeatStep && repeatStep!=='done'?repeatStep:expectedTool || (needsDirectory?'payees':undefined);
@@ -1302,7 +1325,7 @@ export function makeHandler(env=process.env, request=fetch){
    const grounded=instructions.length?requestMessages.map((m,i)=>i===0?{...m,content:m.content+' '+instructions.join(' ')}:m):requestMessages;
    const availableTools=(repeating && requestedTool===repeatStep || readyToPropose && requestedTool==='propose')?
      [boundPaymentTool(tools.find(t=>t.function.name===requestedTool),selected,active)]:
-     collecting && requestedTool==='collect'?tools.filter(t=>t.function.name==='collect'):
+     (collecting && requestedTool==='collect' || numberedPlan && requestedTool==='proposeBatch')?tools.filter(t=>t.function.name===requestedTool):
      referringToDocument && requestedTool==='reviewDestination'?[documentReferenceTool(readReference?.lastReadId)]:
      reviewRoute && requestedTool===reviewRoute.name?tools.filter(t=>t.function.name===requestedTool):tools;
    finishModel=timing.begin('model');
@@ -1328,7 +1351,7 @@ export function makeHandler(env=process.env, request=fetch){
    m=choice?.message;
    // Some reasoning completions finish the required tool round without a visible message.
    // The server can still check an explicit payment fragment against bank records.
-   const bankBoundRound=(collecting && expectedTool==='collect') || (readyToPropose && expectedTool==='propose');
+   const bankBoundRound=(collecting && expectedTool==='collect') || (readyToPropose && expectedTool==='propose') || (numberedPlan && expectedTool==='proposeBatch');
    const emptyToolRound=bankBoundRound && m?.role==='assistant' && m.content==null && !m.refusal &&
      ['stop','length'].includes(choice.finish_reason) && !m.tool_calls?.length;
    const validCalls=m?.tool_calls==null || (Array.isArray(m.tool_calls) && m.tool_calls.every(c=>
@@ -1372,6 +1395,30 @@ export function makeHandler(env=process.env, request=fetch){
      messages.push({role:'assistant',content:null,tool_calls:[call]},{role:'tool',tool_call_id:call.id,content:JSON.stringify(result)});
    }else{
      messages.push({role:'system',content:JSON.stringify({verifiedCollection:result})});
+   }
+   continue;
+ }
+ if(numberedPlan && expectedTool==='proposeBatch'){
+   expectedTool=undefined;sealed=true;
+   const finish=actions.begin('terms_unknown');
+   let result;
+   if(numberedPlan.checkpoint){
+     const {item}=numberedPlan.checkpoint;
+     if(body.chatId){await remember({...session,batchEvidence:numberedPlan.checkpoint});keepBatchEvidence=true}
+     finish('terms_incomplete');
+     paymentIssue={...localPaymentIssue({item,missingFields:['сумма']}),next:'Укажите сумму перевода № '+item+'.'};
+     result={item,missingFields:['сумма'],paymentIssue,draftCreated:false};
+   }else{
+     if(numberedReply && body.requestId){await remember({...session,batchEvidence:{...savedBatch,answered:body.requestId}});keepBatchEvidence=true}
+     const {accounts,payees}=batchDirectory;
+     const rows=numberedPlan.rows.map(({quote,...args})=>({args,account:accounts.find(a=>a.id===args.accountId),payee:payees.find(p=>p.id===args.payeeId)}));
+     result=await prepareBatchRows(rows,finish);
+   }
+   const call=m.tool_calls?.length===1 && m.tool_calls[0];
+   if(call?.id && call.function?.name==='proposeBatch'){
+     messages.push({role:'assistant',content:null,tool_calls:[call]},{role:'tool',tool_call_id:call.id,content:JSON.stringify(result)});
+   }else{
+     serverDraftResult=result;messages.push({role:'system',content:JSON.stringify({verifiedBankResult:result})});
    }
    continue;
  }
@@ -1430,6 +1477,10 @@ export function makeHandler(env=process.env, request=fetch){
    return sendCounterpartyResult(narrative);
  }
  if(!m.tool_calls?.length){
+   if(numberedPlan?.checkpoint && paymentIssue && (!/(?:сумм|сколько)/iu.test(m.content||'') ||
+      /(?:подтвер[а-яё]*|выбер[а-яё]*|уточн[а-яё]*|назов[а-яё]*|укаж[а-яё]*)[^.!?\n]{0,40}(?:получател|контрагент)/iu.test(m.content||''))){
+     return sendPaymentResult({source:'bank',message:paymentIssue.next});
+   }
    const draftFacts=paymentIssue || paymentReport || (cards.length?draftIssue(cards.map(c=>({status:c.draft.status})),cards.length):null);
    if(draftFacts && m.content && ungroundedPaymentError(m.content,draftFacts)){
      if(allCardsReady())return sendVerifiedCards();
@@ -1591,26 +1642,7 @@ export function makeHandler(env=process.env, request=fetch){
    if(evidence.continued && body.requestId){
      await remember({...session,batchEvidence:{...savedBatch,answered:body.requestId}});keepBatchEvidence=true;
    }
-   finish('terms_ready');
-   const requestId=body.requestId||randomUUID(),outcomes=[];
-   for(const [index,row] of result.rows.entries()){
-     try{
-       const funds=await shortfallForGroup(row.args,row.account);
-       if(funds){
-         actions.events.push('terms_insufficient');outcomes.push({status:'insufficient_funds',funds});continue;
-       }
-       const item=await review(row.args,row.account,row.payee,requestId,index,true);
-       if(item.closed){outcomes.push(item.closed);continue}
-       cards.push(item);outcomes.push({id:item.draft.id,status:item.draft.status});
-     }catch(error){
-       outcomes.push({index:index+1,status:failedDraftState(error),funds:error.funds});if(error.name==='TimeoutError')break;
-     }
-   }
-   const requested=result.rows.length;
-   paymentReport=draftIssue(outcomes,requested);
-   paymentIssue=outcomes.length<requested || outcomes.some(o=>!['pending','confirmed','cancelled'].includes(o.status))?paymentReport:null;
-   feedback(calls,{transfers:outcomes,requested,...(paymentIssue?{paymentIssue}:{}),requiresIndividualHumanConfirmation:true});
-   sealed=true;continue;
+   feedback(calls,await prepareBatchRows(result.rows,finish));sealed=true;continue;
  }
  if(!repeating && calls.some(c=>c.name==='registerPromise')){
    if(calls.length!==1){feedback(calls,{validation:'promise_operations_must_be_separate'});continue}

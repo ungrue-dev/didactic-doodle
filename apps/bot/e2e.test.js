@@ -23,6 +23,9 @@ test('named payment survives an account question and archive expiry, and accepts
    const last=messages.at(-1),reply=content=>Response.json({choices:[{message:{content}}]});
    if(['в BYN','в USD'].includes(messages.findLast(m=>m.role==='user')?.content))
      return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:null}}]});
+   if(last.role==='user' && last.content==='основной' && messages.some(m=>m.role==='user' && m.content==='Какие документы у меня есть?')){
+     return Response.json({choices:[{message:{tool_calls:[{id:'stale',type:'function',function:{name:'collect',arguments:'{"mode":"update"}'}}]}}]});
+   }
    if(last.role==='user' && last.content==='Какие документы у меня есть?'){
      return Response.json({choices:[{message:{tool_calls:[{id:'docs',type:'function',function:{name:'documents',arguments:'{}'}}]}}]});
    }
@@ -98,6 +101,11 @@ test('named payment survives an account question and archive expiry, and accepts
  assert.equal(named.payeeDirectory,undefined);assert.equal(named.draft,undefined);
  const withSource=await ask(namedFirst,'600 руб. с основного счёта');
  assert.deepEqual([withSource.draft?.payeeId,withSource.draft?.amountMinor],['p1',60000]);
+ const currencyLabel=await open();
+ const currencyQuestion=await ask(currencyLabel,'Нужно оплатить 120 в белорусских рублях');
+ assert(currencyQuestion.payeeDirectory);assert.equal(currencyQuestion.draft,undefined);
+ const withName=await ask(currencyLabel,'контрагенту '+recipient+' с основного');
+ assert.deepEqual([withName.draft?.payeeId,withName.draft?.amountMinor],['p1',12000]);
  const direct=await ask(await open(),'Переведи 48 руб. типографии «Демо-473» с основного счёта');
  assert.deepEqual([direct.draft?.payeeId,direct.draft?.amountMinor,direct.draft?.accountId],['p1',4800,'main']);
  const grouped=await open();
@@ -140,7 +148,7 @@ test('named payment survives an account question and archive expiry, and accepts
    assert.equal(answer.draft,undefined,'An account name after a document request cannot complete an abandoned transfer');
    assert.ok(!answer.actionLog?.includes('draft_created'));
  }
- assert.equal(proposalCalls.length,13);
+ assert.equal(proposalCalls.length,14);
  assert.deepEqual((await post({action:'getOverview'})).accounts,overview.accounts);
 });
 test('only an uninterrupted payment or the same previously rejected field can resume an archived collection',async()=>{

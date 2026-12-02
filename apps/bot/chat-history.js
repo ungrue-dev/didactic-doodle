@@ -123,6 +123,12 @@ export function chatHistory(env,request,sid,timing){
      // An earlier release sometimes rejected this exact field without saving a
      // new checkpoint. Reads, changed instructions and uncertain writes break continuity.
      const later=priorTurns.slice(position+1);
+     // Checking available accounts or recipients can be part of choosing payment details.
+     // A separate banking task ends implicit continuation, including while Redis is warm.
+     const transferInterrupted=Boolean(last?.transferContext && later.some(turn=>
+       turn.newDocumentForm || turn.workspaceReview || turn.promiseBinding ||
+       turn.actionLog?.some(event=>!/^(?:accounts|payees|terms)_/u.test(event))));
+
      const awaitingTransfer=Boolean(last?.transferContext?.operation && current===turns.length-1 && completed.pending &&
        later.every(t=>!t.pending && t.user===archiveText(query,'user') && t.actionLog?.length &&
          t.actionLog.every(event=>event==='terms_incomplete')) &&
@@ -140,7 +146,7 @@ export function chatHistory(env,request,sid,timing){
      const lastReview=lastTurn?.actionLog?.includes('awaiting_confirmation')?'payment':
        lastTurn?.actionLog?.includes('promise_preview')?'promise':
        availableReviewKind(pointer?.preview?.kind)?'workspace:'+pointer.preview.kind:activeReminder;
-     return {remaining:100-turns.length,replay,replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
+     return {remaining:100-turns.length,replay,replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,transferInterrupted,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async payeeQuestion(id,questionId,binding){
      const raw=await command(['HGET',key,id],4*1024*1024);
