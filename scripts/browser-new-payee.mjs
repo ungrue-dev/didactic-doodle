@@ -34,6 +34,7 @@ export async function checkNewPayee({evaluate,waitFor,view,press,api,command,key
     await send('Оплати');await waitFor(search+' && '+ready);
     const offer=await evaluate('window.payeeResults.at(-1)');
     assert.ok(offer.data.payeeDirectory.listId);assert(!offer.data.payeeDirectory.payees.some(p=>p.name===name));
+    await evaluate('Promise.all('+node(picker)+'.getAnimations().map(animation=>animation.finished)).then(()=>true)');
     await capture('recipient-directory');
     await evaluate(search+'.value="Демо";'+search+'.dispatchEvent(new Event("input"))');
     await checkDirectoryBackdrop({evaluate,waitFor,command});

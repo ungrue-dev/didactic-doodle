@@ -545,7 +545,7 @@ header nav svg{display:none}
 }
 dialog.counterparty-dialog {
   box-sizing:border-box; width:min(32rem,calc(100vw - 1.5rem)); max-width:none;
-  inset:0; margin:auto; padding:0; max-height:calc(100dvh - 3rem); overflow:auto;
+  inset:0; margin:auto; padding:0; height:fit-content; max-height:calc(100dvh - 3rem); overflow:auto;
   border:1px solid #cddbd3; border-radius:1rem; background:#fff; color:#172f29;
   box-shadow:0 12px 42px #082c2333; overscroll-behavior:contain;
 }
