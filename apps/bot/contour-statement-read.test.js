@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {agentActions,exactNamedStatement,exactNamedStatementList,scopedAccountStatement,statementSearch,readTool,singleStatementRow} from './agent-actions.js';
+import {agentActions,exactNamedStatement,exactNamedStatementList,scopedAccountStatement,statementSearch,readTool,singleStatementRow,singleStatementReply} from './agent-actions.js';
 
 test('named latest statement preserves the full bank name, direction and optional period',()=>{
   const message='Покажи последнюю исходящую операцию по контрагенту Мастерская «Демо-818». Назови сумму и дату.';
@@ -33,7 +33,13 @@ test('a read renders the actual amount and Minsk date of the matching operation 
   assert.deepEqual(log.events,['transactions_read']);
   const row=singleStatementRow(result.transactions,args.order);
   assert.deepEqual([row.id,row.payeeName,row.amount,row.date],['matching',payees[0].name,'1234.54 BYN','2026-12-02']);
+  assert.equal(singleStatementReply(row,'newest').replaceAll('\u00a0',' '),'Последняя исходящая операция по контрагенту '+payees[0].name+'\n\nСумма — 1 234,54 BYN\n\nДата — 02.12.2026');
   assert.equal(singleStatementRow(result.transactions,'oldest').id,'old');
+  const incoming={...row,amountMinor:9,currency:'USD',direction:'incoming'};
+  assert.match(singleStatementReply(incoming,'oldest'),/Первая входящая .*\n\nСумма — 0,09 USD\n\nДата — 02.12.2026/u);
+  for(const bad of [{at:'invalid'},{currency:'unknown'},{amountMinor:null},{payeeName:''}]){
+    assert.equal(singleStatementRow([row,{...row,...bad}],'newest'),undefined);
+  }
 });
 
 test('complete named lists bind the whole counterparty and preserve all qualifiers',()=>{

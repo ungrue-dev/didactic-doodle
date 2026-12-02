@@ -73,9 +73,10 @@ test('protected chat returns real scoped document, floor, pending and receipt da
         expected==='receipts'?result.receipts[0].amount:'На подтверждении нет платежей.';
       message={role:'assistant',content:'По вашему вопросу. '+content};
       if(expected==='pendingDrafts' && pendingFinal){
+        assert.deepEqual(data.messages.map(m=>m.role),['system','assistant','tool']);
         if(pendingFinal==='offline')return new Response(null,{status:502});
         if(pendingFinal==='malformed')return Response.json({choices:[]});
-        message.content=pendingFinal;
+        message.content=Array.isArray(pendingFinal)?pendingFinal.shift():pendingFinal;
       }
       if(flowingDocs){
         const lead=expected==='documents'?'Вот перечень доступных документов:':expected==='documentDetail'?'Ниже привожу номер и условия документа.':
@@ -161,6 +162,12 @@ test('protected chat returns real scoped document, floor, pending and receipt da
     assert.equal(status,200);assert.equal(pending.source,'bank');assert.deepEqual(pending.actionLog,['pending_drafts_read']);
     assert.equal(pending.message,'Платежей на подтверждении нет.');assert.equal(pending.error,undefined);
   }
+  pendingFinal=['Проверил.','**Список платежей на подтверждении пуст.**'];
+  const beforeCorrection=requests;
+  const [correctStatus,corrected]=await ask('pendingDrafts','Что сейчас на подтверждении?');
+  assert.equal(correctStatus,200);assert.equal(corrected.source,'model');
+  assert.deepEqual(corrected.actionLog,['pending_drafts_read']);assert.equal(requests,beforeCorrection+3);
+  assert.equal(corrected.message,'**Список платежей на подтверждении пуст.**');
   pendingFinal=undefined;failedPath='/v1/pending-drafts';
   const [pendingStatus,unknown]=await ask('pendingDrafts','Что сейчас на подтверждении?');
   assert.equal(pendingStatus,503);assert.deepEqual(unknown.actionLog,['pending_drafts_unknown']);assert.equal(unknown.message,undefined);
@@ -179,9 +186,13 @@ test('protected chat returns real scoped document, floor, pending and receipt da
   assert.equal(requests,priorSearch+1,'An authoritative empty bank search needs just the real tool call');
   assert.deepEqual(Object.keys(statementFields.at(-1)),['payeeName']);
   assert.match(searchTiming,/model_protocol;desc="ok_tool"/u);
-  const [latestStatus,latest]=await ask('transactions','Покажи последнюю исходящую операцию по контрагенту Бумага «Крапинка». Назови сумму и дату.');
+  const firstModel=requests;
+  const [latestStatus,latest,latestTiming]=await ask('transactions','Покажи последнюю исходящую операцию по контрагенту Бумага «Крапинка». Назови сумму и дату.');
   assert.equal(latestStatus,200,JSON.stringify(latest));assert.deepEqual(latest.actionLog,['transactions_read']);
+  assert.equal(latest.source,'bank');assert.equal(requests-firstModel,1);
+  assert.match(latestTiming,/model_protocol;desc="ok_tool"/u);
   assert.match(latest.message,/Бумага «Крапинка»/u);
+  assert.match(latest.message,/Сумма — [\d\s]+,\d{2} (?:BYN|USD)\n\nДата — \d{2}\.\d{2}\.\d{4}$/u);
   assert.equal(statementFields.at(-1).order,'newest');assert.equal(statementFields.at(-1).direction,'outgoing');
   assert.equal(statementPaths.at(-1),'/v1/transactions?direction=outgoing');
   const bankReads=statementPaths.length;
@@ -242,6 +253,14 @@ test('empty record evidence distinguishes an empty session from an empty page or
   assert.equal(emptyRecordReply('pendingDrafts',{pendingDrafts:[{id:'row'}],total:0}),undefined);
   assert(describesEmptyRecords('Сейчас в ваших чатах нет платежей, ожидающих подтверждения.','pendingDrafts'));
   assert(describesEmptyRecords('Квитанций по проведённым операциям пока нет.','receipts'));
+  assert(describesEmptyRecords('**Список квитанций пуст.**','receipts'));
+  assert(describesEmptyRecords('**Заявок, ожидающих подтверждения, нет.**','pendingDrafts'));
+  assert(describesEmptyRecords('**На подтверждении:** 0 платежей.','pendingDrafts'));
+  assert(describesEmptyRecords('Количество квитанций — **ноль**.','receipts'));
+  assert(!describesEmptyRecords('Найдено 10 платежей на подтверждении.','pendingDrafts'));
+  assert(!describesEmptyRecords('На подтверждении — 0,1 платежа.','pendingDrafts'));
+  assert(!describesEmptyRecords('Список на подтверждении пуст, платежи ожидают подтверждения.','pendingDrafts'));
+  assert(!describesEmptyRecords('Список квитанций пуст.','pendingDrafts'));
   assert(!describesEmptyRecords('Переводов нет.','pendingDrafts'));
   assert(!describesEmptyRecords('Квитанций нет. Но за вчера есть перевод на 40 BYN.','receipts'));
   assert(!describesEmptyRecords('Ни одного черновика на подтверждении нет.','receipts'));

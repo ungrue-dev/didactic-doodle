@@ -74,12 +74,23 @@ export function scopedAccountStatement(message,now=Date.now()){
 }
 export function singleStatementRow(rows,order){
   if(!rows.length)return;
-  const chronological=(a,b)=>a.at.localeCompare(b.at) || a.id.localeCompare(b.id);
+  if(rows.some(row=>typeof row?.id!=='string' || typeof row.at!=='string' || !Number.isFinite(Date.parse(row.at)) ||
+    typeof row.payeeName!=='string' || !row.payeeName.trim() || !Number.isSafeInteger(row.amountMinor) ||
+    !['incoming','outgoing'].includes(row.direction) || !['BYN','USD'].includes(row.currency)))return;
+  const chronological=(a,b)=>Date.parse(a.at)-Date.parse(b.at) || a.id.localeCompare(b.id);
   const row=rows.reduce((chosen,candidate)=>{
     const comparison=chronological(candidate,chosen);
     return (order==='oldest'?comparison<0:comparison>0)?candidate:chosen;
   });
   return {...row,date:bankDay.format(new Date(row.at)),amount:(row.amountMinor/100).toFixed(2)+' '+row.currency};
+}
+const statementMoney=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+export function singleStatementReply(row,order){
+  const ordinal=order==='oldest'?'Первая':'Последняя';
+  const direction=row.direction==='outgoing'?'исходящая':'входящая';
+  const amount=statementMoney.format(row.amountMinor/100)+' '+row.currency;
+  return ordinal+' '+direction+' операция по контрагенту '+row.payeeName+
+    '\n\nСумма — '+amount+'\n\nДата — '+row.date.split('-').reverse().join('.');
 }
 
 // Preserve literal search terms when the user supplies a name or calendar boundary.

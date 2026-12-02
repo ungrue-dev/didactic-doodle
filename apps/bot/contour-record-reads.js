@@ -41,10 +41,10 @@ const emptyListReplies={
   receipts:'Квитанций по проведённым операциям нет.',
 };
 const emptyListVocabulary={
-  pendingDrafts:new Set('подтверждении подтверждения подтверждению платежей платежи платежа переводов переводы перевода черновиков черновики черновика'.split(' ')),
+  pendingDrafts:new Set('подтверждении подтверждения подтверждению подтверждение платежей платежи платежа переводов переводы перевода черновиков черновики черновика заявок заявки заявка поручений поручения'.split(' ')),
   receipts:new Set('квитанции квитанций чека чеков чеки проведенным платежам операциям переводам'.split(' ')),
 };
-const emptyListContext=new Set('вас у в во ваших всех моих чатах сейчас пока данный момент на по вашего вашем ни одного одной нет отсутствуют не найдено найдены ожидающих ожидают требующих'.split(' '));
+const emptyListContext=new Set('вас у в во ваших всех моих чатах сейчас пока данный момент на по вашего вашем ни одного одной нет отсутствуют не найдено найдены ожидающих ожидающие требующих список списке списки пуст пустой пуста пусты пусто ноль 0 всего количество'.split(' '));
 
 export function emptyRecordReply(name,result){
   if(Object.hasOwn(emptyListReplies,name) && result.total===0 && Array.isArray(result[name]) && result[name].length===0){
@@ -56,16 +56,17 @@ export function emptyRecordReply(name,result){
 // or different status, even if the model adds a caveat after its first sentence.
 export function describesEmptyRecords(text,name){
   if(typeof text!=='string' || text.length>280)return false;
-  const phrase=text.toLowerCase().replaceAll('ё','е').replace(/[*_`]/gu,'').trim()
+  const phrase=text.toLowerCase().replaceAll('ё','е').replace(/[*_`«»]/gu,'').trim()
     .replace(/^по вашему вопросу[.,:]\s*/u,'').replace(/[.!]$/u,'').replace(/\s+/gu,' ');
-  if(!phrase || !/^[а-я ,—–-]+$/u.test(phrase))return false;
+  if(!phrase || !/^[а-я0-9 ,:—–-]+$/u.test(phrase) || /(?:\d[.,]\d|[-−]\s*\d)/u.test(phrase))return false;
   const domainWords=emptyListVocabulary[name];
   if(!domainWords)return false;
-  const tokens=phrase.match(/[а-я]+/gu);
+  const tokens=phrase.match(/[а-я]+|\d+/gu);
   if(!tokens?.every(word=>emptyListContext.has(word) || domainWords.has(word)))return false;
-  const absence=(phrase.match(/(?:^| )(?:нет|отсутствуют|не найден[оы])(?= |$)/gu)??[]).length;
-  return absence===1 && !/(?:^| )не (?!найден[оы](?: |$))/u.test(phrase) &&
-    (name==='pendingDrafts'?/подтверждени|черновик/u.test(phrase):/квитанци|чек/u.test(phrase));
+  const words=tokens.join(' ');
+  const absence=/(?:^| )(?:нет|отсутствуют|не найден[оы]|пуст(?:ой|а|ы|о)?|0|ноль)(?: |$)/u;
+  return absence.test(words) && !/(?:^| )не (?!найден[оы](?: |$))/u.test(words) &&
+    (name==='pendingDrafts'?/подтверждени|черновик/u.test(words):/квитанци|чек/u.test(words));
 }
 
 export function documentEvidenceReply(request,result){

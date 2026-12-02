@@ -30,7 +30,7 @@ import {claimPromiseVersion,pendingPromiseVersion,promiseDecisionKey} from '../p
 import {collectionPrompt,clarificationQuestion,inaccurateClarification,claimsPromiseSaved,claimsPromiseCard} from '../promise-collection.js';
 import {promiseAction,promiseRequest,promiseEvidence,promiseRead} from '../promised-incoming.js';
 import {requestedPlanColumns,containsPlanRows,bankPlanTable,incompletePlanCardNarration,mentionsPlanInstructions} from '../contour-plan-reads.js';
-import {agentActions,readTool,statementSearch,exactNamedStatement,exactNamedStatementList,scopedAccountStatement,singleStatementRow} from '../agent-actions.js';
+import {agentActions,readTool,statementSearch,exactNamedStatement,exactNamedStatementList,scopedAccountStatement,singleStatementRow,singleStatementReply} from '../agent-actions.js';
 import {displayPlanTerms} from '../plan-terminology.js';
 import {archiveText} from '../conversation-text.js';
 import {actionLogFields} from '../public/action-log.js';
@@ -1179,7 +1179,7 @@ export function makeHandler(config=process.env, request=fetch){
  const recordRequest=protectedModel && !reviewRoute && !collecting && !needsBatch && !collection && !repeating &&
    !body.selection && !newDocument && !counterparty && !writtenTerms && !selectedReady && !declinedRepeat && contourRecordRequest(body.message);
  let requiredReadFacts=[],readNarrationRetried=false;
- let verifiedDocument,emptyRecordMessage;
+ let verifiedDocument,emptyRecordMessage,emptyRecordRetried=false;
  let statusReference;
  if(protectedModel && asksCurrentDraftStatus(body.message)){
    try{statusReference=await currentDraftReference(lastDraftProof,originalBinding,body.chatId,bank)}catch{return unavailableRead()}
@@ -1463,10 +1463,15 @@ export function makeHandler(config=process.env, request=fetch){
  let finishModel;
  try{
    const cancelReview=toolChoice==='none' && workspaceReview?.preview.kind==='reviewPromise' && workspaceReview.preview.mode==='cancel';
-   const finalContext=cancelReview?[messages[0],...messages.slice(messages.findLastIndex(message=>message.role==='user'))]:
+   // For an empty session-wide list the final reply needs only the completed
+   // read and its authoritative total. Earlier questions can refer to other lists.
+   const finalContext=emptyRecordMessage?[messages[0],...messages.slice(messages.findLastIndex(message=>message.role==='assistant' && message.tool_calls?.length))]:
+     cancelReview?[messages[0],...messages.slice(messages.findLastIndex(message=>message.role==='user'))]:
      toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards,serverDraftResult):messages;
    const finalInstructions=emptyRecordMessage
-     ?'Список, запрошенный клиентом, пуст. Скажи это одним коротким предложением по-русски. Укажи, какой именно список проверен.'
+     ?(recordRequest.name==='pendingDrafts'?'Клиент спросил о платежах на подтверждении во всех его чатах.':'Клиент спросил о квитанциях по проведённым операциям.')+
+       ' Банк проверил список. Ответь одним коротким предложением по-русски с его результатом.'+
+       (emptyRecordRetried?' Прямо назови вид записей и их отсутствие.':'')
      :cancelReview
      ?'Клиент видит карточку выбранного план-поступления. Коротко предложи проверить её своими словами по-русски. Отмену отдельно подтверждает сам клиент внутри формы. Реквизиты уже видны. Если называешь кнопку, используй её подпись из результата банка.'
      :'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать соответствующее имя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'');
@@ -1560,7 +1565,11 @@ export function makeHandler(config=process.env, request=fetch){
  const invalidModelFormat=containsModelInstructions(visible) || /<\s*\/?\s*(?:\|\s*(?:DSML|tool▁calls?)[^>]*|(?:tool_calls?|function_calls?|invoke)(?=[\s>]))/iu.test(visible);
  if(emptyRecordMessage){
    const truthful=!invalidModelFormat && !m.tool_calls?.length && describesEmptyRecords(m.content,recordRequest.name);
-   return send(200,truthful?{source:'model',message:m.content.trim()}:{source:'bank',message:emptyRecordMessage});
+   if(truthful)return send(200,{source:'model',message:m.content.trim()});
+   if(!emptyRecordRetried && round<4 && !m.tool_calls?.length){
+     emptyRecordRetried=true;continue;
+   }
+   return send(200,{source:'bank',message:emptyRecordMessage});
  }
  if(verifiedDraftState && (invalidModelFormat || m.tool_calls?.length || !describesDraftState(m.content,verifiedDraftState)))return sendDraftState();
  if(newDocument){
@@ -2133,10 +2142,9 @@ export function makeHandler(config=process.env, request=fetch){
      sealed=true;continue;
    }
    const row=singleStatementRow(result.transactions,specificStatement.order);
-   result={transactions:[row]};
-   requiredReadFacts=[row.payeeName];
+   if(!row)return unavailableRead();
    if(row.direction==='outgoing' && row.status==='posted')refUpdate={binding,id:row.id,accountId:row.accountId};
-   sealed=true;
+   return send(200,{source:'bank',message:singleStatementReply(row,specificStatement.order)});
  }
  if(name==='accounts' && accountWithoutOrder){
    verifiedAccountSelection=result.accounts.find(row=>row.id===accountWithoutOrder && row.status==='open');
