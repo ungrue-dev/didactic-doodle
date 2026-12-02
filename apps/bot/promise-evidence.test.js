@@ -180,3 +180,20 @@ test('changing a pending plan date requires an unambiguous date and matching pri
     assert.equal(change && correctedPromiseDate(change,previous,today),undefined,text);
   }
 });
+
+test('spoken incoming orders keep payers, corrections in kopecks, and their destination accounts',()=>{
+  const usd='Запланируй поступление 47,25 USD от ООО «Тест Искра» 21 декабря на валютный счёт.';
+  assert.deepEqual(evidence([usd],today)?.terms,{payer:'ООО «Тест Искра»',accountId:'usd',amountMinor:4725,currency:'USD',date:'21 декабря'});
+  const incoming='Запиши, что 19 декабря ждём 75 BYN. Кто платит — сейчас скажу.';
+  assert.deepEqual(evidence([incoming],today)?.missing,['payer']);
+  const before='Добавь план-поступление на 100 BYN 18 декабря.';
+  const edit='Поправка: 120 рублей 50 копеек, 19 декабря, зачислить на резервный.';
+  assert.deepEqual(evidence([before,edit,'Плательщик: ООО «Тест Лён»'],today)?.terms,
+    {payer:'ООО «Тест Лён»',accountId:'reserve',amountMinor:12050,currency:'BYN',date:'19 декабря'});
+  assert.equal(evidence(['Запиши план-поступление 51,25 BYN от ООО «Тест Штрих» на 22 декабря на резервный счёт.'],today)?.terms.payer,'ООО «Тест Штрих»');
+  for(const amount of ['−120 рублей 50 копеек','120 рублей 110 копеек','120 рублей 50 копеек или 70 рублей'])
+    assert.ok(evidence([before,'Поправка: '+amount],today)?.missing.includes('amountMinor'),amount);
+  for(const text of ['Покажи поступления на декабрь','Запиши, что ждём поставку на 75 BYN.',
+    'Запланируй исходящий платёж на 47 USD','Не записывай, что ждём 75 BYN.','Запланируй поступление или переведи 75 BYN.'])
+    assert.equal(evidence([text],today),null,text);
+});

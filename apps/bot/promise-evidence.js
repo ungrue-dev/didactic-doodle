@@ -9,6 +9,11 @@ const declaration=/(?:обеща(?:л[аои]?|ют|ет)(?!\p{L})|(?:добав
 // The debt is explicitly incoming even when the Russian word for "promise" is mistyped.
 const incomingDebt=/(?:^|[,;:.!]\s*|(?<!\p{L})(?:обеща?ни|план[-‑– ]поступлени)[ея]\s+)(?:мне|нам)\s+должны\s+(?:выпл[ао]тить|заплатить|перечислить)(?!\p{L})/iu;
 const creationPrefix=/^(?:(?:(?:добавь|запиши|зарегистрируй|создай|подготовь|внеси|оформи)(?:те)?|давай(?:те)?\s+добавим|хочу\s+добавить)\s+(?:новое\s+)?|новое\s+)(?:обеща?ни|план[-‑– ]поступлени)[ея](?!\p{L})[,.!;:\s]*/iu;
+// An affirmative recording request can name an expected receipt without using the term «план-поступление».
+const scheduledReceipt=/^(?:пожалуйста[,\s]+)?(?:запланируй(?:те)?|добавь(?:те)?|запиши(?:те)?|создай(?:те)?|внеси(?:те)?)\s+(?:(?:ожидаемое|плановое)\s+)?поступление(?!\p{L})/iu;
+const recordExpectation=/^(?:пожалуйста[,\s]+)?(?:запиши(?:те)?|отметь(?:те)?|зафиксируй(?:те)?)\s*,?\s*что\s+[^.!?;]{0,80}(?<!\p{L})(?:жд[её]м|ожидаем)\s+(?=\d|поступлени[ея]|оплат[уы])/iu;
+const rublesAndKopecks=/(?<![\p{L}\d.,])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d{1,8})\s+руб(?:ль|ля|лей|\.?)\s+(\d{1,2})\s+коп(?:ейка|ейки|еек|\.?)(?!\p{L})/giu;
+const unpairedKopecks=/(?<!\p{L})коп(?:ейка|ейку|ейки|еек|\.?)(?!\p{L})/giu;
 const quotedParty=/«[^»]*»|"[^"]*"|„[^“”]*[“”]|“[^”]*”/gu;
 const suppliedUnp=/(?<!\p{L})унп[\s:#№-]+([a-zа-яё\d-]+)(?![\p{L}\d])/giu;
 const promisedBy=/^(.+?)\s+обеща(?:л[аои]?|ет|ют)(?=\s|[,.]|$)/iu;
@@ -93,13 +98,13 @@ function payerName(raw){
 }
 function party(text,standalone){
   const named=/^(?:\s*плательщик\s*[:—-]?\s*|\s*от\s+)(.+)$/iu.exec(text);
-  if(named)return payerName(named[1].split(/(?:\s*[,:;]\s*|\s+(?=\d|на сумму|к дате))/iu)[0]);
+  if(named)return payerName(named[1].split(/(?:\s*[,:;]\s*|\s+(?=(?:(?:на|до|к)\s+)?\d|на сумму|к дате))/iu)[0]);
   const subject=promisedBy.exec(text);
   if(subject && payerName(subject[1]))return payerName(subject[1]);
   const after=/^(?:мне|нам)\s+обеща(?:л[аои]?|ют|ет)\s+(.+?)(?=\s+(?:\d|оплатить|перечислить|перевести|заплатить|завтра|сегодня)|[,.]|$)/iu.exec(text);
   if(after)return payerName(after[1]);
   const source=/(?:^|[\s,:])(?:от|плательщик)\s*[:—-]?\s+(.+?)\s*[,.!]?$/iu.exec(text);
-  if(source)return payerName(source[1].split(/(?:\s*[,:;]\s*|\s+(?=\d|на сумму|к дате))/iu)[0]);
+  if(source)return payerName(source[1].split(/(?:\s*[,:;]\s*|\s+(?=(?:(?:на|до|к)\s+)?\d|на сумму|к дате))/iu)[0]);
   if(standalone && /^[\p{L}«„“"][\p{L}\d .&"'«»„“”–-]{0,79}$/u.test(text))return payerName(text);
 }
 export function promiseEvidence(messages,today=minsk.format(Date.now())){
@@ -124,7 +129,7 @@ export function promiseEvidence(messages,today=minsk.format(Date.now())){
     }
     const replacing=corrections.test(text);
     text=text.replace(corrections,'').replace(/^не\s+[^,]+,\s*а\s+/iu,'');
-    const declared=creationPrefix.test(text) || declaration.test(text) || incomingDebt.test(text);
+    const declared=creationPrefix.test(text) || declaration.test(text) || incomingDebt.test(text) || scheduledReceipt.test(text) || recordExpectation.test(text);
     if(!text || blocked.test(text.replace(/сч[её]т\s+не\s+указан/giu,''))){active=false;continue}
     if(declared){
       for(const field of Object.keys(terms))delete terms[field];
@@ -144,14 +149,15 @@ export function promiseEvidence(messages,today=minsk.format(Date.now())){
     const financialDetails=(subject?text.slice(subject[1].length):text).replace(quotedParty,' ').replace(suppliedUnp,' ');
     const dates=Array.from(financialDetails.matchAll(dateTokens),m=>m[0]);
     if(dates.length)put('date',dates.length===1 && calendar(dates[0],today)?dates[0]:undefined);
-    const unquoted=financialDetails.replace(dateTokens,' ');
+    const unquoted=financialDetails.replace(dateTokens,' ').replace(rublesAndKopecks,
+      (_,whole,minor)=>whole+','+minor.padStart(2,'0')+' BYN');
     const destination=promisedAccount([unquoted]);
     if(destination.invalid || destination.accountId==='archive')put('accountId',undefined);
     else if(Object.hasOwn(destination,'accountId'))put('accountId',destination.accountId);
     const codes=Array.from(unquoted.matchAll(currencies),m=>currencyCode(m[0]));
     const values=Array.from(unquoted.matchAll(moneyToken),m=>amount(m[0]));
     if(codes.length)put('currency',new Set(codes).size===1 && codes[0]?codes[0]:undefined);
-    if(values.length)put('amountMinor',values.length===1 && values[0]?values[0]:undefined);
+    if(values.length)put('amountMinor',values.length===1 && !unquoted.match(unpairedKopecks) && values[0]?values[0]:undefined);
     const bare=!declared && !dates.length && !codes.length && !values.length && !Object.keys(destination).length;
     let name;
     if(ids.length){
@@ -159,7 +165,7 @@ export function promiseEvidence(messages,today=minsk.format(Date.now())){
       else put('payer',undefined);
     }else name=party(text,bare && (!terms.payer || replacing));
     if(!declared && !name && !ids.length && !Object.keys(destination).length && (dates.length || values.length || codes.length)){
-      const rest=unquoted.replace(currencies,' ').replace(moneyToken,' ').replace(/[\s,.:;!?—–-]+/gu,' ').trim();
+      const rest=unquoted.replace(currencies,' ').replace(moneyToken,' ').replace(unpairedKopecks,' ').replace(/[\s,.:;!?—–-]+/gu,' ').trim();
       const fillers=/^(?:в|к|на|до|за|а|и|или|либо|сумма|сумму|срок|дата|дату|валюта|валюте|составит|будет|пусть|жду|ожидаю|ждем|ждём|тогда|лучше|пожалуйста|го)$/iu;
       if(rest && !rest.split(' ').every(word=>fillers.test(word))){active=false;continue}
     }

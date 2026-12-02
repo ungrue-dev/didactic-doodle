@@ -195,7 +195,7 @@ test('banking questions use scoped read-only bank tools, including missing and u
   const recorded=bankReceipts[0];
   await t.test('outgoing receipt, detail and pending draft reflect the selected session',async()=>{
     const receipts=await a.read('Какие есть квитанции по платежам?','receipts',{limit:1},'receipts_read');
-    assert.equal(receipts.total,1);assert.equal(receipts.receipts[0].id,recorded.id);
+    assert.equal(receipts.total,(await a.activity('transactions')).length);assert.equal(receipts.receipts[0].id,recorded.id);
     const receipt=await a.read('Покажи сведения об этой квитанции.','receiptDetail',{id:recorded.id},'receipt_read');
     assert.equal(receipt.found,true);assert.equal(receipt.receipt.id,recorded.id);
     assert.equal(receipt.receipt.transactionId,recorded.transaction.id);assert.equal(receipt.receipt.amountMinor,terms.amountMinor);
@@ -208,7 +208,7 @@ test('banking questions use scoped read-only bank tools, including missing and u
     const ready=await a.action({action:'prepareIncoming'});
     const {receipt}=await a.action({action:'incoming',ticket:ready.ticket});
     const rows=await a.read('Что пришло из демо-поступлений?','receipts',{},'receipts_read');
-    assert.equal(rows.total,2);
+    assert.equal(rows.total,(await a.activity('transactions')).length);
     const found=await a.read('Покажи квитанцию зачисления.','receiptDetail',{id:receipt.id},'receipt_read');
     assert.equal(found.receipt.direction,'incoming');
     assert.equal(found.receipt.amountMinor,receipt.amountMinor);

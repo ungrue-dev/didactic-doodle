@@ -88,11 +88,17 @@ test('proposed screens resolve against the exact session without bank decisions'
     assert.equal((await a('receipt','Открой квитанцию '+receipt,{id:receipt})).status,'not_found');
     const tx={id:receipt,at:'2026-12-16T11:00:00Z',payeeId:'p0',direction:'incoming',accountId:'main',amountMinor:3456,currency:'BYN',eventKey:'private'};
     const known=async path=>{
-      if(path==='receipts/'+receipt)throw Object.assign(Error(),{bankStatus:404});
-      if(path==='transactions?direction=incoming')return {transactions:[tx]};
+      if(path==='receipts')return {receipts:[]};
+      if(path==='transactions')return {transactions:[tx]};
       if(path==='payees')return {payees:[{id:'p0',name:'Плательщик'}]};
       throw Error('unapproved route '+path);
     };
+    const latest=initial.transactions.toSorted((a,b)=>b.at.localeCompare(a.at))[0];
+    for(const text of ['Открой чек по последней проведённой операции','Открой чек по операции № '+latest.id]){
+      const selected=await a('receipt',text);
+      assert.equal(selected.preview?.id,latest.id,text);
+      assert.equal(selected.preview.receipt.amountMinor,latest.amountMinor);
+    }
     const result=await a('receipt','Покажи квитанцию '+receipt,{id:receipt},known);
     assert.equal(result.preview.receipt.amount,'34.56 BYN');assert.equal(result.preview.receipt.direction,'incoming');
     assert(!JSON.stringify(result).includes('eventKey'));
