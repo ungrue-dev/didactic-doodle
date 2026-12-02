@@ -10,7 +10,7 @@ import {requestCompletion} from '../model-transport.js';
 import {previewCompletion} from '../contour-completion.js';
 import {isContour,contourEnv} from '../contour.js';
 import {contourUnavailable} from '../contour-unavailable.js';
-import {asksCurrentDraftStatus,currentDraftReference} from '../current-draft-status.js';
+import {asksCurrentDraftStatus,bankDraftStatusText,currentDraftReference,describesDraftState,readDraftState} from '../current-draft-status.js';
 import {isDocumentSelector,requestedDocumentNumbers} from '../document-selectors.js';
 import {chartDateReply,isDestinationChoiceReply,refersToReadDocument,requiresDocumentContext,documentReferenceTool} from '../review-destinations.js';
 import {isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
@@ -1091,6 +1091,8 @@ export function makeHandler(config=process.env, request=fetch){
    await rememberPromise();
    return send(200,{...narrative,...(counterpartyForm?{counterpartyForm}:{}),...(payerDirectory?{payerDirectory}:{})});
  }
+ let verifiedDraftState;
+ const sendDraftState=()=>send(200,{source:'bank',message:bankDraftStatusText(verifiedDraftState)});
  const providerFailure=(code,error)=>{
    if(protectedModel){
      if(['model_route','model_credits','model_auth'].includes(code))error='Помощник временно недоступен. Обратитесь к администратору.';
@@ -1098,6 +1100,7 @@ export function makeHandler(config=process.env, request=fetch){
    }
    if(verifiedDocument && code.startsWith('model_'))return send(200,{source:'bank',message:documentEvidenceReply(recordRequest,verifiedDocument)});
    if(code.startsWith('model_')){
+     if(verifiedDraftState)return sendDraftState();
      if(verifiedAccountSelection)return send(200,{source:'bank',message:accountQuestion()});
      if(verifiedPlanRows)return send(200,{source:'bank',message:bankPlanTable(verifiedPlanRows,planColumns)});
      if(selectedMissing?.length && paymentIssue?.missingFields?.length){
@@ -1205,6 +1208,10 @@ export function makeHandler(config=process.env, request=fetch){
      const guide=lastReviewGuide||{kind:lastReview.slice('workspace:'.length)};
      decision={kind:'workspaceDecision',reviewKind:guide.kind,recordedByText:false,presentation:reviewPresentation(guide),
        next:'Сообщение ничего не меняет. Предложение можно открыть кнопкой в чате, банк заново проверит данные, а окончательное решение принимает человек в интерфейсе.'};
+     if(guide.kind==='balanceFloor'){
+       const {buttonLabel,finalButton}=decision.presentation;
+       decision.bankStatus='Для изменения порога откройте карточку кнопкой «'+buttonLabel+'» и нажмите «'+finalButton.label+'».';
+     }
    }else{
      decision={kind:'promiseDecision',recordedByText:false,actions:promiseActions,location:'открытая карточка план-поступления'};
    }
@@ -1454,7 +1461,7 @@ export function makeHandler(config=process.env, request=fetch){
    if(stopCollection)instructions.push('Речь только о сборе реквизитов незаконченного перевода в этом чате. В первом раунде вызови collect с mode=clear. По результату своими словами объясни, завершена ли подготовка. Если сбор уже был остановлен или не начинался, так и скажи. Этот инструмент не отменяет банковский черновик и не меняет проведённый платёж.');
    if(boundStatement && requestedTool==='transactions')instructions.push('Фильтры точного запроса уже проверены сервером. Вызови transactions один раз с пустыми аргументами {}.');
    if(recordRequest?.name==='documents' && requestedTool==='documents')instructions.push('Нужен перечень документов. Вызови documents с пустыми аргументами {}.');
-   if(verifiedDocument)instructions.push('Проверенные банковские поля будут показаны в сообщении сразу под твоими словами. Напиши одну короткую естественную вводную фразу по-русски о списке названий или реквизитах документа. Не переписывай названия, номера, условия или временные ссылки.');
+   if(verifiedDocument)instructions.push('Дай краткий ответ своими словами. После своего предложения вставь значение quote: оно дословно раскроется в запрошенные названия или в номер и условия документа. Значение body обозначает реальный текст документа. Не утверждай, что документ или условия недоступны.',{data:{quote:documentEvidenceReply(recordRequest,verifiedDocument)}});
    if(protectedModel && referringToDocument && requestedTool==='reviewDestination')instructions.push('Пользователь просит перейти к подписи только что прочитанного документа. Вызови reviewDestination с единственным аргументом kind=document. Банк сам найдёт последнюю прочитанную в этом чате ревизию. Инструмент лишь открывает карточку проверки, подписать может только пользователь.');
    if(readyToPropose && requestedTool==='propose'){
      const terms=Object.fromEntries(Object.keys(proposal).map(key=>[key,active[key]]));
@@ -1463,6 +1470,7 @@ export function makeHandler(config=process.env, request=fetch){
    if(facts)instructions.push(rules,{data:facts});
    if(paymentIssue || rejectedPaymentNarration)instructions.push(issueRules,{data:paymentIssue || rejectedPaymentNarration});
    if(rejectedPaymentNarration)instructions.push('Дай клиенту краткий итог по этим фактам. Если остались незаполненные поля, задай вопрос только о них. Не комментируй предыдущие формулировки.');
+   if(verifiedDraftState)instructions.push('Вопрос только о статусе конкретного черновика. Ответь одним коротким предложением по-русски по полю status последнего банковского результата. Не добавляй суммы, реквизиты или действия.');
    const grounded=instructions.length?requestMessages.map((m,i)=>i===0?systemPrompt(m,...instructions):m):requestMessages;
    const availableTools=(repeating && requestedTool===repeatStep || readyToPropose && requestedTool==='propose')?
      [boundPaymentTool(tools.find(t=>t.function.name===requestedTool),selected,active)]:
@@ -1529,6 +1537,7 @@ export function makeHandler(config=process.env, request=fetch){
  }
  const visible=typeof m.content==='string'?m.content.normalize('NFKC').replace(/&lt;/gi,'<'):'';
  const invalidModelFormat=containsModelInstructions(visible) || /<\s*\/?\s*(?:\|\s*(?:DSML|tool▁calls?)[^>]*|(?:tool_calls?|function_calls?|invoke)(?=[\s>]))/iu.test(visible);
+ if(verifiedDraftState && (invalidModelFormat || m.tool_calls?.length || !describesDraftState(m.content,verifiedDraftState)))return sendDraftState();
  if(newDocument){
    const form={documentForm:{mode:'create'}};
    const message=m.content?.trim() || '';
@@ -1646,6 +1655,10 @@ export function makeHandler(config=process.env, request=fetch){
    if(verifiedDocument && !invalidModelFormat){
      const answer=appendDocumentEvidence(m.content,recordRequest,verifiedDocument);
      if(answer)return send(200,{source:'model',message:answer});
+     if(readNarrationRetried || round>=4)return send(200,{source:'bank',message:documentEvidenceReply(recordRequest,verifiedDocument)});
+     readNarrationRetried=true;
+     messages.push(systemPrompt('Представь ответ короткой вводной фразой по-русски и скопируй исходную ссылку quote целиком в отдельной строке.'));
+     continue;
    }
    if(requiredReadFacts.length && !requiredReadFacts.every(fact=>(m.content||'').toLocaleLowerCase('ru').includes(fact.toLocaleLowerCase('ru')))){
      if(readNarrationRetried || round>=4)return providerFailure('model_malformed',completionErrors.malformed);
@@ -2056,7 +2069,10 @@ export function makeHandler(config=process.env, request=fetch){
    }catch{return unavailableRead()}
    continue;
  }
- if(name==='status' && statusReference?.id && expectedTool==='status'){expectedTool=undefined;sealed=true}
+ if(name==='status' && statusReference?.id && expectedTool==='status'){
+   if(args.draftId!==statusReference.id)return providerFailure('model_malformed',completionErrors.malformed);
+   expectedTool=undefined;sealed=true;
+ }
  if(name==='transactions' && expectedTool==='transactions')expectedTool=undefined;
  if(name==='accounts' && (session.amountChoice || active?.recipientHint?.length)){await remember({...session,amountChoice:undefined,collection:active?.recipientHint?.length?undefined:active});if(active?.recipientHint?.length){active=null;transferUpdate=null}}
  let result;
@@ -2065,9 +2081,10 @@ export function makeHandler(config=process.env, request=fetch){
    return send(200,{source:'system',error:'Проверьте даты поиска. Дата начала должна быть раньше даты окончания или совпадать с ней.'});
  }
  try{result=await readTool(actions,name,searchArgs,bank)}catch{return unavailableRead()}
- if(name==='status' && statusReference?.id && result.status==='pending'){
-   if(result.replacedBy)result={...result,status:'replaced'};
-   else if(Number.isSafeInteger(result.expiresAt) && result.expiresAt<=Date.now())result={...result,status:'expired'};
+ if(name==='status' && statusReference?.id){
+   verifiedDraftState=readDraftState(result,statusReference.id);
+   if(!verifiedDraftState)return unavailableRead();
+   result={status:verifiedDraftState};
  }
  if(name==='transactions' && requestedStatement && calls.length===1 && onlyEmptyStatement()){
    return send(200,{source:'bank',message:emptyTransactions});

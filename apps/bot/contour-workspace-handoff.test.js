@@ -7,7 +7,7 @@ import {makeHandler} from './api/chat.js';
 import {handler} from '../fresh-synthetic-bank/core.mjs';
 import {sqliteStore} from '../fresh-synthetic-bank/sqlite-store.mjs';
 import {fixtureRedis} from '../../scripts/fixture-redis.mjs';
-import {currentDraftReference} from './current-draft-status.js';
+import {currentDraftReference,describesDraftState,readDraftState} from './current-draft-status.js';
 
 test('protected model prepares the actual estimate and a named plan for review, including when the payer conflicts',async t=>{
   const fixture=fixtureRedis(),db=sqliteStore(':memory:');
@@ -28,7 +28,7 @@ test('protected model prepares the actual estimate and a named plan for review, 
     if((JSON.parse(sessions.get(key)).revision || '')!==previous)return Response.json({result:0});
     sessions.set(key,next);return Response.json({result:1});
   });
-  let expected,replies=0,tools=0,statusId,collectionMode;
+  let expected,replies=0,tools=0,statusId,collectionMode,statusReply='valid',statusReads=0;
   const transport=async(target,init)=>{
     const url=new URL(target);
     if(url.origin===fixture.url){
@@ -38,7 +38,9 @@ test('protected model prepares the actual estimate and a named plan for review, 
     }
     if(url.origin===env.CONTOUR_BANK_URL){
       if(init.method!=='GET')assert.ok(init.method==='POST' && (url.pathname==='/v1/sessions' || expected==='propose' && url.pathname==='/v1/drafts'));
-      if(expected==='status' && url.pathname.startsWith('/v1/drafts/'))assert.equal(url.pathname,'/v1/drafts/'+statusId);
+      if(expected==='status' && url.pathname.startsWith('/v1/drafts/')){
+        assert.equal(url.pathname,'/v1/drafts/'+statusId);assert.equal(init.method,'GET');statusReads++;
+      }
       return ledger({url:url.href,method:init.method,headers:new Headers(init.headers),body:init.body?[Buffer.from(init.body)]:[]});
     }
     assert.equal(url.origin,env.CONTOUR_MODEL_ORIGIN);
@@ -54,8 +56,10 @@ test('protected model prepares the actual estimate and a named plan for review, 
         message={role:'assistant',content:collectionMode==='clear'?'Сбор реквизитов завершён.':'С какого счёта списать средства?'};
       }
       else if(expected==='status'){
-        assert.equal(result.status,'pending');
-        message={role:'assistant',content:'Платёж ожидает вашего подтверждения.'};
+        assert.deepEqual(result,{status:'pending'});
+        if(statusReply==='malformed')return Response.json({choices:[]});
+        if(statusReply==='unavailable')return new Response(null,{status:503});
+        message={role:'assistant',content:statusReply==='falseClaim'?'Платёж проведён, но ещё ожидает подтверждения.':'Платёж ожидает вашего подтверждения.'};
       }else if(expected==='clarify')message={role:'assistant',content:'Уточните, какой платёж вас интересует.'};
       else if(result.status==='review'){
         assert.equal(result.preview.kind,expected==='preparePromiseReview'?'reviewPromise':'document');
@@ -66,6 +70,7 @@ test('protected model prepares the actual estimate and a named plan for review, 
     }else{
       tools++;
       assert.equal(payload.tool_choice.function.name,expected);
+      if(expected==='status' && statusReply==='noTool')return new Response(null,{status:503});
       const schema=payload.tools[0].function.parameters;
       const fields=['propose','status'].includes(expected)
         ?Object.fromEntries(Object.entries(schema.properties).map(([k,v])=>[k,v.enum[0]]))
@@ -88,12 +93,12 @@ test('protected model prepares the actual estimate and a named plan for review, 
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(()=>new Promise(done=>server.close(done)));
   const cookies=new Map();
-  const request=async body=>{
+  const request=async (body,httpStatus=200)=>{
     const response=await client('http://127.0.0.1:'+server.address().port+'/api/chat',{method:'POST',headers:{
       origin:env.CONTOUR_APP_ORIGIN,'x-vercel-oidc-token':'fixture','content-type':'application/json',cookie:[...cookies.values()].join('; '),
     },body:JSON.stringify(body)});
     for(const header of response.headers.getSetCookie())cookies.set(header.split('=')[0],header.split(';')[0]);
-    const data=await response.json();assert.equal(response.status,200,JSON.stringify(data));return data;
+    const data=await response.json();assert.equal(response.status,httpStatus,JSON.stringify(data));return data;
   };
   const say=async (message,chatId,requestId=randomUUID())=>request({action:'chat',message,chatId:chatId || (await request({action:'newChat'})).chat.id,requestId});
   const plans=(await request({action:'listPromises'})).records;
@@ -121,6 +126,18 @@ test('protected model prepares the actual estimate and a named plan for review, 
   const status=await say('Какой статус у этого черновика?',chat);
   assert.equal(status.source,'model');assert.deepEqual(status.actionLog,['status_read']);
   assert.match(status.message,/ожидает/u);
+  for(const scenario of ['falseClaim','malformed','unavailable']){
+    statusReply=scenario;
+    const before=statusReads;
+    const response=await say('Какой статус у этого черновика?',chat);
+    assert.equal(response.source,'bank');assert.deepEqual(response.actionLog,['status_read']);
+    assert.equal(response.message,'Статус черновика — ожидает подтверждения.');
+    assert.equal(statusReads,before+1);
+  }
+  statusReply='noTool';
+  const beforeFailure=statusReads;
+  const noEvidence=await request({action:'chat',chatId:chat,requestId:randomUUID(),message:'Какой статус у этого черновика?'},503);
+  assert.equal(noEvidence.source,'system');assert.equal(statusReads,beforeFailure);
   expected='clarify';
   const foreign=await say('Какой статус у этого черновика?');
   assert.equal(foreign.source,'model');assert.equal(foreign.actionLog,undefined);
@@ -157,4 +174,15 @@ test('multiple recent drafts, old bank proofs and expired session bindings remai
   assert.deepEqual(await currentDraftReference({binding:'x',keys},'x',chat,async path=>{
     assert.ok(path.includes('chatId='+chat));return {matched:1,drafts:[{id}]};
   }),{id});
+});
+
+test('only a matching bank record can establish a draft state',()=>{
+  const id=randomUUID(),other=randomUUID();
+  assert.equal(readDraftState({id:other,status:'confirmed'},id),undefined);
+  assert.equal(readDraftState({id,status:'unknown'},id),undefined);
+  assert.equal(readDraftState({id,status:'pending',expiresAt:10},id,10),'expired');
+  assert.equal(readDraftState({id,status:'cancelled',replacedBy:other},id),'replaced');
+  assert.equal(describesDraftState('Платёж уже проведён.','pending'),false);
+  assert.equal(describesDraftState('Платёж еще не отменён.','cancelled'),false);
+  assert.equal(describesDraftState('Платёж подтверждён.','confirmed'),true);
 });

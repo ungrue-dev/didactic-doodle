@@ -235,7 +235,7 @@ export async function checkCounterpartyChat({evaluate,waitFor,view,press,api,com
       assert.equal(await evaluate(nameInput+'.value'),expected);
       assert.equal((await writes()).length,previous);
       await save('Сохранить контрагента');
-      await waitFor(`[...document.querySelectorAll('#log [role=status]')].some(s=>s.textContent.includes(${JSON.stringify(expected)}))`);
+      await waitFor(`!${element(picker)} && [...document.querySelectorAll('#log .directory-offer > [role=status]')].some(s=>s.textContent.includes(${JSON.stringify(expected)}))`);
       const sent=await writes();
       assert.equal(sent.length,previous+1);
       assert.deepEqual(Object.keys(sent.at(-1)).sort(),['action','confirmed','name','requestId']);

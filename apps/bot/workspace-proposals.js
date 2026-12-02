@@ -75,6 +75,10 @@ export function claimsWorkspaceExecution(text,preview){
   if(!preview)return false;
   const clauses=text.toLowerCase().replace(/ё/g,'е').split(/[.!?;\n]+/u);
   return clauses.some(clause=>{
+    if(preview.kind==='balanceFloor'){
+      const plain=clause.replace(/[*_`]/gu,'');
+      if(/(?:^|[,;:])\s*(?:вы (?:уже |успешно )?подтвердили (?:это |новое )?(?:изменение|порог)|изменение(?: порога)? подтверждено|порог подтвержден)(?!\p{L})/u.test(plain))return true;
+    }
     if(preview.kind==='document'){
       const change=/(?:документ|акт|смета|накладная)\s+(?:(?:уже|успешно|был[аио]?)\s+)*(отправлен|отозван|отменен|подписан)[ао]?/u.exec(clause)?.[1];
       if(change && preview.status==='pending')return true;

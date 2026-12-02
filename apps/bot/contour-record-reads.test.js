@@ -75,7 +75,12 @@ test('protected chat returns real scoped document, floor, pending and receipt da
       if(flowingDocs){
         const lead=expected==='documents'?'Вот перечень доступных документов:':expected==='documentDetail'?'Ниже привожу номер и условия документа.':
           'Карточка открывается по кнопке. Подпись требует вашего решения в форме документа.';
-        message.content=lead;
+        if(expected==='documents' || expected==='documentDetail'){
+          const quote=data.messages.filter(m=>m.role==='system').map(m=>m.content).join(' ').match(/"quote":"(\[R_[0-9A-V]{12}\])"/u)?.[1];
+          assert.ok(quote,'Expected a single opaque reference for the complete bank citation');
+          assert.doesNotMatch(options.body,/Смета на печать каталога|СМ-008|390 BYN/u);
+          message.content=lead+'\n'+quote;
+        }else message.content=lead;
       }
       if(correctNumberOnRetry && expected==='documentDetail'){
         message.content='Я прочитал документ.';correctNumberOnRetry=false;
@@ -157,11 +162,11 @@ test('protected chat returns real scoped document, floor, pending and receipt da
   assert.equal(statement.actionLog.length,1);
   assert.deepEqual(statementPaths.slice(beforeScoped),['/v1/transactions?accountId=main']);
 
-  // This gateway only reports the document number. When the user requests
-  // the conditions as well, show the bank record rather than return an error.
+  // Retain the gateway's verified number and its own introduction. The bank
+  // supplies the conditions that the model omitted.
   const [detailStatus,detail]=await ask('documentDetail','Прочитай «Смета на печать каталога» и назови его номер и условия.');
   assert.equal(detailStatus,200);
-  assert.equal(detail.source,'bank');
+  assert.equal(detail.source,'model');
   assert.deepEqual(detail.actionLog,['document_read']);
   assert.ok(detail.message.includes('СМ-008'));
   assert.ok(detail.message.includes('Смета на печать каталога'));
@@ -198,4 +203,32 @@ test('arbitrary names, decisions and numbers cannot be introduced in a neutral d
     assert.equal(appendDocumentEvidence(text,request,data),undefined);
   }
   assert.equal(appendDocumentEvidence('Вот список документов:',request,data),'Вот список документов:\n\n• Мой документ');
+});
+
+test('extracts the model’s verified clauses from the live detail reply and excludes its mistaken availability claim',()=>{
+  const request={name:'documentDetail',asksNumber:true,asksBody:true};
+  const document={title:'Смета на печать каталога',number:'СМ-008',body:'Итого — 390 BYN. Срок изготовления — семь рабочих дней.'};
+  const bank={found:true,document};
+  const reply='Документ `'+document.title+'` найден. Его номер — `'+document.number+'`, дата — 18.03.2026, статус — «на подтверждении». '+
+    'В ответе инструмента нет текста условий — только ссылка на содержимое (`'+document.body+'`), поэтому сами условия я привести не могу.';
+  const answer=appendDocumentEvidence(reply,request,bank);
+  assert.ok(answer.includes('Документ `'+document.title+'` найден.'));
+  assert.ok(answer.includes('Его номер — `'+document.number+'`'));
+  assert.ok(answer.includes(document.body));
+  assert.doesNotMatch(answer,/нет текста|ссылка на содержимое|не могу|18\.03\.2026|на подтверждении/u);
+  const quote=document.title+'\n\nНомер '+document.number+'\n\n'+document.body;
+  assert.equal(appendDocumentEvidence(quote,request,bank),undefined,'The bank citation alone contains no model-authored words');
+  assert.equal(appendDocumentEvidence('Вот реквизиты документа:\n'+quote,request,bank),'Вот реквизиты документа:\n\n'+quote);
+  assert.equal(appendDocumentEvidence('Документ не найден. Номер ZZ-999.',request,bank),undefined);
+});
+
+test('preserves genuinely written document-list phrasing and an exact title while supplying omitted bank rows',()=>{
+  const request={name:'documents'},bank={documents:[{title:'Смета на печать каталога'},{title:'Накладная на материалы'}]};
+  const reply='Сейчас в банке доступны следующие документы:\nДокумент `Смета на печать каталога` найден.\nКонтракт ZZ-999 зарегистрирован.';
+  const answer=appendDocumentEvidence(reply,request,bank);
+  assert.ok(answer.startsWith('Сейчас в банке доступны следующие документы:'));
+  assert.ok(answer.includes('Документ `Смета на печать каталога` найден.'));
+  assert.equal(answer.split('Смета на печать каталога').length,2);
+  assert.ok(answer.includes('• Накладная на материалы'));assert.doesNotMatch(answer,/ZZ-999|зарегистрирован/u);
+  assert.equal(appendDocumentEvidence('• Смета на печать каталога\n• Накладная на материалы',request,bank),undefined);
 });

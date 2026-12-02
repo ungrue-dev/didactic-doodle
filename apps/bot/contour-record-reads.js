@@ -49,20 +49,47 @@ export function documentEvidenceReply(request,result){
 // and the whole text of the document. Accept only a neutral introduction; all
 // actual names, identifiers and terms below it come from this session's read.
 const leadWords=new Set((
-  'я мы вам ваш ваши вашего вашем вашей вас вот именно в из на по к и с от у а вы это эти все какие какие-либо для '+
-  'банке банка банковском банковские банковских банковского банковской системе '+
-  'нашел нашла нашли найдены найденные найденный найденного нашлись доступны доступные доступных имеются имеющиеся '+
-  'привожу приведены представлены представляю показываю перечисляю ниже список перечень названия '+
+  'я мы вам ваш ваши вашего вашем вашей вашему его этот вас вот именно сейчас в из на по к и с от у а вы это эти все какие какие-либо для '+
+  'банке банка банковском банковские банковских банковского банковской системе кабинете '+
+  'нашел нашла нашли найден найдены найденные найденный найденного нашлись доступны доступные доступных имеются имеющиеся '+
+  'привожу приведены представлены предоставляю представляю показываю перечисляю ниже список перечень названия '+
   'документ документу документы документа документов документе запрошенные запрошенному запрошенного '+
-  'сведения сведениям данные реквизиты информация информацию номер условия содержание указанному выбранному '+
-  'следующие следующая следующем этому найденном запросу открытому открыт открыла'
+  'вопросу название наименование указан сведения сведениям данные реквизиты информация информацию номер условия содержание указанному выбранному '+
+  'следующие следующая следующий следующем этому найденном запросу открытому открыт открыла'
 ).split(/\s+/u));
 export function appendDocumentEvidence(text,request,bank){
-  if(typeof text!=='string')return;
-  const lead=text.trim();
-  if(!lead || lead.length>150 || !/^[а-яё ,:.!—–-]+$/iu.test(lead))return;
-  const words=lead.toLowerCase().replaceAll('ё','е').match(/[а-я]+/gu)??[];
-  if(words.length<2 || !words.every(word=>leadWords.has(word)) ||
-    !words.some(word=>/^(?:список|перечень|доступн|названия|номер|условия|сведени|информац|реквизит|ниже|данные)/u.test(word)))return;
-  return lead+'\n\n'+documentEvidenceReply(request,bank);
+  if(typeof text!=='string' || !text.trim() || text.includes('\uE000') || text.includes('\uE001'))return;
+  const full=documentEvidenceReply(request,bank);
+  if(text.trim()===full)return;
+  const fields=request.name==='documents'
+    ? bank.documents.map(doc=>({value:doc.title,display:'• '+doc.title}))
+    : [{value:bank.document.title,display:bank.document.title},
+       {value:bank.document.number,display:'Номер '+bank.document.number},
+       ...(request.asksBody && bank.document.body?[{value:bank.document.body,display:bank.document.body+(bank.document.bodyTruncated?'…':'')}]:[])];
+  const values=[...new Set([full,...fields.map(f=>f.value)])].filter(Boolean).sort((a,b)=>b.length-a.length);
+  // Protect complete bank values before splitting prose. A document body can
+  // contain punctuation, paragraphs, Markdown and literal customer-supplied text.
+  let masked=text;
+  for(const [i,value] of values.entries())masked=masked.replaceAll(value,()=> '\uE000'+i+'\uE001');
+  const marker=/\uE000(\d+)\uE001/gu;
+  const pieces=[],seen=new Set();
+  let authored=false,domainLead=false;
+  for(const chunk of masked.split(/(?<=[.!?])\s+|[;,]\s+|\n+/u)){
+    const part=chunk.trim();
+    if(!part || part.length>250 || part.includes('?'))continue;
+    const rest=part.replace(marker,'').replace(/[*_`•]/gu,'').trim();
+    if(!/^[а-яё ,:.!—–-]*$/iu.test(rest))continue;
+    const words=rest.toLowerCase().replaceAll('ё','е').match(/[а-я]+/gu)??[];
+    if(!words.every(w=>leadWords.has(w)))continue;
+    const hits=[...part.matchAll(marker)].map(m=>values[Number(m[1])]);
+    if(!hits.length && words.length<2)continue;
+    const phrase=part.replace(marker,(_,i)=>values[Number(i)]);
+    if(!pieces.includes(phrase))pieces.push(phrase);
+    for(const value of hits)seen.add(value);
+    if(words.length)authored=true;
+    if(words.some(w=>/^(?:список|перечень|доступн|названия|номер|условия|сведени|информац|реквизит|ниже|данные)/u.test(w)))domainLead=true;
+  }
+  if(!authored || !domainLead && !seen.size)return;
+  const missing=seen.has(full)?[]:fields.filter(f=>!seen.has(f.value)).map(f=>f.display);
+  return [...pieces,...(missing.length?[missing.join(request.name==='documents'?'\n':'\n\n')]:[])].join('\n\n');
 }

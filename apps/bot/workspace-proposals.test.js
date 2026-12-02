@@ -49,6 +49,30 @@ function model(outage=false){
   };
 }
 
+test('saying yes to a proposed floor cannot claim a confirmation or change the bank setting',async t=>{
+  const original=model();let followups=0;
+  const responder=(url,options)=>{
+    const req=JSON.parse(options.body);
+    if(req.messages.findLast(m=>m.role==='user').content!=='Да, подтверждаю.')return original(url,options);
+    followups++;
+    assert.equal(req.tools,undefined);
+    return Response.json({choices:[{message:{content:'Вы подтвердили изменение. Нажмите «Проверить изменение порога», затем «Сохранить порог».'}}]});
+  };
+  const demo=await start(0,{model:responder,seed:()=>42});t.after(demo.close);
+  const a=client(demo.url),chatId=(await a.ok({action:'newChat'})).chat.id;
+  const ask=message=>a.ok({action:'chat',chatId,requestId:randomUUID(),message});
+  const before=await a.ok({action:'getFloors'});
+  const first=await ask(floorMessage);
+  assert.equal(first.workspaceReview.preview.floorMinor,50000);
+  const answer=await ask('Да, подтверждаю.');
+  assert.equal(followups,2);
+  assert.equal(answer.source,'bank');assert.match(answer.message,/Проверить изменение порога.*Сохранить порог/u);
+  assert.doesNotMatch(answer.message,/вы подтвердили|порог подтвержд[её]н/iu);
+  assert.deepEqual(await a.ok({action:'getFloors'}),before);
+  assert.equal(claimsWorkspaceExecution('Чтобы подтвердить изменение, нажмите «Сохранить порог».',{kind:'balanceFloor'}),false);
+  assert.equal(claimsWorkspaceExecution('Это не означает, что вы подтвердили изменение.',{kind:'balanceFloor'}),false);
+});
+
 test('a session-bound proposal persists a pointer, checks bank facts again and consumes at most one human confirmation',async t=>{
   const demo=await start(0,{model:model(),seed:()=>42});t.after(demo.close);
   const a=client(demo.url), b=client(demo.url),chatId=(await a.ok({action:'newChat'})).chat.id;
