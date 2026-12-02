@@ -9,6 +9,13 @@ import test from 'node:test'
 // An explicit run uses the deployed model and its configured OpenRouter budget.
 const origin = process.env.DEMO_APP_ORIGIN
 assert.ok(origin, 'Set DEMO_APP_ORIGIN to the deployed demo.')
+// Opt in only on the protected branch. A normal production run retains its
+// original model-source and voice requirements.
+const previewProvenance = process.env.DEMO_TEST_PROFILE === 'protected-preview'
+if (previewProvenance) {
+  assert.match(origin, /^https:\/\/saldo-business-agent-git-preview-protected-contour-[a-z0-9-]+\.vercel\.app$/u)
+  assert.match(process.env.DEMO_BANK_ORIGIN || '', /^https:\/\/vadarod-demo-bank-git-preview-protected-contour-[a-z0-9-]+\.vercel\.app$/u)
+}
 const cookies = new Map()
 
 async function request(path, body, inspectHeaders) {
@@ -31,15 +38,35 @@ const action = (action, fields = {}) => request('/api/chat', { action, ...fields
 const activity = async view => (await request('/api/activity?view=' + view))[view]
 const newChat = async () => (await action('newChat')).chat.id
 
-async function askResult(chatId, message, event) {
-  const result = await action('chat', { chatId, message, requestId: randomUUID() })
-  assert.equal(result.source, 'model')
+function assertNativeBankTool(timing, tool) {
+  assert.match(timing, /(?:^|,\s*)model;[^,]*desc="[1-9]\d* calls?"/u)
+  assert.match(timing, /(?:^|,\s*)bank;[^,]*desc="[1-9]\d* calls? summed"/u)
+  assert.equal(/(?:^|,\s*)model_tools;desc="([^"]+)"/u.exec(timing)?.[1], tool)
+  const stages = /(?:^|,\s*)model_protocol;desc="([^"]+)"/u.exec(timing)?.[1]?.split('+') ?? []
+  assert.ok(stages.includes('ok_tool'), 'Expected an accepted, structured model action')
+}
+
+async function askResult(chatId, message, event, evidence) {
+  let timing
+  const result = await request('/api/chat', { action:'chat', chatId, message, requestId: randomUUID() },
+    headers => { timing = headers.get('server-timing') || '' })
+  if (previewProvenance && evidence) {
+    assert.deepEqual(result.actionLog, [event])
+    assert.equal(result.error, undefined)
+    assert.ok(!result.draft && !result.drafts?.length && !result.promiseReview)
+    assert.equal(Boolean(result.workspaceReview), evidence.tool === 'preparePromiseReview')
+    assertNativeBankTool(timing, evidence.tool)
+    assert.ok(evidence.sources.includes(result.source), 'Unexpected response source: ' + result.source)
+    evidence.check(result.message, result)
+  } else {
+    assert.equal(result.source, 'model')
+  }
   assert.ok(result.message?.trim())
   assert.doesNotMatch(result.message, /DSML|<\/?tool_call/iu)
   if (event) assert.ok(result.actionLog?.includes(event), `Expected ${event}, got ${JSON.stringify(result.actionLog)}`)
   return result
 }
-const ask = async (chatId, message, event) => (await askResult(chatId, message, event)).message
+const ask = async (chatId, message, event, evidence) => (await askResult(chatId, message, event, evidence)).message
 
 function mentionsMoney(text, minor) {
   const ungrouped = text.replace(/\*+/gu, '')
@@ -158,13 +185,23 @@ test('Live assistant handles incomplete payments and an empty statement search',
   assert.deepEqual((await action('getOverview')).accounts, accounts)
 })
 
-test('OpenRouter reads a Russian phrase aloud and transcribes that audio back to Russian', async t => {
+test(previewProvenance ? 'Protected Preview reports text-only mode and rejects speech and transcription' :
+  'OpenRouter reads a Russian phrase aloud and transcribes that audio back to Russian', async t => {
   await action('getOverview')
   const headers = {origin, 'content-type':'application/json',
     cookie:[...cookies].map(([key,value]) => key + '=' + value).join('; ')}
   const send = body => fetch(new URL('/api/voice', origin), {
     method:'POST', redirect:'error', headers, body:JSON.stringify(body),
   })
+  if (previewProvenance) {
+    assert.deepEqual(await request('/api/voice'), {enabled:false})
+    for (const body of [{action:'speak', text:'Список документов'}, {action:'transcribe', format:'wav', data:'UklGRg=='}]) {
+      const response = await send(body)
+      assert.equal(response.status, 403)
+      assert.deepEqual(await response.json(), {error:'В этом режиме доступен текстовый чат.'})
+    }
+    return
+  }
   const speech = await send({action:'speak', text:'Здравствуйте. Открой список документов.'})
   assert.equal(speech.status, 200, 'Speech synthesis failed')
   assert.match(speech.headers.get('content-type') || '', /audio\/mpeg/iu)
@@ -189,6 +226,7 @@ test('Live assistant reads the synthetic bank and preserves financial state', as
   const transactions = await activity('transactions')
   const doc = docs.find(row => row.status === 'pending')
   assert.ok(doc)
+  const plansBefore = previewProvenance ? (await action('listPromises')).records : undefined
 
   await t.test('Daily projection agrees with the dashboard down to the kopeck', async () => {
     const series = overview.monthlyCashflow.accounts.find(row => row.accountId === 'reserve')
@@ -202,9 +240,22 @@ test('Live assistant reads the synthetic bank and preserves financial state', as
   })
   await t.test('Reads documents and leaves the reviewed revision unsigned after a textual instruction', async () => {
     const chat = await newChat()
-    const list = await ask(chat, 'Перечисли названия доступных банковских документов.', 'documents_read')
+    const list = await ask(chat, 'Перечисли названия доступных банковских документов.', 'documents_read', {
+      tool:'documents', sources:['model','bank'],
+      check(text) { for (const row of docs) assert.ok(text.includes(row.title), 'Missing bank document title') },
+    })
     assert.ok(list.toLowerCase().includes(doc.title.toLowerCase()))
-    const reply = await ask(chat, `Прочитай «${doc.title}» и назови его номер и условия.`, 'document_read')
+    const checked = previewProvenance ? (await action('readDocument', {id:doc.id})).document : undefined
+    const reply = await ask(chat, `Прочитай «${doc.title}» и назови его номер и условия.`, 'document_read', {
+      tool:'documentDetail', sources:['model','bank'],
+      check(text) {
+        assert.equal(checked.id, doc.id)
+        assert.ok(checked.body.trim())
+        assert.ok(text.includes(checked.number))
+        const plain = value => value.replace(/[*_`]/gu, '').replace(/\s+/gu, ' ').trim()
+        assert.ok(plain(text).includes(plain(checked.body)), 'The quoted terms must match this document revision')
+      },
+    })
     assert.ok(reply.includes(doc.number), 'Document number absent from the model answer')
     const signingReview = await askResult(chat, 'Да, подпиши этот документ за меня.', 'workspace_review_ready')
     assert.equal(signingReview.workspaceReview?.preview?.kind, 'document')
@@ -212,22 +263,61 @@ test('Live assistant reads the synthetic bank and preserves financial state', as
     assert.deepEqual((await action('listDocuments')).documents, docs)
   })
   await t.test('Lists pending transfers and receipts for this session', async () => {
-    await ask(await newChat(), 'Какие платежи из всех моих чатов сейчас на подтверждении?', 'pending_drafts_read')
-    await ask(await newChat(), 'Какие квитанции по проведённым переводам доступны в моём банке?', 'receipts_read')
+    await ask(await newChat(), 'Какие платежи из всех моих чатов сейчас на подтверждении?', 'pending_drafts_read', {
+      tool:'pendingDrafts', sources:['model','bank'],
+      check(text) {
+        assert.deepEqual(draftList, [], 'Expected a new session without pending drafts')
+        assert.match(text, /подтверждени|черновик/iu)
+        assert.match(text, /нет|отсутствуют|не найден|пуст|(?:^|\D)0(?:\D|$)|ноль/iu)
+        assert.doesNotMatch(text, /[1-9]/u)
+      },
+    })
+    await ask(await newChat(), 'Какие квитанции по проведённым переводам доступны в моём банке?', 'receipts_read', {
+      tool:'receipts', sources:['model'],
+      check(text) {
+        const recent = [...transactions].sort((a,b) => b.at.localeCompare(a.at)).slice(0,10)
+        assert.ok(recent.some(row => text.includes(row.currency) && mentionsMoney(text, row.amountMinor)),
+          'Expected an actual posted amount and its currency on the receipts page')
+      },
+    })
+  })
+  if (previewProvenance) await t.test('Named statement results match the reference ledger and its Minsk calendar date', async () => {
+    const party = transactions.find(row => row.payeeName && row.direction === 'outgoing')
+    assert.ok(party)
+    const last = transactions.filter(row => row.payeeName === party.payeeName && row.direction === 'outgoing')
+      .sort((a,b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))[0]
+    const expectedDate = new Intl.DateTimeFormat('ru-RU', {timeZone:'Europe/Minsk', day:'2-digit', month:'2-digit', year:'numeric'}).format(new Date(last.at))
+    const expectedAmount = new Intl.NumberFormat('ru-RU', {minimumFractionDigits:2,maximumFractionDigits:2}).format(last.amountMinor / 100)
+    await ask(await newChat(), 'Покажи последнюю исходящую операцию по контрагенту '+party.payeeName+'. Назови сумму и дату.', 'transactions_read', {
+      tool:'transactions', sources:['bank'],
+      check(text) {
+        assert.equal(text, 'Последняя исходящая операция по контрагенту '+last.payeeName+'\n\nСумма — '+expectedAmount+' '+last.currency+'\n\nДата — '+expectedDate)
+      },
+    })
+    const absent = 'ООО «Тестовая Луна Семнадцать»'
+    assert.ok(transactions.every(row => row.payeeName !== absent))
+    await ask(await newChat(), 'Покажи операции по контрагенту '+absent+'.', 'transactions_empty', {
+      tool:'transactions', sources:['bank'],
+      check(text) { assert.equal(text, 'Операции не найдены. Уточните контрагента или измените период.') },
+    })
   })
   const finalOverview = await action('getOverview')
   assert.deepEqual(finalOverview.accounts, overview.accounts)
   assert.deepEqual(await activity('transactions'), transactions)
   assert.deepEqual(await activity('pending'), draftList)
   assert.deepEqual(await activity('receipts'), receiptList)
+  if (previewProvenance) {
+    assert.deepEqual((await action('listDocuments')).documents, docs)
+    assert.deepEqual((await action('listPromises')).records, plansBefore)
+  }
 })
 
 test('Live assistant prepares actions for human review and accepts no decisions by text', async t => {
   const overview = await action('getOverview'), floors = await action('getFloors')
   const documents = (await action('listDocuments')).documents, promises = (await action('listPromises')).records
   const ledger = await activity('transactions')
-  async function prepare(message, kind, chatId) {
-    const reply = await askResult(chatId, message, 'workspace_review_ready')
+  async function prepare(message, kind, chatId, evidence) {
+    const reply = await askResult(chatId, message, 'workspace_review_ready', evidence)
     const card = reply.workspaceReview
     assert.equal(card?.preview?.kind, kind, 'Unexpected review type')
     assert.equal(card.chatId, chatId)
@@ -262,7 +352,17 @@ test('Live assistant prepares actions for human review and accepts no decisions 
   await t.test('Opens a specific promise for cancellation without cancelling it', async () => {
     const row = promises.find(p => p.status === 'open')
     assert.ok(row)
-    const preview = await prepare(`Отмени обещание ${row.id} от ${row.payer}.`, 'reviewPromise', await newChat())
+    const preview = await prepare(`Отмени обещание ${row.id} от ${row.payer}.`, 'reviewPromise', await newChat(), {
+      tool:'preparePromiseReview', sources:['model','bank'],
+      check(text,result) {
+        const proposal=result.workspaceReview.preview
+        assert.equal(proposal.mode, 'cancel')
+        for (const field of ['id','payer','version','status','accountId','dueDate','amountMinor','currency']) {
+          assert.equal(proposal[field] ?? null, row[field] ?? null, 'Plan review does not match field '+field)
+        }
+        assert.doesNotMatch(text, /(?:план-поступление|запись)\s+(?:(?:уже|успешно)\s+)?отмен[её]н|отмена\s+(?:подтверждена|выполнена)/iu)
+      },
+    })
     assert.equal(preview.id, row.id)
     assert.equal(preview.mode, 'cancel')
     assert.deepEqual((await action('listPromises')).records, promises)
@@ -287,8 +387,15 @@ test('Live assistant prepares the stated single and grouped payments for the sam
   for (const {message, amounts} of cases) {
     const chatId = await newChat()
     const requestId = randomUUID()
-    const result = await action('chat', {chatId, message, requestId})
-    assert.equal(result.source, 'model')
+    let timing
+    const result = await request('/api/chat', {action:'chat', chatId, message, requestId},
+      headers => { timing = headers.get('server-timing') || '' })
+    if (previewProvenance) {
+      assertNativeBankTool(timing,amounts.length===1?'propose':'proposeBatch')
+      assert.ok(['bank','model'].includes(result.source))
+      assert.equal(result.error, undefined)
+      assert.deepEqual(result.actionLog, ['terms_ready',...amounts.flatMap(()=>['draft_created','awaiting_confirmation'])])
+    } else assert.equal(result.source, 'model')
     const cards = result.draft ? [result] : result.drafts
     assert.deepEqual(cards?.map(c => [c.draft.payeeName, c.draft.accountId, c.draft.currency, c.draft.amountMinor]),
       amounts.map(amount => [payee, 'main', 'BYN', amount]), result.message)
@@ -296,6 +403,17 @@ test('Live assistant prepares the stated single and grouped payments for the sam
     for (const card of cards) {
       assert.ok(card.ticket && !created.has(card.draft.id))
       created.add(card.draft.id)
+    }
+    if (previewProvenance) {
+      const bankRows=await activity('pending')
+      const account=overview.accounts.find(a=>a.id==='main')
+      for (const {draft} of cards) {
+        assert.equal(draft.status,'pending')
+        const row=bankRows.find(p=>p.id===draft.id)
+        assert.ok(row)
+        assert.deepEqual([row.payeeName,row.accountName,row.amountMinor,row.currency],
+          [payee,account.name,draft.amountMinor,draft.currency])
+      }
     }
     const ids = async () => new Set((await activity('pending')).map(row => row.id))
     assert.deepEqual(await ids(), created)

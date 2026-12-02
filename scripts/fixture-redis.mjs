@@ -39,7 +39,10 @@ export function fixtureRedis(){
        if(position>=0){
          const previous=turns[position];
          if(previous.user!==turn.user)return Response.json({result:-2});
-         if(!turn.pending && previous.pending){turns[position]=turn;hash.set(id,JSON.stringify(turns))}
+         const proof=previous.retryProof,draft=turn.draftReplay;
+         const recovered=previous.source==='system' && proof && turn.source!=='system' && draft?.ids?.length &&
+           proof.requestProof===draft.requestProof && proof.binding===draft.binding;
+         if(!turn.pending && (previous.pending || recovered)){turns[position]=turn;hash.set(id,JSON.stringify(turns))}
          else if(!turn.pending && turn.workspaceReview && previous.workspaceReview?.id!==turn.workspaceReview.id)return Response.json({result:0});
          return Response.json({result:args[12]==='snapshot'?hash.get(id):1});
        }

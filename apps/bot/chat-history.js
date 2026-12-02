@@ -24,7 +24,11 @@ for i,old in ipairs(turns) do
  if old.id==turn.id then
   if old.user~=turn.user then return -2 end
   if turn.pending then return ARGV[8]=='snapshot' and raw or 1 end
-  if old.pending then
+  local retry=old.retryProof
+  local draft=turn.draftReplay
+  local recovered=old.source=='system' and retry and draft and turn.source~='system' and
+    retry.requestProof==draft.requestProof and retry.binding==draft.binding and draft.ids and #draft.ids>0
+  if old.pending or recovered then
    turns[i]=turn
    redis.call('HSET',KEYS[1],ARGV[1],cjson.encode(turns))
   elseif turn.workspaceReview and (not old.workspaceReview or old.workspaceReview.id~=turn.workspaceReview.id) then return 0 end
@@ -158,7 +162,7 @@ export function chatHistory(env,request,sid,timing){
      const lastReview=lastTurn?.actionLog?.includes('awaiting_confirmation')?'payment':
        lastTurn?.actionLog?.includes('promise_preview')?'promise':
        availableReviewKind(pointer?.preview?.kind)?'workspace:'+pointer.preview.kind:activeReminder;
-     return {remaining:100-turns.length,replay,retryOrEarlierTurn:current>=0 && (!completed.pending || current<turns.length-1),lastDraftProof:previousDraftProof(priorTurns),replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,transferInterrupted,collectionStopped,lastPaymentQuestion,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
+     return {remaining:100-turns.length,replay,retryProof:completed?.retryProof,retryOrEarlierTurn:current>=0 && (!completed.pending || current<turns.length-1),lastDraftProof:previousDraftProof(priorTurns),replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,transferInterrupted,collectionStopped,lastPaymentQuestion,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async payeeQuestion(id,questionId,binding){
      const raw=await command(['HGET',key,id],4*1024*1024);
@@ -177,7 +181,7 @@ export function chatHistory(env,request,sid,timing){
      const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=allTurns?0:Math.max(0,end-25);
      return {chat,...(includeIndex?index:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},...(t.pending?[]:[{role:t.source==='system'?'notice':'assistant',text:displayPlanTerms(t.assistant),...quotedFunds(t),...(t===turns.at(-1) && !turns.some(row=>row.pending) && payeeCheckpoint(t,binding)?{payeeQuestionId:t.id}:{}),...(t.newDocumentForm?{documentForm:{mode:'create'}}:{}),...(binding && t===turns.at(-1) && t.promiseBinding===binding && t.payerDirectoryAvailable?{payerDirectoryAvailable:true}:{}),...(availableReviewKind(t.workspaceReview?.preview?.kind)?{workspaceReview:t.workspaceReview}:{}),...actionLogFields(t.actionLog)}])])};
    },
-   async append(id,requestId,message,response,transferContext,reference,reviewReminder,previousGuide,promiseBinding,counterpartyTurn,draftReplay){
+   async append(id,requestId,message,response,transferContext,reference,reviewReminder,previousGuide,promiseBinding,counterpartyTurn,draftReplay,retryProof){
      const user=archiveText(message,'user');
      const assistant=archiveText(response.error || response.message,'assistant');
      const review=response.workspaceReview;
@@ -192,6 +196,7 @@ export function chatHistory(env,request,sid,timing){
        if(ids.length && ids.length<=8 && ids.length===cards.length)draftReplay={...draftReplay,ids};
      }
      const turn={id:requestId||randomUUID(),user,assistant,...quotedFunds(response),...(draftReplay?{draftReplay}:{}),...(response.documentForm?.mode==='create'?{newDocumentForm:true}:{}),...(counterpartyTurn && promiseBinding?{counterpartyTurn:true}:{}),...(promiseBinding?{promiseBinding,...(response.payerDirectory?{payerDirectoryAvailable:true}:{})}:{}),...(guide?{reviewGuide:guide}:{}),...(pointer?{workspaceReview:pointer}:{}),...(reviewReminder?{reviewReminder}:{}),...(response.source==='system'?{source:'system'}:{}),...actionLogFields(response.actionLog),...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
+     if(retryProof && !draftReplay && response.source==='system')turn.retryProof=retryProof;
      return await save(id,turn)===1;
    }
  };

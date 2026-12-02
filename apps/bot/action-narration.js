@@ -37,6 +37,11 @@ export function containsModelInstructions(text){
  return paymentInstructions.some(pattern=>pattern.test(plain)) || privateInstruction.test(text) || containsContextObject(text) || /(?:тема|намерение) по классификатору|(?:классификатор(?:а|у|ом)?|классификация)\s+JeV|укажи(?:те)? лимиты перевода, которые удалось подтвердить/iu.test(text) || /\b(?:accountChoices|requestedRows|workspaceInstructions|pending_human_review|tool_calls)\b|(?:опиши|сформулируй)\s+(?:проверенный результат|следующий шаг по проверенным фактам)|(?:не используй|не показывай)\s+(?:технические термины|(?:API|служебные)[- ]имена)|ответь(?:те)?\s+пользователю\s+(?:по-русски|своими словами)/iu.test(text);
 }
 
+// Check payment clarifications only. Identifiers can be public fields on a receipt.
+export function exposesPaymentInternals(text){
+ return /(?<![\p{L}\p{N}_])(?:p\d+|payeeId|accountId|amountMinor)(?![\p{L}\p{N}_])|минорн[а-яё]*\s+единиц|\bminor\s+units?\b/iu.test(text);
+}
+
 // Expose only capabilities and public UI labels to the model. Tickets stay in the response to the browser.
 export const paymentFieldLabels={accountId:'счёт списания',payeeId:'получатель',amountMinor:'сумма',currency:'валюта'};
 export const draftActions=[decisionLabels.draft,decisionLabels.cancelAction];

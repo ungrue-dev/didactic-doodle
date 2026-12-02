@@ -158,4 +158,30 @@ test('protected chat creates one real SQLite draft while the gateway sees only e
     }
     assert.deepEqual((await activity('transactions')).transactions,transactions);
   });
+  await t.test('the live 93,50 clarification shows verified account names and the entered amount without internal units or payee codes',async()=>{
+    const {exposesPaymentInternals,containsModelInstructions}=await import('./action-narration.js');
+    const codes=Array.from({length:27},(_,i)=>'p'+i).join(', ');
+    assert.ok(exposesPaymentInternals('Доступные варианты: '+codes));
+    assert.ok(exposesPaymentInternals('Сумма — **93,50** (в минорных единицах).'));
+    assert.equal(containsModelInstructions('Код получателя в квитанции: p0.'),false);
+    interrupted=true;
+    const liveReply='Для перевода по указанной ссылке мне известна сумма — **93,50** (в минорных единицах). Однако для создания перевода не хватает трёх обязательных полей:\n\n'+
+      '1. **Получатель** — выберите, пожалуйста, из справочника. Доступные варианты:  \n'+codes+'.\n\n'+
+      '2. **Валюта** — укажите, в какой валюте нужно перевести сумму.\n\n'+
+      '3. **Счёт списания** — выберите один из доступных открытых счетов:  \nОсновной (BYN), Резервный (BYN), Валютный (USD).\n\n'+
+      'После того как вы укажете эти данные, перевод будет подготовлен. Договор, назначение и реквизиты заполнять не нужно.';
+    for(const answer of [liveReply,'Сумма — 9 350. Кому перевести, в какой валюте и с какого счёта?']){
+      clarification=answer;
+      const {chat}=await post({action:'newChat'}),start=outbound.length;
+      const result=await post({action:'chat',chatId:chat.id,requestId:randomUUID(),message:'Переведи 93,50'});
+      assert.deepEqual(result.actionLog,['terms_incomplete','payees_read']);
+      assert.equal(result.source,'bank');
+      assert.match(result.message,/Сумма — 93,50\./u);
+      for(const value of ['получателя','счёт списания','валюту','Основной (BYN)','Резервный (BYN)','Валютный (USD)'])assert.ok(result.message.includes(value),result.message);
+      assert.ok(result.payeeDirectory?.payees.some(row=>row.name===recipient));
+      assert.ok(!exposesPaymentInternals(result.message));assert.ok(!result.draft && !result.drafts);
+      assert.equal(outbound.slice(start).filter(packet=>packet.tool_choice==='none').length,1);
+    }
+    assert.deepEqual((await activity('transactions')).transactions,transactions);
+  });
 });

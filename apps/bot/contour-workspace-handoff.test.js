@@ -4,6 +4,7 @@ import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
 import {app} from './server.js';
 import {makeHandler} from './api/chat.js';
+import {makeActivity} from './api/activity.js';
 import {fixtures,handler} from '../fresh-synthetic-bank/core.mjs';
 import {sqliteStore} from '../fresh-synthetic-bank/sqlite-store.mjs';
 import {fixtureRedis} from '../../scripts/fixture-redis.mjs';
@@ -30,7 +31,8 @@ test('protected model prepares the actual estimate and a named plan for review, 
     sessions.set(key,next);return Response.json({result:1});
   });
   let expected,replies=0,tools=0,statusId,collectionMode,statusReply='valid',statusReads=0,cancelReply='valid';
-  let staleCollection,serveStale=false;
+  let staleCollection,serveStale=false,loseDraftReply=false;
+  const idempotencyKeys=[];
   const accountRounds=[],accountReads=[];
   const transport=async(target,init)=>{
     const url=new URL(target);
@@ -49,7 +51,12 @@ test('protected model prepares the actual estimate and a named plan for review, 
       if(expected==='status' && url.pathname.startsWith('/v1/drafts/')){
         assert.equal(url.pathname,'/v1/drafts/'+statusId);assert.equal(init.method,'GET');statusReads++;
       }
-      return ledger({url:url.href,method:init.method,headers:new Headers(init.headers),body:init.body?[Buffer.from(init.body)]:[]});
+      const response=await ledger({url:url.href,method:init.method,headers:new Headers(init.headers),body:init.body?[Buffer.from(init.body)]:[]});
+      if(url.pathname==='/v1/drafts' && init.method==='POST'){
+        idempotencyKeys.push(new Headers(init.headers).get('Idempotency-Key'));
+        if(loseDraftReply){await response.body?.cancel();return new Response(null,{status:503})}
+      }
+      return response;
     }
     assert.equal(url.origin,env.CONTOUR_MODEL_ORIGIN);
     const payload=JSON.parse(init.body);
@@ -58,6 +65,7 @@ test('protected model prepares the actual estimate and a named plan for review, 
     if(payload.tool_choice==='none'){
       replies++;
       const result=JSON.parse(payload.messages.findLast(m=>m.role==='tool')?.content || '{}');
+      if(expected==='propose' && loseDraftReply)return new Response(null,{status:503});
       if(expected==='propose')message={role:'assistant',content:'Черновик готов к проверке.'};
       else if(expected==='accounts')message={role:'assistant',content:'Что хотите сделать с этим счётом?'};
       else if(expected==='collect'){
@@ -104,7 +112,7 @@ test('protected model prepares the actual estimate and a named plan for review, 
     }
     return Response.json({choices:[{message}]});
   };
-  const server=app(makeHandler(env,transport));
+  const server=app(makeHandler(env,transport),makeActivity(env,transport));
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(()=>new Promise(done=>server.close(done)));
   const cookies=new Map();
@@ -200,6 +208,41 @@ test('protected model prepares the actual estimate and a named plan for review, 
   assert.equal(replay.draft,undefined);assert.deepEqual(replay.actionLog,['terms_clear_checked']);
   expected='propose';
   assert.equal((await say('основной',collectionChat)).draft.amountMinor,7900);
+  await t.test('a bank-backed retry repairs its service notice and restores the original review button',async()=>{
+    const chatId=(await request({action:'newChat'})).chat.id;
+    const body={action:'chat',requestId:randomUUID(),chatId,message:'Переведи 93,50 BYN с резервного получателю '+printer};
+    const archive=async()=>(await request({action:'openArchive',chatId,includeIndex:false})).messages;
+    const activity=async view=>{
+      const response=await client('http://127.0.0.1:'+server.address().port+'/api/activity?view='+view,{headers:{
+        'x-vercel-oidc-token':'fixture',cookie:[...cookies.values()].join('; ')}});
+      assert.equal(response.status,200);return response.json();
+    };
+    const ledgerBefore=(await activity('transactions')).transactions,accountsBefore=(await request({action:'getOverview'})).accounts;
+    const start=idempotencyKeys.length;
+    loseDraftReply=true;
+    const lost=await request(body);
+    assert.equal(lost.source,'system');assert.equal((await archive()).at(-1).role,'notice');
+    const pendingForChat=async()=>(await activity('pending')).pending.filter(row=>row.chatId===chatId);
+    const [created]=await pendingForChat();assert.ok(created);
+    loseDraftReply=false;
+    const original=cookies.get('vsession');cookies.delete('vsession');
+    const outsideSession=await request(body,409);assert.equal(outsideSession.code,'request_changed');
+    cookies.set('vsession',original);assert.equal(idempotencyKeys.length,start+1);
+    const repaired=await request(body);
+    assert.equal(repaired.draft.id,created.id);assert.ok(repaired.ticket);
+    const rows=await archive();
+    assert.equal(rows.length,2);assert.equal(rows[1].role,'assistant');assert.equal(rows[1].text,repaired.message);
+    assert.ok(rows[1].actionLog.includes('draft_created'));
+    assert.deepEqual((await pendingForChat()).map(row=>row.id),[created.id]);
+    const detail=await activity('draft&id='+created.id);
+    assert.equal(detail.draft.amountMinor,9350);assert.equal(detail.draft.accountId,'reserve');assert.ok(detail.ticket);
+    const same=await request(body);assert.equal(same.draft.id,created.id);
+    assert.deepEqual(same.actionLog,['status_read','awaiting_confirmation']);
+    assert.deepEqual(await archive(),rows);
+    assert.equal(idempotencyKeys.length,start+2);assert.equal(idempotencyKeys[start],idempotencyKeys[start+1]);
+    assert.deepEqual((await activity('transactions')).transactions,ledgerBefore);
+    assert.deepEqual((await request({action:'getOverview'})).accounts,accountsBefore);
+  });
 });
 
 const optionsInclude=(payload,string)=>JSON.stringify(payload).includes(string);

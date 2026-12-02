@@ -16,7 +16,7 @@ import {chartDateReply,isDestinationChoiceReply,refersToReadDocument,requiresDoc
 import {isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
 import {isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
 import {asksForBankDefinition,contourRecordRequest,requiredRecordFacts,documentEvidenceReply,appendDocumentEvidence,emptyRecordReply,describesEmptyRecords} from '../contour-record-reads.js';
-import {containsModelInstructions,actionFacts,canonicalCardLabels,draftActions,promiseActions,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
+import {containsModelInstructions,exposesPaymentInternals,actionFacts,canonicalCardLabels,draftActions,promiseActions,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
 import {batchCount,numberedAmountReply,numberedPaymentPlan,commonBatchReply,explicitBatchRequest,batchRows,completeRowQuotes,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
@@ -510,9 +510,15 @@ export function makeHandler(config=process.env, request=fetch){
      requestProof=createHmac('sha256',env.SESSION_SECRET).update(JSON.stringify([body.chatId,requestId,body.message,
        body.selection?.listId??null,body.selection?.id??null,body.payerQuestionId??null])).digest('hex');
      record=response=>history.append(body.chatId,requestId,body.message,response,(response.draft||response.drafts)?null:transferUpdate,refUpdate,reviewReminder,lastReviewGuide,promiseBinding,counterpartyTurn,
-       reviewedKeys.length?{binding:originalBinding,requestProof,keys:reviewedKeys}:undefined);
+       reviewedKeys.length?{binding:originalBinding,requestProof,keys:reviewedKeys}:undefined,
+       isContour(env) && originalBinding && response.source==='system' && (body.selection || lastPaymentQuestion ||
+         paymentOrder.test(body.message.trim()) || actions.events.some(event=>/^(?:terms|draft)_/u.test(event)))
+         ?{binding:originalBinding,requestProof}:undefined);
      if(typeof accepted!=='string')throw new MemoryUnavailable();
      const window=await history.conversation(body.chatId,requestId,body.message,accepted);
+     if(window.retryProof && (window.retryProof.binding!==currentBinding || window.retryProof.requestProof!==requestProof)){
+       record=undefined;return send(409,{code:'request_changed',error:'Повторите исходный запрос в той же банковской сессии.'});
+     }
      replay=window.replay;lastDraftProof=window.lastDraftProof;staleCollectionClear=window.retryOrEarlierTurn;
      collectionStopped=window.collectionStopped;
      if(replay){
@@ -1495,6 +1501,7 @@ export function makeHandler(config=process.env, request=fetch){
    }
    if(facts)instructions.push(rules,{data:facts});
    if(paymentIssue || rejectedPaymentNarration)instructions.push(issueRules,{data:paymentIssue || rejectedPaymentNarration});
+   if(protectedModel && collecting && paymentIssue?.missingFields?.length)instructions.push('Показывай получателей по банковским названиям. Сумму в тексте называй в денежных единицах, разделив amountMinor на 100.');
    if(rejectedPaymentNarration)instructions.push('Дай клиенту краткий итог по этим фактам. Если остались незаполненные поля, задай вопрос только о них. Не комментируй предыдущие формулировки.');
    if(verifiedDraftState)instructions.push('Вопрос только о статусе конкретного черновика. Ответь одним коротким предложением по-русски по полю status последнего банковского результата. Не добавляй суммы, реквизиты или действия.');
    const grounded=instructions.length?requestMessages.map((m,i)=>i===0?systemPrompt(m,...instructions):m):requestMessages;
@@ -1716,6 +1723,18 @@ export function makeHandler(config=process.env, request=fetch){
      return sendPaymentResult({source:'bank',message:paymentIssue.next});
    }
    const draftFacts=paymentIssue || paymentReport || (cards.length?draftIssue(cards.map(c=>({status:c.draft.status})),cards.length):null);
+   if(protectedModel && collecting && paymentIssue?.missingFields?.length && active && m.content &&
+      (exposesPaymentInternals(m.content) || Number.isSafeInteger(active.amountMinor) && !matchesDraftAmounts(m.content,[{draft:active}]))){
+     const facts=[];
+     if(Number.isSafeInteger(active.amountMinor) && active.amountMinor>0){
+       const amount=(active.amountMinor/100).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+       facts.push('Сумма — '+amount+(active.currency?' '+active.currency:'')+'.');
+     }
+     if(checkedRecipient)facts.push('Получатель — '+checkedRecipient.name+'.');
+     facts.push(paymentIssue.next);
+     if(accountChoices?.length)facts.push('Доступные счета — '+accountChoices.join(', ')+'.');
+     return sendPaymentResult({source:'bank',message:facts.join(' ')});
+   }
    if(draftFacts && m.content && ungroundedPaymentError(m.content,draftFacts)){
      if(allCardsReady())return sendVerifiedCards();
      if(rejectedPaymentNarration || round>=4){
