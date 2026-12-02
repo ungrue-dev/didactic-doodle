@@ -66,6 +66,40 @@ test('preserves provider rate-limit status and backoff without sending another r
   assert.equal(calls,1);
 });
 
+test('an abbreviated reference can be corrected once before a tool call or narration reaches the consumer',async()=>{
+  const tests=[{truncateTwice:false,toolCall:false},{truncateTwice:true,toolCall:false},{truncateTwice:false,toolCall:true}];
+  for(const {truncateTwice,toolCall} of tests){
+    const privateValue=toolCall?'private-draft-id':'ВнутренняяОрганизация';
+    const messages=[{role:'system',content:JSON.stringify({selectedPayee:{id:privateValue}})}];
+    const payloads=[];
+    const complete=previewCompletion(env,async(url,options)=>{
+      assert.equal(url.origin,env.CONTOUR_MODEL_ORIGIN);
+      assert.ok(!options.body.includes(privateValue));
+      const payload=JSON.parse(options.body);
+      const facts=JSON.parse(payload.messages.at(-1).content);
+      payloads.push(payload);
+      const masked=facts.selectedPayee.id;
+      const reference=payloads.length===1 || truncateTwice?'[REF…_5]':masked;
+      const message=toolCall?{role:'assistant',tool_calls:[{type:'function',id:'status-call',function:{
+        name:'status',arguments:JSON.stringify({draftId:reference})
+      }}]}:{role:'assistant',content:'Плательщик '+reference};
+      return Response.json({choices:[{message}]});
+    });
+    const invocation=complete({messages,...(toolCall?{tools:[{type:'function',function:{name:'status',parameters:{
+      type:'object',properties:{draftId:{type:'string'}},required:['draftId']
+    }}}],tool_choice:{type:'function',function:{name:'status'}}}:{tool_choice:'none'})});
+    if(truncateTwice)await assert.rejects(invocation,{code:'contour_model_reply_invalid'});
+    else{
+      const reply=(await (await invocation).json()).choices[0].message;
+      if(toolCall)assert.deepEqual(JSON.parse(reply.tool_calls[0].function.arguments),{draftId:privateValue});
+      else assert.equal(reply.content,'Плательщик '+privateValue);
+    }
+    assert.equal(payloads.length,2);
+    assert.deepEqual(payloads[1].messages.slice(1),payloads[0].messages);
+    assert.deepEqual(payloads[1].tools,payloads[0].tools);
+  }
+});
+
 test('rejects invalid environment, credentials, or origin before network access', () => {
   let calls = 0;
   for (const change of [{VERCEL_ENV: 'production'}, {VERCEL_ENV: 'development'}, {CONTOUR_MODEL_ID: ''},
@@ -201,6 +235,7 @@ test('preview chat runs an account tool and sends masked evidence only to the co
   assert.equal(reply.status, 200, JSON.stringify(data));
   assert.match(reply.headers.get('server-timing'),isPrivate?/jev;[^,]*desc="skipped"/u:/jev;[^,]*desc="ok intent=accounts"/u);
   assert.equal(data.source,'model');
+  assert.match(reply.headers.get('server-timing'),/model_tools;desc="accounts"/u);
   assert.ok(data.actionLog?.includes('accounts_read'));
   assert.ok(calls.includes(config.CONTOUR_BANK_URL+'/v1/accounts'));
   const modelCalls = () => calls.filter(url => url.endsWith('/chat/completions')).length;

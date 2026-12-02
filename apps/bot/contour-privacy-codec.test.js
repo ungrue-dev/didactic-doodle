@@ -57,12 +57,17 @@ test('restores only references minted for this request and discards unusable cal
   const id=codec.encodeField('id','draft-local');
   const foreign=other.encodeField('id','draft-local');
   assert.notEqual(id,foreign);
+  assert.match(id,/^\[R_[0-9A-V]{12}\]$/u);
   for(const bad of [foreign,'draft-local','[REF_000000000000000000000000_1]',false])assert.throws(()=>decodeCall(codec,'status',{draftId:bad}));
   assert.deepEqual(decodeCall(codec,'status',{draftId:id}),{draftId:'draft-local'});
   assert.throws(()=>decodeCall(codec,'status',{}));
   assert.throws(()=>decodeCall(codec,'transactions',{surprise:'x'}));
   assert.throws(()=>decodeCall(codec,'confirm',{}));
   assert.throws(()=>codec.decodeCompletion(response({content:'[REF_bad]'})));
+  for(const broken of ['[REF…_5]','[REF..._5]','REF…_5',id.replace('_','…'),id.slice(0,-3),id.slice(1)]){
+    assert.throws(()=>codec.decodeCompletion(response({content:'Перевод для '+broken})),{code:'contour_model_reply_invalid'});
+    assert.throws(()=>decodeCall(codec,'status',{draftId:broken}));
+  }
   const literal='[REF_000000000000000000000000_1]';
   const encoded=codec.encodeField('name',literal);
   assert.equal(codec.decodeCompletion(response({content:encoded})).choices[0].message.content,literal);
@@ -84,4 +89,19 @@ test('the currency in a denominated sum is still available when an account ID us
   assert.equal(messages[0].content,'переведи 500 USD');
   assert.equal(messages[1].content,'выбираю '+account);
   assert.deepEqual(codec.encodeField('receivedToday',{USD:12345,BYN:67890,unknown:987654321}),{USD:12345,BYN:67890});
+});
+
+test('a verified Russian promise date is identical in the user message, bank terms and decoded registerPromise arguments',()=>{
+  const codec=createContourPrivacy();
+  const props={payer:'ООО „Лён“',date:'12 декабря',amountMinor:10000,currency:'BYN'};
+  const [user,bank]=codec.encodeMessages([{role:'user',content:'Мне должны выплатить 100 бун 12 декабря'},
+    {role:'system',content:JSON.stringify({promiseCollection:{terms:props}})}]);
+  const prepared=JSON.parse(bank.content).promiseCollection.terms;
+  assert.ok(user.content.includes(props.date));
+  assert.equal(prepared.date,props.date);
+  assert.deepEqual(decodeCall(codec,'registerPromise',prepared),props);
+  for(const value of ['завтра','через две недели','29 февраля','01.12.2026','12 декабря 2026 года'])assert.equal(codec.encodeField('date',value),value);
+  for(const value of ['31 ноября','29 февраля 2025 года','3 декабря 99999999','１２ декабря','12 декабря клиента','12 декабря​',' 12 декабря']){
+    assert.notEqual(codec.encodeField('date',value),value);
+  }
 });

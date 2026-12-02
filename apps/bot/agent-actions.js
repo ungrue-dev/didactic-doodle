@@ -18,13 +18,47 @@ const validRows = {
   transactions: row => typeof row?.id === 'string' && Number.isSafeInteger(row.amountMinor)
 };
 
+// Recognize the whole single-record question before binding its filters. A
+// different account, date or other qualifier must not be silently discarded.
+const singleNamed=/^(?:пожалуйста[, ]+)?(?:найди(?:те)?|покажи(?:те)?|посмотри(?:те)?)\s+(?:мне\s+)?(последнюю|первую)\s+(?:(входящую|исходящую)\s+)?(?:операцию|транзакцию)\s+(?:по контрагенту|с контрагентом|по получателю|по отправителю)\s+(.+?)(?:\s+с\s+(\d{4}-\d{2}-\d{2})\s+по\s+(\d{4}-\d{2}-\d{2}))?[.!?]?(?:\s+(?:назови(?:те)?|укажи(?:те)?) (?:сумму и дату|дату и сумму)[.!?]?)?$/iu;
+function exactParty(raw){
+  // Spaces and punctuation are legal inside the quoted trading name. Extra
+  // conditions following its closing quote make this a general search instead.
+  const quoted=/^(?:[\p{L}\p{N}-]+\s+){0,5}[«„“"][^»“”"\r\n]{1,100}[»“”"]$/u.test(raw);
+  const plain=/^[\p{L}\p{N}-]+(?:\s+[\p{L}\p{N}-]+){0,5}$/u.test(raw) &&
+    !/(?:^|\s)(?:за|на|со?|от|по|до|из|для|в|и|а|но|у|потом|сегодня|вчера|рублей|byn|usd)(?:\s|$)/iu.test(raw);
+  return raw.length<=100 && (quoted || plain);
+}
+export function exactNamedStatement(message){
+  const match=singleNamed.exec(message.trim());
+  if(!match || !exactParty(match[3]))return;
+  const [,ordinal,direction,payeeName,from,to]=match;
+  return {payeeName,order:ordinal.toLowerCase()==='первую'?'oldest':'newest',
+    ...(direction && {direction:direction.toLowerCase()==='входящую'?'incoming':'outgoing'}),
+    ...(from && {from,to})};
+}
+const bankDay = new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Minsk'});
+export function singleStatementRow(rows,order){
+  if(!rows.length)return;
+  const chronological=(a,b)=>a.at.localeCompare(b.at) || a.id.localeCompare(b.id);
+  const row=rows.reduce((chosen,candidate)=>{
+    const comparison=chronological(candidate,chosen);
+    return (order==='oldest'?comparison<0:comparison>0)?candidate:chosen;
+  });
+  return {...row,date:bankDay.format(new Date(row.at)),amount:(row.amountMinor/100).toFixed(2)+' '+row.currency};
+}
+
 // Preserve literal search terms when the user supplies a name or calendar boundary.
 export function statementSearch(message){
+  const exact=exactNamedStatement(message);
+  if(exact)return exact;
   if(!/^(?:пожалуйста[, ]+)?(?:найди(?:те)?|поищи(?:те)?|покажи(?:те)?|посмотри(?:те)?|какие|были ли|есть ли|проверь(?:те)?)\s+(?:мне\s+)?(?:все\s+)?(?:банковские\s+)?(?:операции|выписку|транзакции)(?![а-яё])/iu.test(message.trim()))return;
   const filters={};
   const named=/(?:контрагент[а-яё]*|получател[а-яё]*|отправител[а-яё]*|(?:^|\s)(?:с|по))\s+(?:ООО\s+|ИП\s+)?[«„“"]([^»“”"]{1,100})[»“”"]/iu.exec(message);
   const plainName=/(?:контрагент(?:ом|а|у)?|получател(?:ем|я|ю)|отправител(?:ем|я|ю))\s+([^«„“".!?]{1,100}?)(?=\s+(?:за|с|от|по|до|в период|на сч[её]те)\s+|[.!?]?$)/iu.exec(message.trim());
-  if(named || plainName)filters.payeeName=(named||plainName)[1].trim();
+  const tradingName=/(?:контрагент(?:ом|а|у)?|получател(?:ем|я|ю)|отправител(?:ем|я|ю))\s+((?:[\p{L}\p{N}-]+\s+){1,5}[«„“"][^»“”"\r\n]{1,100}[»“”"])/iu.exec(message);
+  const party=named?.[1] ?? tradingName?.[1] ?? plainName?.[1];
+  if(party && party.trim().length<=100)filters.payeeName=party.trim();
   const datePattern=/(?:^|\s)(с|от|по|до|за|на)\s+(\d{4}-\d{2}-\d{2})(?![\d-])/giu;
   for(const [,key,date] of message.matchAll(datePattern)){
     if(/^(?:с|от|за|на)$/iu.test(key))filters.from=date;

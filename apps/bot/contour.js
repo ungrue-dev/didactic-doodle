@@ -1,6 +1,8 @@
 import {exactHttpsOrigins} from './embed-policy.js';
 import {redisCredentials} from './redis-config.js';
 
+const previewNamespace = 'vadarod-contour-preview';
+
 export function isContour(env) {
   return env.VERCEL_GIT_COMMIT_REF === 'preview/protected-contour' || env.CONTOUR_ENABLED === 'true';
 }
@@ -52,6 +54,9 @@ export function contourEnv(env) {
     throw new Error('Dedicated contour Preview resources are required');
   }
   const model = contourModelCredentials(env);
+  // Keep the existing Preview session prefix unless the ordinary application
+  // already uses that exact prefix on a shared database.
+  const namespace = env.REDIS_NAMESPACE === previewNamespace ? previewNamespace+'-isolated' : previewNamespace;
 
   return {
     VERCEL: '1', VERCEL_ENV: 'preview', CONTOUR_ENABLED: 'true',
@@ -59,8 +64,7 @@ export function contourEnv(env) {
     APP_ORIGIN: app, APP_ORIGIN_ALIASES: deploymentOrigins.join(' '),
     EMBED_PARENT_ORIGINS: exactHttpsOrigins(env.CONTOUR_EMBED_PARENT_ORIGINS).join(' '),
     BANK_URL: bank, BANK_SERVICE_KEY: service, BANK_APPROVAL_KEY: approval, SESSION_SECRET: signing,
-    SESSION_REDIS_URL: redis, SESSION_REDIS_TOKEN: token,
-    REDIS_NAMESPACE: env.REDIS_NAMESPACE === 'vadarod-contour-preview' ? 'vadarod-contour-preview-isolated' : 'vadarod-contour-preview',
+    SESSION_REDIS_URL: redis, SESSION_REDIS_TOKEN: token, REDIS_NAMESPACE: namespace,
     ...model,
   };
 }

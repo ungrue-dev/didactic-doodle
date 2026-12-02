@@ -1,6 +1,6 @@
 import {Agent} from 'undici';
 import {boundedJson} from './guards.js';
-import {createContourPrivacy} from './contour-privacy.js';
+import {createContourPrivacy, IncompleteContourReference, InvalidContourReply} from './contour-privacy.js';
 import {encodeContourTools} from './contour-privacy-tools.js';
 import {contourModelCredentials} from './contour.js';
 import {requestCompletion} from './model-transport.js';
@@ -43,18 +43,33 @@ export function previewCompletion(env, request) {
     // have the same aliases. This mapping is local to this one model response.
     const safeTools = encodeContourTools(tools,tool_choice,privacy);
     const safeMessages = privacy.encodeMessages(messages);
-    const response = await send({messages:safeMessages, ...safeTools}, signal);
-    if (!response.ok) return response;
-    const completion = await boundedJson(response,64000);
-    signal?.throwIfAborted();
     const forced = safeTools.tool_choice?.function?.name;
-    const allowed = safeTools.tool_choice === 'none' ? [] : forced ? [forced] : (safeTools.tools ?? []).map(tool => tool.function.name);
-    const restored = privacy.decodeCompletion(completion,new Set(allowed));
-    // Restoring identifiers changes both the bytes and their length. A gateway's
-    // compressed representation headers do not describe the JSON returned here.
-    const headers = new Headers(response.headers);
-    for (const name of ['content-length','content-encoding','content-range','etag','digest','content-digest','repr-digest','content-md5']) headers.delete(name);
-    headers.set('Content-Type','application/json; charset=utf-8');
-    return Response.json(restored,{status:response.status,statusText:response.statusText,headers});
+    const allowed = new Set(safeTools.tool_choice === 'none' ? [] : forced ? [forced] : (safeTools.tools ?? []).map(tool => tool.function.name));
+    async function fetchDecoded(messagesToSend) {
+      const response = await send({messages:messagesToSend, ...safeTools}, signal);
+      if (!response.ok) return response;
+      let restored;
+      try {
+        const completion = await boundedJson(response,64000);
+        signal?.throwIfAborted();
+        restored = privacy.decodeCompletion(completion,allowed);
+      } catch (error) {
+        if (signal?.aborted || error instanceof TypeError || error instanceof InvalidContourReply) throw error;
+        throw new InvalidContourReply();
+      }
+      // Restoring identifiers changes both the bytes and their length.
+      const headers = new Headers(response.headers);
+      for (const name of ['content-length','content-encoding','content-range','etag','digest','content-digest','repr-digest','content-md5']) headers.delete(name);
+      headers.set('Content-Type','application/json; charset=utf-8');
+      return Response.json(restored,{status:response.status,statusText:response.statusText,headers});
+    }
+    try {
+      return await fetchDecoded(safeMessages);
+    } catch (error) {
+      if (!(error instanceof IncompleteContourReference)) throw error;
+      // No tool has executed. Ask once using only the already-encoded round.
+      const instruction = {role:'system',content:'В предыдущем ответе ссылки были сокращены. Скопируй все нужные ссылки из данных целиком, включая скобки. Сохрани названия и остальные проверенные реквизиты.'};
+      return fetchDecoded([instruction, ...safeMessages]);
+    }
   };
 }

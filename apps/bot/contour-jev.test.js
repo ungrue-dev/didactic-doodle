@@ -54,3 +54,32 @@ test('private, incomplete, disabled and incorrectly marked configurations cannot
   ];
   for(const [env,key] of cases)assert.deepEqual(await classifyIntent({env,key,request:never,message:official}),{status:'skipped',intent:'other'});
 });
+
+test('the classifier can distinguish a requested outgoing payment from money expected from someone else',async()=>{
+  const states=[];
+  const env=contourEnv(config);
+  const request=async(_url,options)=>{
+    states.push(JSON.parse(options.body).state.message);
+    // A cue must not decide the intent for JeV.
+    return Response.json({answers:{intent:{type:'choice',choice:'other'}}});
+  };
+  for(const message of [
+    'Нужно оплатить контрагенту ООО «Лён» 120 с основного в белорусских рублях',
+    'Переведи 120 BYN получателю ООО «Лён»',
+    'Мне обещали заплатить 120 BYN',
+    'Мне заплатят 120 BYN',
+    'Не надо оплатить контрагенту ООО «Лён»',
+  ]){
+    const result=await classifyIntent({env,key:secret,request,message});
+    assert.deepEqual(result,{status:'ok',intent:'other'});
+  }
+  assert.match(states[0],/необходимости исходящего платежа/u);
+  assert.match(states[1],/поручением перевести деньги/u);
+  for(const incoming of states.slice(2,4)){
+    assert.match(incoming,/план-поступление от клиента/u);
+    assert.doesNotMatch(incoming,/исходящего платежа|поручением перевести|перевод или оплату/u);
+  }
+  assert.match(states[4],/отрицание/u);
+  assert.doesNotMatch(states[4],/необходимости исходящего платежа/u);
+  for(const state of states)assert.doesNotMatch(state,/Лён|120|BYN|контрагенту/iu);
+});

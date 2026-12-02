@@ -2,7 +2,8 @@ import {tools as bankTools} from './bank-tool-contracts.js';
 
 const catalog = new Map(bankTools.map(tool => [tool.function.name, tool]));
 const referenceFields = new Set(['id','accountId','payeeId','draftId','transactionId']);
-const dynamicEnums = new Set(['id','accountId','payeeId','transactionId','amountMinor']);
+const dynamicEnums = new Set(['id','accountId','payeeId','transactionId','amountMinor','payer','date']);
+const accountRoles = {main:'основной',reserve:'резервный',usd:'валютный',archive:'архивный'};
 
 function invalid() {
   throw new Error('Invalid private model tool schema');
@@ -41,8 +42,13 @@ function projectSchema(base, incoming, privacy, field) {
           if (!Number.isSafeInteger(value) || value < base.minimum || value > base.maximum) invalid();
         } else if (typeof value !== 'string' || !value || value.length > 160) invalid();
       }
-      return referenceFields.has(field) || field === 'amountMinor' ? privacy.encodeField(field,value) : value;
+      return referenceFields.has(field) || dynamicEnums.has(field) ? privacy.encodeField(field,value) : value;
     });
+  }
+  if (field === 'accountId') {
+    const known = (values ?? Object.keys(accountRoles)).filter(id => Object.hasOwn(accountRoles,id));
+    const roles = known.map(id => accountRoles[id]+' — '+privacy.encodeField(field,id));
+    if (roles.length) schema.description = [schema.description,'Обозначения типов счетов: '+roles.join(', ')+'. Используй точную ссылку для указанного типа.'].filter(Boolean).join(' ');
   }
   return schema;
 }

@@ -1,5 +1,6 @@
 import {randomBytes} from 'node:crypto';
 import {encodeContourText} from './contour-privacy-text.js';
+import {isPromiseDateText} from './promise-evidence.js';
 import {readSystemParts} from './contour-prompt-parts.js';
 import {tools as catalog} from './bank-tool-contracts.js';
 
@@ -53,6 +54,12 @@ for(const {function:spec} of catalog){
 const expectedTools=new Set(Object.keys(toolInputs));
 const clarification='Используй доступные банковские инструменты. Возвращай непрозрачные ссылки на предоставленные значения без изменений. Действия с деньгами подтверждает пользователь.';
 const fault=()=>{throw Error('Unusable protected model message')};
+export class InvalidContourReply extends Error {
+  constructor(){super('Invalid protected model response');this.code='contour_model_reply_invalid'}
+}
+export class IncompleteContourReference extends InvalidContourReply {}
+const exactReference=/\[R_[0-9A-V]{12}\]/gu;
+const referenceFragment=/(?:\[\s*R(?:EF)?(?=\s*[_….*:\]\-])|\bR(?:EF)?\s*(?:_|…|\.{2,}))/iu;
 const plain=v=>v!==null && typeof v==='object' && !Array.isArray(v) && [Object.prototype,null].includes(Object.getPrototypeOf(v));
 function isoDate(value){
   if(typeof value!=='string' || !/^\d{4}-\d{2}-\d{2}$/u.test(value))return false;
@@ -63,7 +70,7 @@ function safeScalar(key,value){
   if(value===null || typeof value==='boolean')return true;
   if(money.has(key))return Number.isSafeInteger(value) && Math.abs(value)<=1_000_000_000_000;
   if(counters.has(key))return Number.isSafeInteger(value) && value>=0 && value<=10000;
-  if(dates.has(key))return isoDate(value) || ['today','tomorrow','monthEnd'].includes(value);
+  if(dates.has(key))return isoDate(value) || ['today','tomorrow','monthEnd'].includes(value) || key==='date' && isPromiseDateText(value);
   if(key==='currencies')return fixedEnums.currency.has(value);
   if(fixedEnums[key] instanceof Set)return fixedEnums[key].has(value);
   if(['required','requiredTool','requestedTool'].includes(key))return expectedTools.has(value);
@@ -127,7 +134,6 @@ function identityIndex(){
 // One map per provider request. The same value in a tool enum, a bank row,
 // history and the next user message must receive the same reference.
 export function createContourPrivacy(){
-  const salt=randomBytes(12).toString('hex');
   const outbound=new Map(),inbound=new Map(),historyIds=new Map();
   const index=identityIndex();
   function alias(value,field){
@@ -136,7 +142,12 @@ export function createContourPrivacy(){
     let token=outbound.get(key);
     if(!token){
       if(outbound.size>=12000)fault();
-      token='[REF_'+salt+'_'+(outbound.size+1)+']';
+      // A short independent reference is easier for a model to copy exactly.
+      // The reverse index is private to this round, including collision checks.
+      do{
+        const value=randomBytes(8).readBigUInt64BE() & 0x0fffffffffffffffn;
+        token='[R_'+value.toString(32).toUpperCase().padStart(12,'0')+']';
+      }while(inbound.has(token));
       outbound.set(key,token);
       inbound.set(token,{value,fields:new Set()});
     }
@@ -215,11 +226,10 @@ export function createContourPrivacy(){
   }
   function restoredText(value){
     if(typeof value!=='string')fault();
-    const template=/\[REF_[0-9a-f]{24}_\d+\]/gu;
     // Validate the wire text before inserting originals: even a customer whose
     // literal name resembles a reference may be restored without a second pass.
-    if(/\[REF_/iu.test(value.replace(template,'')))fault();
-    return value.replace(template,token=>{
+    if(referenceFragment.test(value.replace(exactReference,'')))throw new IncompleteContourReference();
+    return value.replace(exactReference,token=>{
       if(!inbound.has(token))fault();
       return String(inbound.get(token).value);
     });
@@ -232,6 +242,7 @@ export function createContourPrivacy(){
     if(safeScalar(key,value))return value;
     if(typeof value!=='string')fault();
     const entry=inbound.get(value);
+    if(!entry && referenceFragment.test(value) && !/^\[R_[0-9A-V]{12}\]$/u.test(value))throw new IncompleteContourReference();
     if(identifier.has(key)){
       if(!entry || typeof entry.value!=='string' || ![...entry.fields].some(field=>identifier.has(field) || key==='id' && ['name','title','number','text','literal'].includes(field)))fault();
       return entry.value;

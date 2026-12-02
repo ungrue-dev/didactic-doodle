@@ -1,4 +1,4 @@
-import {id,proposal,specs,tools} from '../bank-tool-contracts.js';
+import {id,proposal,specs,tools,withVerifiedToolFields} from '../bank-tool-contracts.js';
 import {systemPrompt} from '../contour-prompt-parts.js';
 import {emptyTransactions,unavailableBank,validStatementPeriod} from '../public/transaction-search.js';
 import {retryBankRead} from '../bank-read.js';
@@ -14,6 +14,7 @@ import {isDocumentSelector,requestedDocumentNumbers} from '../document-selectors
 import {chartDateReply,isDestinationChoiceReply,refersToReadDocument,requiresDocumentContext,documentReferenceTool} from '../review-destinations.js';
 import {isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
 import {isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
+import {contourRecordRequest,requiredRecordFacts} from '../contour-record-reads.js';
 import {containsModelInstructions,actionFacts,canonicalCardLabels,draftActions,promiseActions,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
 import {batchCount,numberedAmountReply,numberedPaymentPlan,commonBatchReply,explicitBatchRequest,batchRows,completeRowQuotes,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
@@ -26,7 +27,7 @@ import {requestsPayerDirectory,promiseDateChange,correctedPromiseDate,verifyProm
 import {claimPromiseVersion,pendingPromiseVersion,promiseDecisionKey} from '../promise-card-versions.js';
 import {collectionPrompt,clarificationQuestion,inaccurateClarification,claimsPromiseSaved,claimsPromiseCard} from '../promise-collection.js';
 import {promiseAction,promiseRequest,promiseEvidence,promiseRead} from '../promised-incoming.js';
-import {agentActions,readTool,statementSearch} from '../agent-actions.js';
+import {agentActions,readTool,statementSearch,exactNamedStatement,singleStatementRow} from '../agent-actions.js';
 import {displayPlanTerms} from '../plan-terminology.js';
 import {archiveText} from '../conversation-text.js';
 import {actionLogFields} from '../public/action-log.js';
@@ -1138,8 +1139,13 @@ export function makeHandler(config=process.env, request=fetch){
    choiceReply || resumesPayment || acceptsPayee || namesCandidate || asksAmountAndPayee ||
    (writtenFields && !writtenTerms) || (active && fragment) || standaloneName && !standaloneName.suffix && categoryForms[words(body.message)]
  );
- const requestedStatement=!collecting && !needsBatch && !collection && !repeating && !reviewRoute && statementSearch(body.message);
- let expectedTool=reviewRoute?.name || (requestedStatement?'transactions':undefined) || (needsBatch && !batchOverLimit?'proposeBatch':writtenTerms || selectedReady?'propose':collecting?'collect':undefined);
+ const statementAllowed=!collecting && !needsBatch && !collection && !repeating && !reviewRoute;
+ const specificStatement=statementAllowed && protectedModel && exactNamedStatement(body.message);
+ const requestedStatement=statementAllowed && (specificStatement || statementSearch(body.message));
+ const recordRequest=protectedModel && !reviewRoute && !collecting && !needsBatch && !collection && !repeating &&
+   !body.selection && !newDocument && !counterparty && !writtenTerms && !selectedReady && !declinedRepeat && contourRecordRequest(body.message);
+ let requiredReadFacts=[],readNarrationRetried=false;
+ let expectedTool=reviewRoute?.name || recordRequest?.name || (requestedStatement?'transactions':undefined) || (needsBatch && !batchOverLimit?'proposeBatch':writtenTerms || selectedReady?'propose':collecting?'collect':undefined);
  // A free-form search can span several accounts or periods. Wait for the
  // model to finish its reads before reporting that all of them were empty.
  const onlyEmptyStatement=()=>!collecting && !needsBatch && !decision && !cards.length && !repeating &&
@@ -1412,6 +1418,12 @@ export function makeHandler(config=process.env, request=fetch){
    const availableTools=(repeating && requestedTool===repeatStep || readyToPropose && requestedTool==='propose')?
      [boundPaymentTool(tools.find(t=>t.function.name===requestedTool),selected,active)]:
      (collecting && requestedTool==='collect' || numberedPlan && requestedTool==='proposeBatch')?tools.filter(t=>t.function.name===requestedTool):
+     specificStatement && requestedTool==='transactions'?[recordReadTool(tools.find(t=>t.function.name===requestedTool),{args:{}})]:
+     recordRequest && requestedTool===recordRequest.name?[withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),recordRequest.args)]:
+     protectedModel && requestedTool==='registerPromise' && collection?.complete?
+       [withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),collection.terms)]:
+     protectedModel && requestedTool==='reviewDestination' && ['cashflow','incoming'].includes(reviewRoute?.kind)?
+       [withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),{kind:reviewRoute.kind})]:
      referringToDocument && requestedTool==='reviewDestination'?[documentReferenceTool(readReference?.lastReadId)]:
      reviewRoute && requestedTool===reviewRoute.name?tools.filter(t=>t.function.name===requestedTool):tools;
    finishModel=timing.begin('model');
@@ -1435,6 +1447,7 @@ export function makeHandler(config=process.env, request=fetch){
    finishModel(r?.usage);
    const choice=r?.choices?.[0];
    m=choice?.message;
+   if(protectedModel)timing.recordModelReply(m?.tool_calls);
    // Some reasoning completions finish the required tool round without a visible message.
    // The server can still check an explicit payment fragment against bank records.
    const bankBoundRound=(collecting && expectedTool==='collect') || (readyToPropose && expectedTool==='propose') || (numberedPlan && expectedTool==='proposeBatch');
@@ -1449,6 +1462,7 @@ export function makeHandler(config=process.env, request=fetch){
    else check(m && (typeof m.content==='string'||m.tool_calls?.length||emptyToolRound) && validCalls);
  }catch(error){
    finishModel?.();
+   if(error?.code==='contour_model_reply_invalid')category='malformed';
    if(error?.name==='TimeoutError'){
      category='timeout';
      const now=performance.now();
@@ -1559,6 +1573,12 @@ export function makeHandler(config=process.env, request=fetch){
    return sendCounterpartyResult(narrative);
  }
  if(!m.tool_calls?.length){
+   if(requiredReadFacts.length && !requiredReadFacts.every(fact=>(m.content||'').toLocaleLowerCase('ru').includes(fact.toLocaleLowerCase('ru')))){
+     if(readNarrationRetried || round>=4)return providerFailure('model_malformed',completionErrors.malformed);
+     readNarrationRetried=true;
+     messages.push(systemPrompt('В ответе пропущены запрошенные данные. Используй точные названия из списка документов или точный номер из прочитанного документа. Скопируй соответствующие значения из результата инструмента.'));
+     continue;
+   }
    if(onlyEmptyStatement() && (jev.intent==='transactions' || /(?:выписк|операци|транзакци)/iu.test(body.message))){
      return send(200,{source:'bank',message:emptyTransactions});
    }
@@ -1665,6 +1685,8 @@ export function makeHandler(config=process.env, request=fetch){
    feedback(calls,{requiredTool:'payees',validation:'directory_required'});continue;
  }
  if(expectedTool && (calls.length!==1 || calls[0].name!==expectedTool ||
+     (expectedTool===recordRequest?.name && (!exactFields(calls[0].args,Object.keys(recordRequest.args)) ||
+       Object.entries(recordRequest.args).some(([key,value])=>calls[0].args[key]!==value))) ||
      (expectedTool==='reviewDestination' && reviewRoute?.kind && calls[0].args.kind!==reviewRoute.kind))){
    feedback(calls,{validation:reviewRoute?'prepare_requested_review':'verify_current_payment_fragment',requiredTool:expectedTool,kind:reviewRoute?.kind});continue;
  }
@@ -1926,6 +1948,10 @@ export function makeHandler(config=process.env, request=fetch){
  if(isWorkspaceRead(name)){
    try{
      const content=await readWorkspace(name,args);
+     if(recordRequest?.name===name){
+       requiredReadFacts=requiredRecordFacts(recordRequest,JSON.parse(content));
+       expectedTool=undefined;sealed=true;
+     }
      if(name==='documentDetail')lastDocumentMissing=JSON.parse(content).found!==true;
      hasWorkspaceResult=true;
      messages.push({role:'tool',tool_call_id:callId,content});
@@ -1935,13 +1961,27 @@ export function makeHandler(config=process.env, request=fetch){
  if(name==='transactions' && expectedTool==='transactions')expectedTool=undefined;
  if(name==='accounts' && (session.amountChoice || active?.recipientHint?.length)){await remember({...session,amountChoice:undefined,collection:active?.recipientHint?.length?undefined:active});if(active?.recipientHint?.length){active=null;transferUpdate=null}}
  let result;
- const searchArgs=requestedStatement && name==='transactions'?{...args,...requestedStatement}:args;
+ const searchArgs=requestedStatement && name==='transactions'?specificStatement || {...args,...requestedStatement}:args;
  if(name==='transactions' && !validStatementPeriod(searchArgs)){
    return send(200,{source:'system',error:'Проверьте даты поиска. Дата начала должна быть раньше даты окончания или совпадать с ней.'});
  }
  try{result=await readTool(actions,name,searchArgs,bank)}catch{return unavailableRead()}
  if(name==='transactions' && requestedStatement && calls.length===1 && onlyEmptyStatement()){
    return send(200,{source:'bank',message:emptyTransactions});
+ }
+ if(name==='transactions' && specificStatement && result.transactions.length){
+   const parties=new Map(result.transactions.map(row=>[row.payeeId,row.payeeName]));
+   if(parties.size>1){
+     const choices=[...parties].map(([payeeId,name])=>({payeeId,name}));
+     messages.push({role:'tool',tool_call_id:callId,content:JSON.stringify({status:'clarify_once',choices})},
+       systemPrompt('По указанному имени найдены операции нескольких контрагентов. Предложи выбрать нужного из найденных. До выбора не называй отдельную операцию.'));
+     sealed=true;continue;
+   }
+   const row=singleStatementRow(result.transactions,specificStatement.order);
+   result={transactions:[row]};
+   requiredReadFacts=[row.payeeName];
+   if(row.direction==='outgoing' && row.status==='posted')refUpdate={binding,id:row.id,accountId:row.accountId};
+   sealed=true;
  }
  if(name==='accounts')accountRows=result.accounts;
  if(name==='payees'){
