@@ -70,6 +70,26 @@ test('private literals and multiword names remain a single reversible reference'
   assert.throws(()=>encodeContourText(null,()=>''),TypeError);
 });
 
+test('public banking words in the recipient position are kept as one private name',()=>{
+  for(const [message,name,expected] of [
+    ['Оплати 17 BYN Первый Платёж','Первый Платёж','оплати 17 BYN NAME'],
+    ['Переведи контрагенту Первый Платёж 19 BYN с Основного счёта','Первый Платёж','переведи контрагенту NAME 19 BYN с основного счета'],
+    ['Переведи получателю первый платёж 17 BYN из Резервного','первый платёж','переведи получателю NAME 17 BYN из резервного'],
+    ['Переведи получателю: первый платёж 17 BYN из Резервного','первый платёж','переведи получателю : NAME 17 BYN из резервного'],
+    ['Переведи Первый платёж 17 BYN с основного','Первый платёж','переведи NAME 17 BYN с основного'],
+    ['Оплати первый платёж 17 BYN','первый платёж','оплати NAME 17 BYN'],
+    ['Сделай перевод 17 BYN первый платёж на завтра','первый платёж','сделай перевод 17 BYN NAME на завтра'],
+    ['Отправь платёж 17 BYN Первый Платёж','Первый Платёж','отправь платеж 17 BYN NAME'],
+  ]){
+    const {encode,values}=references();
+    const actual=encode(message);
+    assert.ok(values.has(name),message);
+    assert.equal(actual.replace(values.get(name),'NAME'),expected,message);
+  }
+  const {encode}=references();
+  assert.equal(encode('Оплати 17 BYN завтра с Резервного счёта'),'оплати 17 BYN завтра с резервного счета');
+});
+
 test('read-only requests keep the document, receipt, approval and floor vocabulary observed on Preview', () => {
   const {encode}=references();
   for(const [request,expected] of [

@@ -43,6 +43,15 @@ export function requestedPromiseTool(message){
   if(Object.values(intent).some(marker=>marker.test(start)))return 'preparePromiseReview';
   if(/^(?:подготовь(?:те)? карточку|запиши(?:те)?|добавь(?:те)?|зарегистрируй(?:те)?) (?:обещани|план поступлени)/u.test(text))return 'registerPromise';
 }
+// A unique ID in an explicit cancellation is resolved against this session by
+// preparePromiseProposal, including the user's payer constraint. The model
+// only needs to request the cancellation review; never ask it to retype an ID.
+export function explicitPromiseCancellation(message){
+  const text=words(message);
+  return requestedPromiseTool(message)==='preparePromiseReview' && intent.cancel.test(text) &&
+    !intent.edit.test(text) && !intent.match.test(text) &&
+    (message.match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/gi)?.length===1);
+}
 const live=row=>row.status==='open' || row.status==='overdue';
 function summary({id,version,status,payer,currency,amountMinor,dueDate,accountId}){
   return {id,version,status,payer,currency,amountMinor,dueDate,...(accountId?{accountId}:{})};

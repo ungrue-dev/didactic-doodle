@@ -105,3 +105,25 @@ test('a verified Russian promise date is identical in the user message, bank ter
     assert.notEqual(codec.encodeField('date',value),value);
   }
 });
+
+test('indexing a name preserves the intent and amount on either side of its reference',()=>{
+  const codec=createContourPrivacy();
+  const recipient=codec.encodeField('name','Первый Платёж');
+  const messages=codec.encodeMessages([
+    {role:'user',content:'Переведи контрагенту Первый Платёж 17 BYN с Основного счёта'},
+    {role:'user',content:'Оплати 17 BYN получателю первый платёж с Резервного счёта'},
+  ]);
+  assert.deepEqual(messages.map(row=>row.content),[
+    'переведи контрагенту '+recipient+' 17 BYN с основного счета',
+    'оплати 17 BYN получателю '+recipient+' с резервного счета',
+  ]);
+});
+
+test('one known document title inside quotes yields exactly one selectable reference',()=>{
+  for(const [opening,closing] of [['«','»'],['„','“'],['"','"']]){
+    const codec=createContourPrivacy();
+    const title='Смета на печать каталога',id=codec.encodeField('id',title);
+    const [user]=codec.encodeMessages([{role:'user',content:'Прочитай документ '+opening+title+closing+' и назови его номер.'}]);
+    assert.equal(user.content,'прочитай документ '+id+' и назови его номер .');
+  }
+});

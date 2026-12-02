@@ -2,7 +2,7 @@ import {tools as bankTools} from './bank-tool-contracts.js';
 
 const catalog = new Map(bankTools.map(tool => [tool.function.name, tool]));
 const referenceFields = new Set(['id','accountId','payeeId','draftId','transactionId']);
-const dynamicEnums = new Set(['id','accountId','payeeId','transactionId','amountMinor','payer','date']);
+const dynamicEnums = new Set(['id','draftId','accountId','payeeId','transactionId','amountMinor','payer','date']);
 const accountRoles = {main:'основной',reserve:'резервный',usd:'валютный',archive:'архивный'};
 
 function invalid() {

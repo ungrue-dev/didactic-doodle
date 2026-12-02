@@ -1,0 +1,131 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {randomUUID} from 'node:crypto';
+import {app} from './server.js';
+import {makeHandler} from './api/chat.js';
+import {handler} from '../fresh-synthetic-bank/core.mjs';
+import {sqliteStore} from '../fresh-synthetic-bank/sqlite-store.mjs';
+import {fixtureRedis} from '../../scripts/fixture-redis.mjs';
+import {currentDraftReference} from './current-draft-status.js';
+
+test('protected model prepares the actual estimate and a named plan for review, including when the payer conflicts',async t=>{
+  const fixture=fixtureRedis(),db=sqliteStore(':memory:');
+  const env={VERCEL_ENV:'preview',CONTOUR_ENABLED:'true',CONTOUR_APP_ORIGIN:'https://chat.invalid',
+    CONTOUR_BANK_URL:'https://bank.invalid',CONTOUR_BANK_SERVICE_KEY:'s'.repeat(40),CONTOUR_BANK_APPROVAL_KEY:'a'.repeat(40),
+    CONTOUR_SESSION_SECRET:'c'.repeat(40),CONTOUR_REDIS_URL:fixture.url,CONTOUR_REDIS_TOKEN:'r',
+    CONTOUR_MODEL_ORIGIN:'https://model.invalid',CONTOUR_MODEL_TOKEN:'m',CONTOUR_MODEL_ID:'fixture'};
+  const ledger=handler({store:db,serviceKey:env.CONTOUR_BANK_SERVICE_KEY,approvalKey:env.CONTOUR_BANK_APPROVAL_KEY,seed:()=>42});
+  const client=globalThis.fetch,sessions=new Map();
+  t.after(()=>db.close());t.after(()=>fixture.expire());
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    assert.equal(new URL(url).origin,fixture.url);
+    const [op,k,v]=JSON.parse(init.body);
+    if(op==='GET')return Response.json({result:sessions.get(k)??null});
+    if(op==='SET'){sessions.set(k,v);return Response.json({result:'OK'})}
+    const [, , , key,previous,next]=JSON.parse(init.body);
+    assert.equal(op,'EVAL');
+    if((JSON.parse(sessions.get(key)).revision || '')!==previous)return Response.json({result:0});
+    sessions.set(key,next);return Response.json({result:1});
+  });
+  let expected,replies=0,tools=0,statusId;
+  const transport=async(target,init)=>{
+    const url=new URL(target);
+    if(url.origin===fixture.url){
+      // Use the fixture's supported history namespace for the same isolated commands.
+      const args=JSON.parse(init.body).map(item=>typeof item==='string'?item.replace(/^vadarod-contour-preview:/u,'vadarod:'):item);
+      return fixture.request({...init,body:JSON.stringify(args)});
+    }
+    if(url.origin===env.CONTOUR_BANK_URL){
+      if(init.method!=='GET')assert.ok(init.method==='POST' && ['/v1/sessions','/v1/drafts'].includes(url.pathname));
+      if(expected==='status' && url.pathname.startsWith('/v1/drafts/'))assert.equal(url.pathname,'/v1/drafts/'+statusId);
+      return ledger({url:url.href,method:init.method,headers:new Headers(init.headers),body:init.body?[Buffer.from(init.body)]:[]});
+    }
+    assert.equal(url.origin,env.CONTOUR_MODEL_ORIGIN);
+    const payload=JSON.parse(init.body);
+    let message;
+    if(payload.tool_choice==='none'){
+      replies++;
+      const result=JSON.parse(payload.messages.findLast(m=>m.role==='tool')?.content || '{}');
+      if(expected==='propose')message={role:'assistant',content:'Черновик готов к проверке.'};
+      else if(expected==='status'){
+        assert.equal(result.status,'pending');
+        message={role:'assistant',content:'Платёж ожидает вашего подтверждения.'};
+      }else if(expected==='clarify')message={role:'assistant',content:'Уточните, какой платёж вас интересует.'};
+      else if(result.status==='review'){
+        assert.equal(result.preview.kind,expected==='preparePromiseReview'?'reviewPromise':'document');
+        assert.equal(result.presentation.cardButton.appliesChange,false);
+        assert.equal(result.presentation.finalButton.requiresSeparateHumanClick,true);
+        message={role:'assistant',content:'Нажмите «'+result.presentation.cardButton.label+'», чтобы проверить выбранную запись.'};
+      }else message={role:'assistant',content:'Уточните плательщика для выбранной записи.'};
+    }else{
+      tools++;
+      assert.equal(payload.tool_choice.function.name,expected);
+      const schema=payload.tools[0].function.parameters;
+      const fields=['propose','status'].includes(expected)
+        ?Object.fromEntries(Object.entries(schema.properties).map(([k,v])=>[k,v.enum[0]]))
+        :expected==='reviewDestination'?{kind:'document'}:{mode:'cancel'};
+      if(expected==='status'){
+        assert.deepEqual(Object.keys(fields),['draftId']);
+        assert.ok(!optionsInclude(payload,statusId));
+      }
+      assert.deepEqual(Object.keys(schema.properties),Object.keys(fields));
+      assert.deepEqual(schema.required,Object.keys(fields));
+      for(const [field,value] of Object.entries(fields))assert.deepEqual(schema.properties[field].enum,[value]);
+      message={role:'assistant',content:null,tool_calls:[{id:'prepare',type:'function',function:{name:expected,arguments:JSON.stringify(fields)}}]};
+    }
+    return Response.json({choices:[{message}]});
+  };
+  const server=app(makeHandler(env,transport));
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>new Promise(done=>server.close(done)));
+  const cookies=new Map();
+  const request=async body=>{
+    const response=await client('http://127.0.0.1:'+server.address().port+'/api/chat',{method:'POST',headers:{
+      origin:env.CONTOUR_APP_ORIGIN,'x-vercel-oidc-token':'fixture','content-type':'application/json',cookie:[...cookies.values()].join('; '),
+    },body:JSON.stringify(body)});
+    for(const header of response.headers.getSetCookie())cookies.set(header.split('=')[0],header.split(';')[0]);
+    const data=await response.json();assert.equal(response.status,200,JSON.stringify(data));return data;
+  };
+  const say=async (message,chatId)=>request({action:'chat',message,chatId:chatId || (await request({action:'newChat'})).chat.id,requestId:randomUUID()});
+  const plans=(await request({action:'listPromises'})).records;
+  const docs=(await request({action:'listDocuments'})).documents;
+  expected='reviewDestination';
+  const doc=await say('Дай смету на печать каталога на подпись.');
+  assert.equal(doc.source,'model');assert.deepEqual(doc.actionLog,['workspace_review_ready']);
+  assert.equal(doc.workspaceReview.preview.id,'estimate');
+  expected='preparePromiseReview';
+  const plan=plans.find(row=>row.status==='open');
+  const cancel=await say('Отмени обещание '+plan.id+' от '+plan.payer+'.');
+  assert.equal(cancel.source,'model');assert.deepEqual(cancel.actionLog,['workspace_review_ready']);
+  assert.deepEqual([cancel.workspaceReview.preview.id,cancel.workspaceReview.preview.mode],[plan.id,'cancel']);
+  const mismatch=await say('Отмени обещание '+plan.id+' от ООО Несовпадение.');
+  assert.equal(mismatch.workspaceReview,undefined);assert.deepEqual(mismatch.actionLog,['workspace_review_unavailable']);
+  assert.deepEqual((await request({action:'listPromises'})).records,plans);
+  assert.deepEqual((await request({action:'listDocuments'})).documents,docs);
+  assert.deepEqual([tools,replies],[3,3]);
+  const chat=(await request({action:'newChat'})).chat.id;
+  expected='propose';
+  const prepared=await say('Переведи 48 BYN получателю Кружок «Оттиск» с основного',chat);
+  assert.equal(prepared.draft.amountMinor,4800);
+  statusId=prepared.draft.id;
+  expected='status';
+  const status=await say('Какой статус у этого черновика?',chat);
+  assert.equal(status.source,'model');assert.deepEqual(status.actionLog,['status_read']);
+  assert.match(status.message,/ожидает/u);
+  expected='clarify';
+  const foreign=await say('Какой статус у этого черновика?');
+  assert.equal(foreign.source,'model');assert.equal(foreign.actionLog,undefined);
+  assert.match(foreign.message,/Уточните/u);
+});
+
+const optionsInclude=(payload,string)=>JSON.stringify(payload).includes(string);
+test('multiple recent drafts, old bank proofs and expired session bindings remain distinct',async()=>{
+  const id=randomUUID(),ids=[id,randomUUID()],chat=randomUUID(),keys=['a'.repeat(64)];
+  const noRead=()=>assert.fail('unexpected bank read');
+  assert.deepEqual(await currentDraftReference({binding:'x',ids},'x',chat,noRead),{count:2});
+  assert.deepEqual(await currentDraftReference({binding:'previous-session',ids},'x',chat,noRead),{count:0});
+  assert.deepEqual(await currentDraftReference({binding:'x',keys},'x',chat,async path=>{
+    assert.ok(path.includes('chatId='+chat));return {matched:1,drafts:[{id}]};
+  }),{id});
+});

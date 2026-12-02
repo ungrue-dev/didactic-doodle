@@ -1,8 +1,9 @@
 import {randomBytes} from 'node:crypto';
-import {encodeContourText} from './contour-privacy-text.js';
+import {contourTextContext,encodeContourText} from './contour-privacy-text.js';
 import {isPromiseDateText} from './promise-evidence.js';
 import {readSystemParts} from './contour-prompt-parts.js';
 import {tools as catalog} from './bank-tool-contracts.js';
+import {decisionLabels,reviewLabels} from './public/workspace-review-labels.js';
 
 // Field names are protocol vocabulary. In particular, a field supplied by a
 // document, a customer, or an extension is not itself safe to send as a JSON key.
@@ -21,7 +22,8 @@ const structure=words(`
   decision state data found direction status kind mode currency order validation result reason field fields confirmation confirmed
   selectedId selectedAccount selectionRequired offerSelection restored authorizesDraft sufficient signed sent withdrawn changed saved
   accountChoices unassigned reviewed approved requiresIndividualHumanConfirmation completed excluded pending firstButton finalButton nextButton
-  buttonLabel label next operation type tooltip warning warnings funds paymentIssue requestedFields documentForm candidates criteria
+  buttonLabel label cardButton effect appliesChange location opensOnUserClick screenOpened requiresSeparateHumanClick
+  next operation type tooltip warning warnings funds paymentIssue requestedFields documentForm candidates criteria
   promiseCollection payerCandidates recipientDirectory records incoming columns method zone enabled currencies receivedToday
   ordinalRecipient transactionReference readReference destinations destinationChoice quotes requiredFields ambiguous complete registered showList
   directorySource promiseReviewAvailable counterpartyForm editableNameField confirmationButton bankChanged counterpartySavedByThisRequest
@@ -34,10 +36,14 @@ const permitted=new Set([...money,...counters,...dates,...decimalMoney,...names,
 const publicFields=words('accountId amountMinor currency payeeId payer date получатель сумма счёт валюта');
 publicFields.add('счёт списания');
 const movements=['actualIncoming','actualOutgoing','actualClose','expectedIncoming','estimatedOutgoing','projectedClose'];
+const reviewControls=new Set([...Object.values(reviewLabels),...Object.values(decisionLabels),'Открыть демо-поступление',
+  'Отправить','Подтвердить отправку','Подписать и отправить','Подтвердить подпись и отправку']);
 const fixedEnums={
+  label:reviewControls,buttonLabel:reviewControls,effect:words('open_screen_only show_document_confirmation show_signature_confirmation'),
+  location:words('inside_opened_screen'),
   mode:words('inspect repeat start update clear resume create standalone promise edit cancel match view sign send signAndSend'),
   currency:words('BYN USD'),direction:words('incoming outgoing'),order:words('newest oldest'),
-  kind:words('document receipt draft chart incoming balanceFloor promise promiseReview cashflow week month'),
+  kind:words('document receipt draft chart incoming balanceFloor promise promiseReview reviewPromise cashflow week month'),
   status:words('open closed pending signed unsigned sent cancelled canceled replaced expired posted rejected confirmed review pending_human_review active matched overdue unchanged ready clarify_once selected scheduled ok partial_range outside_month account_forecast_unavailable choose_one_account account_unavailable currency_unavailable'),
   confirmation:words('explicit_user_click_on_each_card'),
   columns:new Set(['date',...movements]),zone:words('Europe/Minsk'),directorySource:words('bank unavailable'),
@@ -87,6 +93,7 @@ const lexemes=value=>[...value.matchAll(/[\p{L}\p{M}\p{N}_]+|[^\s]/gu)].map(matc
 
 // A bounded trie gives known bank names priority even when all their words also
 // belong to the public banking vocabulary. Compare whole words, longest first.
+const pairedQuotes=new Map([['«','»'],['"','"'],['„','“'],['“','”']]);
 function identityIndex(){
   const root=new Map();
   let nodes=0;
@@ -107,7 +114,7 @@ function identityIndex(){
   function encode(value,alias){
     if(value.length>16000)return alias(value,'text');
     const tokens=lexemes(value),segments=[];
-    let pos=0;
+    let pos=0,context;
     for(let i=0;i<tokens.length;i++){
       let found,children=root;
       for(let j=i;j<tokens.length && (children=children.get(tokens[j].word));j++){
@@ -118,13 +125,19 @@ function identityIndex(){
       // unit is public; let the money parser read its number and currency together.
       if(i===found.last && ['usd','byn'].includes(tokens[i].word) && i>0 &&
           (/^\d{1,5}$/u.test(tokens[i-1].word) || ['валюта','валюте','в'].includes(tokens[i-1].word)))continue;
-      const before=encodeContourText(value.slice(pos,tokens[i].start),alias);
+      context??=contourTextContext(value);
+      let start=tokens[i].start,end=tokens[found.last].end;
+      // A pair of quotes wraps one private name. Treating the quote marks as
+      // independent private values creates two false selectors for the model.
+      if(start>pos && end<value.length && pairedQuotes.get(value[start-1])===value[end]){start--;end++;}
+      const before=encodeContourText(value.slice(pos,start),alias,context);
       if(before)segments.push(before);
       segments.push(found.token);
       i=found.last;
-      pos=tokens[i].end;
+      pos=end;
+      if(tokens[i+1]?.end===end)i++;
     }
-    const after=encodeContourText(value.slice(pos),alias);
+    const after=encodeContourText(value.slice(pos),alias,context);
     if(after)segments.push(after);
     return segments.join(' ');
   }
@@ -251,25 +264,28 @@ export function createContourPrivacy(){
     if(key==='quote')return restoredText(value);
     fault();
   }
-  function decodeObject(spec,args){
-    if(!plain(args) || Object.keys(args).some(k=>!Object.hasOwn(spec.properties,k)) ||
-        spec.required?.some(k=>!Object.hasOwn(args,k)))fault();
+  function decodeObject(spec,args,offered){
+    if(!plain(args) || !offered?.properties ||
+        Object.keys(args).some(k=>!Object.hasOwn(spec.properties,k) || !Object.hasOwn(offered.properties,k)) ||
+        [...(spec.required??[]),...(offered.required??[])].some(k=>!Object.hasOwn(args,k)))fault();
     return Object.fromEntries(Object.entries(args).map(([key,value])=>{
       const prop=spec.properties[key];
+      const offeredProp=offered.properties[key];
       if(prop.type==='array'){
         if(!Array.isArray(value) || value.length<prop.minItems || value.length>prop.maxItems)fault();
-        return [key,value.map(row=>decodeObject(prop.items,row))];
+        return [key,value.map(row=>decodeObject(prop.items,row,offeredProp.items))];
       }
       const restored=restoreArg(key,value);
       const type=restored===null?'null':Number.isSafeInteger(restored)?'integer':typeof restored;
       if(![prop.type].flat().includes(type) || prop.enum && !prop.enum.includes(restored) ||
+          offeredProp.enum && !offeredProp.enum.includes(restored) ||
           type==='integer' && (restored<prop.minimum || restored>prop.maximum) ||
           type==='string' && (restored.length<prop.minLength || restored.length>prop.maxLength ||
           prop.pattern && !new RegExp(prop.pattern,'u').test(restored)))fault();
       return [key,restored];
     }));
   }
-  function decodeCompletion(data,allowedNames=[]){
+  function decodeCompletion(data,allowedNames=[],roundSchemas=schemas){
     const allowed=new Set(allowedNames);
     const choice=data?.choices?.[0],m=choice?.message;
     if(!plain(m) || (m.role && m.role!=='assistant') || (m.content!=null && typeof m.content!=='string'))fault();
@@ -283,7 +299,7 @@ export function createContourPrivacy(){
         if(!allowed.has(name) || !expectedTools.has(name) || call.type!=='function' ||
            typeof call.id!=='string' || !call.id || originalIds.has(call.id))fault();
         originalIds.add(call.id);
-        const args=decodeObject(schemas.get(name),JSON.parse(call.function.arguments));
+        const args=decodeObject(schemas.get(name),JSON.parse(call.function.arguments),roundSchemas.get(name));
         return {id:'call_'+randomBytes(12).toString('hex'),type:'function',function:{name,arguments:JSON.stringify(args)}};
       });
     }

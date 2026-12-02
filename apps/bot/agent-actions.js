@@ -1,4 +1,4 @@
-import {matchesTransaction} from './public/transaction-search.js';
+import {matchesTransaction,validStatementPeriod} from './public/transaction-search.js';
 /** Request-local outcomes. An interrupted call retains its unconfirmed outcome. */
 export function agentActions() {
   /** @type {import('./public/action-log.js').ActionEvent[]} */
@@ -37,7 +37,41 @@ export function exactNamedStatement(message){
     ...(direction && {direction:direction.toLowerCase()==='входящую'?'incoming':'outgoing'}),
     ...(from && {from,to})};
 }
+// A complete literal counterparty search can be bound without asking the model
+// to copy a name it has seen only through the private transport's references.
+export function exactNamedStatementList(message){
+  const match=/^(?:пожалуйста[, ]+)?(?:найди(?:те)?|покажи(?:те)?|посмотри(?:те)?)\s+(?:мне\s+)?(?:все\s+)?(?:(входящие|исходящие)\s+)?(?:операции|транзакции)\s+(?:по контрагенту|с контрагентом|по получателю|по отправителю)\s+(.+?)(?:\s+с\s+(\d{4}-\d{2}-\d{2})\s+по\s+(\d{4}-\d{2}-\d{2}))?[.!?]?$/iu.exec(message.trim());
+  if(!match || !exactParty(match[2]))return;
+  const [,direction,payeeName,from,to]=match;
+  return {payeeName,...(direction && {direction:direction.toLowerCase()==='входящие'?'incoming':'outgoing'}),...(from && {from,to})};
+}
 const bankDay = new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Minsk'});
+const accountStems={основн:'main',резервн:'reserve',валютн:'usd',архивн:'archive'};
+const statementRequest=/^(?:(?:пожалуйста[, ]+)?(?:покажи(?:те)?|найди(?:те)?|посмотри(?:те)?|выведи(?:те)?)\s+(?:мне\s+)?)?(?:все\s+)?(?:истори(?:ю|я) (?:операций|транзакций)|выписк[ау]|операции|транзакции)\s+(.+?)\s*[.!?]?$/iu;
+const sourceScope=/(?:^|\s)(?:по|на|с|со)\s+(основн|резервн|валютн|архивн)(?:ому|ом|ого|ой|ый)\s+сч[её]т[еау]?(?=\s|$)/iu;
+
+// Bind only a complete statement scope. Leave requests with additional criteria
+// to the general transaction search so we never quietly broaden the bank query.
+export function scopedAccountStatement(message,now=Date.now()){
+  const match=statementRequest.exec(message.trim().replace(/\s+/gu,' '));
+  if(!match)return;
+  const scope=match[1].toLocaleLowerCase('ru');
+  const account=sourceScope.exec(scope);
+  const args=account?{accountId:accountStems[account[1]]}:{};
+  const period=scope.replace(sourceScope,'').trim();
+  if(!period)return account?args:undefined;
+  const one=/^(?:за|на) (сегодня|вчера|позавчера|\d{4}-\d{2}-\d{2})$/u.exec(period);
+  if(one){
+    const offset={сегодня:0,вчера:1,позавчера:2}[one[1]];
+    const date=offset===undefined?one[1]:new Date(Date.parse(bankDay.format(now)+'T00:00:00Z')-offset*86400000).toISOString().slice(0,10);
+    Object.assign(args,{from:date,to:date});
+  }else{
+    const range=/^с (\d{4}-\d{2}-\d{2}) по (\d{4}-\d{2}-\d{2})$/u.exec(period);
+    if(!range)return;
+    Object.assign(args,{from:range[1],to:range[2]});
+  }
+  if(validStatementPeriod(args))return args;
+}
 export function singleStatementRow(rows,order){
   if(!rows.length)return;
   const chronological=(a,b)=>a.at.localeCompare(b.at) || a.id.localeCompare(b.id);

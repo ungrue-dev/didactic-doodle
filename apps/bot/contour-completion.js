@@ -42,6 +42,9 @@ export function previewCompletion(env, request) {
     // Register the bound tool values first so the same values in the conversation
     // have the same aliases. This mapping is local to this one model response.
     const safeTools = encodeContourTools(tools,tool_choice,privacy);
+    // Validate restored values against the original bank-bound fields and enums,
+    // including when multiple valid IDs are present elsewhere in this round.
+    const roundSchemas = new Map((tools ?? []).map(tool => [tool.function.name,tool.function.parameters]));
     const safeMessages = privacy.encodeMessages(messages);
     const forced = safeTools.tool_choice?.function?.name;
     const allowed = new Set(safeTools.tool_choice === 'none' ? [] : forced ? [forced] : (safeTools.tools ?? []).map(tool => tool.function.name));
@@ -52,7 +55,7 @@ export function previewCompletion(env, request) {
       try {
         const completion = await boundedJson(response,64000);
         signal?.throwIfAborted();
-        restored = privacy.decodeCompletion(completion,allowed);
+        restored = privacy.decodeCompletion(completion,allowed,roundSchemas);
       } catch (error) {
         if (signal?.aborted || error instanceof TypeError || error instanceof InvalidContourReply) throw error;
         throw new InvalidContourReply();

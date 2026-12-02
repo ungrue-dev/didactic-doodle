@@ -10,24 +10,27 @@ import {requestCompletion} from '../model-transport.js';
 import {previewCompletion} from '../contour-completion.js';
 import {isContour,contourEnv} from '../contour.js';
 import {contourUnavailable} from '../contour-unavailable.js';
+import {asksCurrentDraftStatus,currentDraftReference} from '../current-draft-status.js';
 import {isDocumentSelector,requestedDocumentNumbers} from '../document-selectors.js';
 import {chartDateReply,isDestinationChoiceReply,refersToReadDocument,requiresDocumentContext,documentReferenceTool} from '../review-destinations.js';
 import {isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
 import {isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
-import {contourRecordRequest,requiredRecordFacts} from '../contour-record-reads.js';
+import {asksForBankDefinition,contourRecordRequest,requiredRecordFacts,documentEvidenceReply} from '../contour-record-reads.js';
 import {containsModelInstructions,actionFacts,canonicalCardLabels,draftActions,promiseActions,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
 import {batchCount,numberedAmountReply,numberedPaymentPlan,commonBatchReply,explicitBatchRequest,batchRows,completeRowQuotes,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
 import {documentAction,validDocumentRequest,humanDocumentAction,documentEnvelopeBytes,requestsDocumentForm} from '../business-documents.js';
 import {invalidFloorAmount} from '../settings-proposals.js';
+import {explicitPromiseCancellation} from '../promise-review-handoff.js';
 import {classifyIntent} from '../jev-intent.js';
 import {counterpartyIntent,counterpartyPrompt,counterpartyStatus,ungroundedCounterparty} from '../counterparty-intent.js';
 import {requestsPayerDirectory,promiseDateChange,correctedPromiseDate,verifyPromiseFields} from '../promise-evidence.js';
 import {claimPromiseVersion,pendingPromiseVersion,promiseDecisionKey} from '../promise-card-versions.js';
 import {collectionPrompt,clarificationQuestion,inaccurateClarification,claimsPromiseSaved,claimsPromiseCard} from '../promise-collection.js';
 import {promiseAction,promiseRequest,promiseEvidence,promiseRead} from '../promised-incoming.js';
-import {agentActions,readTool,statementSearch,exactNamedStatement,singleStatementRow} from '../agent-actions.js';
+import {requestedPlanColumns,containsPlanRows,bankPlanTable,incompletePlanCardNarration,mentionsPlanInstructions} from '../contour-plan-reads.js';
+import {agentActions,readTool,statementSearch,exactNamedStatement,exactNamedStatementList,scopedAccountStatement,singleStatementRow} from '../agent-actions.js';
 import {displayPlanTerms} from '../plan-terminology.js';
 import {archiveText} from '../conversation-text.js';
 import {actionLogFields} from '../public/action-log.js';
@@ -342,7 +345,7 @@ export function makeHandler(config=process.env, request=fetch){
  let replayPromise=false,conversation=[],promiseInputs=[],priorPromiseBinding,promiseBinding,paymentTrail=[],awaitingTransfer=false,transferInterrupted=false,lastPaymentQuestion=false,lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
  const actions=agentActions();
  const reviewedKeys=[];
- let replay,requestProof,originalBinding;
+ let replay,requestProof,originalBinding,lastDraftProof;
  const send=async(status,data)=>{
    if(typeof data.message==='string')data={...data,message:displayPlanTerms(data.message)};
    if(typeof data.error==='string')data={...data,error:displayPlanTerms(data.error)};
@@ -510,7 +513,7 @@ export function makeHandler(config=process.env, request=fetch){
        reviewedKeys.length?{binding:originalBinding,requestProof,keys:reviewedKeys}:undefined);
      if(typeof accepted!=='string')throw new MemoryUnavailable();
      const window=await history.conversation(body.chatId,requestId,body.message,accepted);
-     replay=window.replay;
+     replay=window.replay;lastDraftProof=window.lastDraftProof;
      if(replay){
        record=undefined;
        const sameInput=replay.proof?replay.proof.requestProof===requestProof:replay.user===body.message;
@@ -1090,7 +1093,10 @@ export function makeHandler(config=process.env, request=fetch){
      if(['model_route','model_credits','model_auth'].includes(code))error='Помощник временно недоступен. Обратитесь к администратору.';
      else error=error.replace('OpenRouter','Сервис модели');
    }
+   if(verifiedDocument && code.startsWith('model_'))return send(200,{source:'bank',message:documentEvidenceReply(recordRequest,verifiedDocument)});
    if(code.startsWith('model_')){
+     if(verifiedAccountSelection)return send(200,{source:'bank',message:accountQuestion()});
+     if(verifiedPlanRows)return send(200,{source:'bank',message:bankPlanTable(verifiedPlanRows,planColumns)});
      if(selectedMissing?.length && paymentIssue?.missingFields?.length){
        const notice=code==='model_malformed'?'':'Помощник временно недоступен. ';
        return sendPaymentResult({source:'bank',message:notice+'Получатель '+selectedPayee.name+' ('+selectedPayee.id+') выбран. '+paymentIssue.next});
@@ -1140,12 +1146,31 @@ export function makeHandler(config=process.env, request=fetch){
    (writtenFields && !writtenTerms) || (active && fragment) || standaloneName && !standaloneName.suffix && categoryForms[words(body.message)]
  );
  const statementAllowed=!collecting && !needsBatch && !collection && !repeating && !reviewRoute;
+ const accountWithoutOrder=protectedModel && statementAllowed && !active && !body.selection && !resumeRequested &&
+   !counterparty && !lastReview && (transferInterrupted || !savedTransfer?.operation && !lastPaymentQuestion) &&
+   fragment && Object.keys(fragment).length===1 && fragment.accountId;
+ let verifiedAccountSelection;
+ const accountQuestion=()=>verifiedAccountSelection
+   ?'Что вы хотите сделать со счётом «'+verifiedAccountSelection.name+'»?'
+   :'Какой счёт вы хотите использовать и для какой операции?';
+ const planColumns=protectedModel && statementAllowed && !counterparty && !newDocument && !body.selection && requestedPlanColumns(body.message);
+ let verifiedPlanRows,planListRetried=false;
  const specificStatement=statementAllowed && protectedModel && exactNamedStatement(body.message);
- const requestedStatement=statementAllowed && (specificStatement || statementSearch(body.message));
+ const boundStatement=specificStatement || (statementAllowed && protectedModel && (exactNamedStatementList(body.message) || scopedAccountStatement(body.message)));
+ const requestedStatement=statementAllowed && (boundStatement || statementSearch(body.message));
  const recordRequest=protectedModel && !reviewRoute && !collecting && !needsBatch && !collection && !repeating &&
    !body.selection && !newDocument && !counterparty && !writtenTerms && !selectedReady && !declinedRepeat && contourRecordRequest(body.message);
  let requiredReadFacts=[],readNarrationRetried=false;
- let expectedTool=reviewRoute?.name || recordRequest?.name || (requestedStatement?'transactions':undefined) || (needsBatch && !batchOverLimit?'proposeBatch':writtenTerms || selectedReady?'propose':collecting?'collect':undefined);
+ let verifiedDocument;
+ let statusReference;
+ if(protectedModel && asksCurrentDraftStatus(body.message)){
+   try{statusReference=await currentDraftReference(lastDraftProof,originalBinding,body.chatId,bank)}catch{return unavailableRead()}
+   if(!statusReference.id){
+     sealed=true;
+     messages.splice(-1,0,systemPrompt('Нельзя однозначно связать этот вопрос с одним проверенным черновиком. Попроси уточнить, о каком платеже речь, по получателю, сумме или номеру. Не сообщай статус конкретного перевода.',{data:{count:statusReference.count}}));
+   }
+ }
+ let expectedTool=statusReference?(statusReference.id?'status':undefined):reviewRoute?.name || recordRequest?.name || (accountWithoutOrder?'accounts':planColumns?'promises':requestedStatement?'transactions':undefined) || (needsBatch && !batchOverLimit?'proposeBatch':writtenTerms || selectedReady?'propose':collecting?'collect':undefined);
  // A free-form search can span several accounts or periods. Wait for the
  // model to finish its reads before reporting that all of them were empty.
  const onlyEmptyStatement=()=>!collecting && !needsBatch && !decision && !cards.length && !repeating &&
@@ -1392,10 +1417,11 @@ export function makeHandler(config=process.env, request=fetch){
    paymentIssue=outcomes.length<requested || outcomes.some(o=>!['pending','confirmed','cancelled'].includes(o.status))?paymentReport:null;
    return {transfers:outcomes,requested,...(paymentIssue?{paymentIssue}:{}),requiresIndividualHumanConfirmation:true};
  }
+ const definitionOnly=protectedModel && !body.selection && asksForBankDefinition(body.message);
  modelLoop: for(let round=0;round<5;round++){
  let m,category='network';
  const requestedTool=newDocument || counterparty || negativeFloor || declinedRepeat?undefined:repeatStep && repeatStep!=='done'?repeatStep:expectedTool || (needsDirectory?'payees':undefined);
- const toolChoice=requestedTool?{type:'function',function:{name:requestedTool}}:(newDocument || counterparty || sealed || round===4 || repeating)?'none':undefined;
+ const toolChoice=definitionOnly?'none':requestedTool?{type:'function',function:{name:requestedTool}}:(newDocument || counterparty || sealed || round===4 || repeating)?'none':undefined;
  const facts=newDocument || counterparty || declinedRepeat || collection && !collection.complete?null:actionFacts({directory,selectedPayee,promiseReview,cards,decision,active,accountChoices});
  const roundStarted=performance.now();
  let finishModel;
@@ -1405,8 +1431,11 @@ export function makeHandler(config=process.env, request=fetch){
    const rules=decision?.kind==='workspaceDecision'?proposalInstructions:narrationRules(facts);
    const hint=jev.status==='ok'?'Предполагаемая тема по классификатору JeV: '+jev.intent+'. Проверенные поля и фактические результаты инструментов имеют приоритет.':null;
    const instructions=[];
+   if(definitionOnly)instructions.push('Клиент просит только объяснить банковский термин. Дай краткое определение. Для такого вопроса никакие реквизиты не требуются.');
    if(protectedModel)instructions.push('Имена и идентификаторы могут быть заменены временными ссылками. Копируй ссылку дословно из проверенных данных или enum инструмента. Она обозначает того же контрагента, счёт или документ в пределах этого запроса.');
    if(hint)instructions.push(hint);
+   if(boundStatement && requestedTool==='transactions')instructions.push('Фильтры точного запроса уже проверены сервером. Вызови transactions один раз с пустыми аргументами {}.');
+   if(verifiedDocument)instructions.push('Сообщи запрошенные сведения об этом документе. Для номера скопируй значение number, а для условий — значение body целиком. Эти ссылки можно использовать в тексте ответа.',{data:{document:verifiedDocument.document}});
    if(readyToPropose && requestedTool==='propose'){
      const terms=Object.fromEntries(Object.keys(proposal).map(key=>[key,active[key]]));
      instructions.push('Передай проверенные реквизиты перевода в propose:',{data:terms});
@@ -1418,13 +1447,18 @@ export function makeHandler(config=process.env, request=fetch){
    const availableTools=(repeating && requestedTool===repeatStep || readyToPropose && requestedTool==='propose')?
      [boundPaymentTool(tools.find(t=>t.function.name===requestedTool),selected,active)]:
      (collecting && requestedTool==='collect' || numberedPlan && requestedTool==='proposeBatch')?tools.filter(t=>t.function.name===requestedTool):
-     specificStatement && requestedTool==='transactions'?[withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),{})]:
+     statusReference?.id && requestedTool==='status'?[withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),{draftId:statusReference.id})]:
+     boundStatement && requestedTool==='transactions'?[withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),{})]:
+     planColumns && requestedTool==='promises'?tools.filter(t=>t.function.name==='promises'):
+     accountWithoutOrder && requestedTool==='accounts'?tools.filter(t=>t.function.name==='accounts'):
      recordRequest && requestedTool===recordRequest.name?[withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),recordRequest.args)]:
      protectedModel && requestedTool==='registerPromise' && collection?.complete?
        [withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),collection.terms)]:
-     protectedModel && requestedTool==='reviewDestination' && ['cashflow','incoming'].includes(reviewRoute?.kind)?
-       [withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),{kind:reviewRoute.kind})]:
      referringToDocument && requestedTool==='reviewDestination'?[documentReferenceTool(readReference?.lastReadId)]:
+     protectedModel && requestedTool==='reviewDestination' && ['cashflow','incoming','document'].includes(reviewRoute?.kind)?
+       [withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),{kind:reviewRoute.kind})]:
+     protectedModel && requestedTool==='preparePromiseReview' && explicitPromiseCancellation(body.message)?
+       [withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),{mode:'cancel'})]:
      reviewRoute && requestedTool===reviewRoute.name?tools.filter(t=>t.function.name===requestedTool):tools;
    finishModel=timing.begin('model');
    const response=await complete({messages:grounded,...(toolChoice==='none'?{}:{tools:availableTools}),tool_choice:toolChoice},client.signal);
@@ -1537,7 +1571,8 @@ export function makeHandler(config=process.env, request=fetch){
    continue;
  }
  if(!counterparty && collection && !collection.complete &&
-    (m.tool_calls?.length || !m.content?.trim() || containsModelInstructions(m.content) || inaccurateClarification(m.content,collection,payerDirectory) || /<\s*\|\s*DSML/iu.test(m.content))){
+    (m.tool_calls?.length || !m.content?.trim() || containsModelInstructions(m.content) || protectedModel && mentionsPlanInstructions(m.content) ||
+      inaccurateClarification(m.content,collection,payerDirectory) || /<\s*\|\s*DSML/iu.test(m.content))){
    if(retriedPromise || round>=4)return sendPromiseQuestion();
    retriedPromise=true;
    messages.push({role:'system',content:'Ответь обычным текстом. '+clarificationQuestion(collection)});
@@ -1549,7 +1584,8 @@ export function makeHandler(config=process.env, request=fetch){
    continue;
  }
  if(!m.tool_calls?.length && (collection?.complete || decision?.kind==='promiseDecision') &&
-    (claimsPromiseSaved(m.content) || collection?.complete && !promiseReview && claimsPromiseCard(m.content))){
+    (claimsPromiseSaved(m.content) || collection?.complete && !promiseReview && claimsPromiseCard(m.content) ||
+      protectedModel && promiseReview && incompletePlanCardNarration(m.content))){
    if(retriedPromise || round>=4)return sendPromiseStatus();
    retriedPromise=true;
    messages.push(systemPrompt('Запись в банке ещё не выполнена. Сообщи только фактическое состояние карточки и доступное действие пользователя.'));
@@ -1573,6 +1609,18 @@ export function makeHandler(config=process.env, request=fetch){
    return sendCounterpartyResult(narrative);
  }
  if(!m.tool_calls?.length){
+   if(verifiedAccountSelection){
+     const answer=m.content?.trim()||'';
+     const question=answer.length<=320 && answer.includes('?') && /(?:что|какую|какая|для чего|зачем)/iu.test(answer) &&
+       !/(?:черновик|готов|пров[её]л|списал|перевед|ООО|получател|плательщик|\d)/iu.test(answer);
+     return send(200,question?{source:'model',message:answer}:{source:'bank',message:accountQuestion()});
+   }
+   if(verifiedPlanRows && !containsPlanRows(m.content,verifiedPlanRows,planColumns)){
+     if(planListRetried || round>=4)return send(200,{source:'bank',message:bankPlanTable(verifiedPlanRows,planColumns)});
+     planListRetried=true;
+     messages.push(systemPrompt('Перечисли все прочитанные из банка строки таблицы. Скопируй дословно значения в запрошенных столбцах. Для имени используй точное значение поля payer. Пиши каждую строку на отдельной строке.'));
+     continue;
+   }
    if(requiredReadFacts.length && !requiredReadFacts.every(fact=>(m.content||'').toLocaleLowerCase('ru').includes(fact.toLocaleLowerCase('ru')))){
      if(readNarrationRetried || round>=4)return providerFailure('model_malformed',completionErrors.malformed);
      readNarrationRetried=true;
@@ -1641,7 +1689,7 @@ export function makeHandler(config=process.env, request=fetch){
    if(repeating && repeatStep!=='done')return providerFailure('model_malformed',completionErrors.malformed);
    if(repeating && !cards.length && !choice && (pending || nextChoice))await remember({...session,repeatChoice:nextChoice});
    if(unresolvedBatch && !keepBatchEvidence)await remember({...session,batchEvidence:undefined});
-   if(documentsRead.size===1 && !lastDocumentMissing){
+   if(documentsRead.size===1 && !lastDocumentMissing && !verifiedDocument){
      const [[id,revision]]=documentsRead;
      await remember({...session,lastReadDocument:{id,revision,bankSessionId:session.sessionId,until:Date.now()+120000}});
    }
@@ -1942,6 +1990,11 @@ export function makeHandler(config=process.env, request=fetch){
      const result=promiseRead(snapshot,name);
      messages.push({role:'tool',tool_call_id:callId,content:JSON.stringify(result)});
      finish(name==='incomeForecast'?'forecast_read':'promises_read');
+     if(name==='promises' && planColumns){
+       verifiedPlanRows=result.records;
+       expectedTool=undefined;sealed=true;
+       messages.push(systemPrompt('В ответе нужна таблица из всех банковских строк. Для каждой верни только эти выбранные поля: '+planColumns.join(', ')+'. Перепиши значения дословно, включая имена плательщиков. Для каждой строки сохрани её собственные сумму и дату.'));
+     }
    }catch{return unavailableRead()}
    continue;
  }
@@ -1949,7 +2002,15 @@ export function makeHandler(config=process.env, request=fetch){
    try{
      const content=await readWorkspace(name,args);
      if(recordRequest?.name===name){
-       requiredReadFacts=requiredRecordFacts(recordRequest,JSON.parse(content));
+       const data=JSON.parse(content);
+       if(name==='documentDetail'){
+         if(!data.found)return send(200,{source:'bank',message:documentEvidenceReply(recordRequest,data)});
+         verifiedDocument=data;
+         // Keep the read revision even when the model cannot narrate this result.
+         const revision=documentsRead.get(data.document.id);
+         if(revision)await remember({...session,lastReadDocument:{id:data.document.id,revision,bankSessionId:session.sessionId,until:Date.now()+120000}});
+       }
+       requiredReadFacts=requiredRecordFacts(recordRequest,data);
        expectedTool=undefined;sealed=true;
      }
      if(name==='documentDetail')lastDocumentMissing=JSON.parse(content).found!==true;
@@ -1958,17 +2019,23 @@ export function makeHandler(config=process.env, request=fetch){
    }catch{return unavailableRead()}
    continue;
  }
+ if(name==='status' && statusReference?.id && expectedTool==='status'){expectedTool=undefined;sealed=true}
  if(name==='transactions' && expectedTool==='transactions')expectedTool=undefined;
  if(name==='accounts' && (session.amountChoice || active?.recipientHint?.length)){await remember({...session,amountChoice:undefined,collection:active?.recipientHint?.length?undefined:active});if(active?.recipientHint?.length){active=null;transferUpdate=null}}
  let result;
- const searchArgs=requestedStatement && name==='transactions'?specificStatement || {...args,...requestedStatement}:args;
+ const searchArgs=requestedStatement && name==='transactions'?boundStatement || {...args,...requestedStatement}:args;
  if(name==='transactions' && !validStatementPeriod(searchArgs)){
    return send(200,{source:'system',error:'Проверьте даты поиска. Дата начала должна быть раньше даты окончания или совпадать с ней.'});
  }
  try{result=await readTool(actions,name,searchArgs,bank)}catch{return unavailableRead()}
+ if(name==='status' && statusReference?.id && result.status==='pending'){
+   if(result.replacedBy)result={...result,status:'replaced'};
+   else if(Number.isSafeInteger(result.expiresAt) && result.expiresAt<=Date.now())result={...result,status:'expired'};
+ }
  if(name==='transactions' && requestedStatement && calls.length===1 && onlyEmptyStatement()){
    return send(200,{source:'bank',message:emptyTransactions});
  }
+ if(name==='transactions' && boundStatement)sealed=true;
  if(name==='transactions' && specificStatement && result.transactions.length){
    const parties=new Map(result.transactions.map(row=>[row.payeeId,row.payeeName]));
    if(parties.size>1){
@@ -1982,6 +2049,15 @@ export function makeHandler(config=process.env, request=fetch){
    requiredReadFacts=[row.payeeName];
    if(row.direction==='outgoing' && row.status==='posted')refUpdate={binding,id:row.id,accountId:row.accountId};
    sealed=true;
+ }
+ if(name==='accounts' && accountWithoutOrder){
+   verifiedAccountSelection=result.accounts.find(row=>row.id===accountWithoutOrder && row.status==='open');
+   if(!verifiedAccountSelection)return send(200,{source:'bank',message:accountQuestion()});
+   expectedTool=undefined;sealed=true;
+   const {id,name,currency}=verifiedAccountSelection;
+   messages.push({role:'tool',tool_call_id:callId,content:JSON.stringify({account:{id,name,currency},draftCreated:false})},
+     systemPrompt('Человек назвал только проверенный счёт. Предыдущая тема закрыта. Коротко спроси, что он хочет сделать с этим счётом. Другие действия не запрошены.'));
+   continue;
  }
  if(name==='accounts')accountRows=result.accounts;
  if(name==='payees'){

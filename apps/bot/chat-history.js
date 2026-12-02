@@ -85,6 +85,12 @@ function payeeCheckpoint(turn,binding){
  if(!binding || !turn || turn.pending || !transfer || transfer.binding!==binding || !threadId(transfer.operation) || !transfer.terms || transfer.terms.payeeId)return;
  if(turn.actionLog?.some(event=>event==='payees_read' || event==='payees_empty') && !turn.actionLog.some(event=>event.startsWith('draft_')))return transfer;
 }
+function previousDraftProof(turns){
+  const index=turns.findLastIndex(turn=>turn.actionLog?.includes('draft_created'));
+  if(index<0 || turns.slice(index+1).some(turn=>turn.pending || !turn.actionLog?.includes('status_read')))return;
+  return turns[index].draftReplay;
+}
+
 export function chatHistory(env,request,sid,timing){
  const {command}=redisTransport(env,request,timing);
  const key=namespace(env)+':history:v2:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+sid;
@@ -148,7 +154,7 @@ export function chatHistory(env,request,sid,timing){
      const lastReview=lastTurn?.actionLog?.includes('awaiting_confirmation')?'payment':
        lastTurn?.actionLog?.includes('promise_preview')?'promise':
        availableReviewKind(pointer?.preview?.kind)?'workspace:'+pointer.preview.kind:activeReminder;
-     return {remaining:100-turns.length,replay,replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,transferInterrupted,lastPaymentQuestion,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
+     return {remaining:100-turns.length,replay,lastDraftProof:previousDraftProof(priorTurns),replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,transferInterrupted,lastPaymentQuestion,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async payeeQuestion(id,questionId,binding){
      const raw=await command(['HGET',key,id],4*1024*1024);
@@ -176,6 +182,11 @@ export function chatHistory(env,request,sid,timing){
      const preview=review?.preview;
      const guide=preview?{kind:preview.kind,...(preview.mode?{mode:preview.mode}:{}),...(preview.status?{status:preview.status}:{}),...(preview.label?{label:preview.label}:{})}:
        reviewReminder?.startsWith('workspace:')?previousGuide:undefined;
+     if(draftReplay){
+       const cards=response.draft?[response]:(response.drafts || []);
+       const ids=cards.map(card=>card?.draft?.id).filter(threadId);
+       if(ids.length && ids.length<=8 && ids.length===cards.length)draftReplay={...draftReplay,ids};
+     }
      const turn={id:requestId||randomUUID(),user,assistant,...quotedFunds(response),...(draftReplay?{draftReplay}:{}),...(response.documentForm?.mode==='create'?{newDocumentForm:true}:{}),...(counterpartyTurn && promiseBinding?{counterpartyTurn:true}:{}),...(promiseBinding?{promiseBinding,...(response.payerDirectory?{payerDirectoryAvailable:true}:{})}:{}),...(guide?{reviewGuide:guide}:{}),...(pointer?{workspaceReview:pointer}:{}),...(reviewReminder?{reviewReminder}:{}),...(response.source==='system'?{source:'system'}:{}),...actionLogFields(response.actionLog),...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
      return await save(id,turn)===1;
    }

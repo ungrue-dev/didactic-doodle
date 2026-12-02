@@ -60,6 +60,11 @@ const topicCues=[
 function contourTopic(message){
   const safe=encodeContourText(message,()=> '').toLowerCase().split(/\s+/u);
   const cues=topicCues.filter(([match])=>safe.some(word=>match.test(word))).map(([,phrase])=>phrase);
+  const asksToRead=safe.some(word=>/^(покаж|показ|перечислите$|список$|какие$)/u.test(word));
+  if(asksToRead && safe.some(word=>/^(?:план-поступления|план-поступлений|обещания|обещаний)$/u.test(word)) &&
+      !safe.some(word=>/^(?:созда|добав|отмен|измен|перенес)/u.test(word))){
+    cues.push('просит перечислить ранее зарегистрированные план-поступления');
+  }
   if(safe.some((word,i)=>['нужно','надо','хочу'].includes(word) && safe[i-1]!=='не' &&
       ['перевести','оплатить','заплатить'].includes(safe[i+1]))){
     cues.push('говорит о необходимости исходящего платежа');

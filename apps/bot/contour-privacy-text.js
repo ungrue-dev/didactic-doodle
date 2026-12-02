@@ -42,6 +42,7 @@ const vocabulary = words(`
   операциям операциях контрагентом контрагенте контрагентам контрагентами плательщикам
   фактические ожидаемый прогнозируемый прогнозный остатке день дня конец копейками копеек графику
   завтрашний оплате платежам получателе получателям статусы статусу
+  просто объясни объясните расскажи расскажите означает значит такое термин зачисления никакой готовить
 `);
 const currencies = new Map();
 for (const [canonical, names] of [
@@ -59,7 +60,13 @@ const identityLabels = words(`унп инн телефон телефона те
   почта почты почту пароль токен ключ ключа пин pin снилс рождения родился родилась номер номера номеру код кода
   договору серия серии фамилия отчество фио логин уид uuid id secret token адресе идентификатор`);
 const legalForms = words('ооо оао зао уп чуп ип руп кфх одо пао llc ltd inc');
-const subjectLabels = words('получателю получатель плательщику плательщик контрагенту контрагент клиент');
+const subjectLabels = words('получателю получатель получателя плательщику плательщик плательщика контрагенту контрагент контрагента клиент клиенту');
+const paymentVerbs = words('оплати оплатите оплатить переведи переведите перевести заплати заплатите заплатить перечисли перечислите перечислить');
+const prepareVerbs = words('оформи оформите создай создайте сделай сделайте подготовь подготовьте отправь отправьте');
+const paymentNouns = words('платеж платежи платежку перевод переводы поручение оплату');
+const nameBoundaries = words('с со из на к за в во по для от до без если или через сегодня завтра послезавтра');
+const accountTypes = words('основной основного основном основным основы резервный резервного резервном резервным валютный валютного валютном валютным');
+const accountNouns = words('счет счета счету счете счетом');
 const recordAttributes = words('номер номера и его ее их сумму дату условия статус версию');
 const punctuation = new Set([',','.','!', '?',':',';']);
 const quotes = new Map([['«','»'],['“','”'],['„','“'],['‘','’'],['"','"'],["'","'"],['`','`'],['[',']'],['(',')'],['{','}']]);
@@ -92,6 +99,15 @@ function tokenize(text) {
   return result;
 }
 
+function textContext(tokens) {
+  const has=words=>tokens.some(t=>t.kind==='word' && words.has(t.key));
+  return {financial:has(financialContext), payment:has(paymentVerbs) || (has(prepareVerbs) && has(paymentNouns))};
+}
+
+// A known bank name can split a sentence into several plain text fragments.
+// Keep their context so a following amount is still recognized as an amount.
+export const contourTextContext=text=>textContext(tokenize(text));
+
 const moneyNumber = /^(-?)(0|[1-9]\d{0,4})(?:[.,](\d{1,2}))?$/u;
 function amountAt(tokens,i) {
   const word=tokens[i]?.key, joined=/^(-?\d+(?:[.,]\d+)?)([a-zа-я]+)$/u.exec(word);
@@ -123,12 +139,26 @@ function dateAt(tokens,i) {
   return {end,safe:Number(day)+' '+months[Number(month)-1]+(year?' '+year:'')};
 }
 
+function accountPhrase(tokens,i) {
+  const current=tokens[i].key,previous=tokens[i-1]?.key;
+  return accountTypes.has(current) && (nameBoundaries.has(previous) || accountNouns.has(tokens[i+1]?.key)) ||
+    accountNouns.has(current) && (nameBoundaries.has(previous) || accountTypes.has(previous));
+}
+
+function nameEnd(tokens,start) {
+  let end=start+1;
+  while(end<tokens.length && tokens[end].kind!=='punct' && !nameBoundaries.has(tokens[end].key) &&
+        !amountAt(tokens,end) && !dateAt(tokens,end) && !accountPhrase(tokens,end))end++;
+  return end;
+}
+
 // The callback owns a request-local reversible map. It receives original text only locally.
-export function encodeContourText(text,pseudonym) {
+export function encodeContourText(text,pseudonym,context) {
   if (typeof text!=='string' || typeof pseudonym!=='function') throw new TypeError('Invalid private text encoder input');
   if (text.length>16000) return pseudonym(text,'text');
   const tokens=tokenize(text), output=[];
-  const contextual=tokens.some(t=>t.kind==='word' && financialContext.has(t.key));
+  const {financial:contextual,payment}=context??textContext(tokens);
+  let afterAmount=-1;
   let pending=null;
   const flush=()=>{
     if (pending) output.push(pseudonym(text.slice(pending.start,pending.end),pending.kind));
@@ -159,27 +189,40 @@ export function encodeContourText(text,pseudonym) {
       else while (j<tokens.length && tokens[j].key!==';' && !/[\r\n]/u.test(text.slice(tokens[j-1].end,tokens[j].start))) j++;
       hide(t,tokens[j-1],'identity');i=j;continue;
     }
-    if (t.kind==='word' && subjectLabels.has(t.key) && next?.kind==='word' &&
-        (legalForms.has(next.key) || !vocabulary.has(next.key) || /^\p{Lu}/u.test(text[next.start]))) {
-      flush();output.push(t.key);
-      let j=i+1;
-      if (legalForms.has(next.key)) j++;
-      while(j<tokens.length && tokens[j].kind!=='punct' &&
-        !(j>i+1 && tokens[j].kind==='word' && (['с','со','на','к','за'].includes(tokens[j].key) ||
-          (tokens[j-1].kind==='private' && amountAt(tokens,j))))) j++;
-      hide(next,tokens[Math.max(i+1,j-1)],'name');i=Math.max(i+2,j);continue;
+    if (t.kind==='word' && subjectLabels.has(t.key)) {
+      const start=next?.key===':'?i+2:i+1;
+      const subject=tokens[start];
+      if(subject && subject.kind!=='punct' && !nameBoundaries.has(subject.key) &&
+         !amountAt(tokens,start) && !dateAt(tokens,start) &&
+         (payment || subject.kind==='private' || !vocabulary.has(subject.key) || /^\p{Lu}/u.test(text[subject.start]))){
+        flush();output.push(t.key);
+        if(start===i+2)output.push(':');
+        const end=nameEnd(tokens,start);
+        hide(subject,tokens[end-1],'name');i=end;continue;
+      }
     }
-    const knownValue=t.kind==='word' && (amountAt(tokens,i) || dateAt(tokens,i));
+    const amount=t.kind==='word' && amountAt(tokens,i);
+    const knownValue=amount || (t.kind==='word' && dateAt(tokens,i));
     // Bare identifiers are never amounts. Terse, explicitly denominated answers are accepted.
     const terse=knownValue && i===0 && tokens.slice(knownValue.end).every(x=>x.kind==='punct');
     const previous=tokens[i-1];
     const looksLikeIdTail=previous && /[\d@_+\/]/u.test(previous.key);
     if (knownValue && (contextual || terse) && !looksLikeIdTail) {
+      if(amount)afterAmount=knownValue.end;
       flush();output.push(knownValue.safe);i=knownValue.end;continue;
     }
     const namedCurrency=t.kind==='word' && currencies.get(t.key);
     if (namedCurrency && (['в','валюта','валюте'].includes(previous?.key) || tokens.length===1)) {
       flush();output.push(namedCurrency);i++;continue;
+    }
+    // A new counterparty can be named entirely with public banking words.
+    // Reserve names in a payment's recipient position before vocabulary lookup.
+    if(payment && t.kind==='word' && i>0 && !nameBoundaries.has(t.key) && !accountPhrase(tokens,i) &&
+       !currencies.has(t.key) && !paymentVerbs.has(t.key) && !subjectLabels.has(t.key) &&
+       (i===afterAmount || /^\p{Lu}/u.test(text[t.start]) ||
+        paymentVerbs.has(previous.key) && amountAt(tokens,nameEnd(tokens,i)))){
+      const end=nameEnd(tokens,i);
+      hide(t,tokens[end-1],'name');i=end;continue;
     }
     // A capitalized bank noun can also be part of an unregistered multiword name.
     const nameContinuation=pending && /^\p{Lu}/u.test(text[t.start]) && !financialContext.has(t.key);

@@ -55,6 +55,21 @@ test('private, incomplete, disabled and incorrectly marked configurations cannot
   for(const [env,key] of cases)assert.deepEqual(await classifyIntent({env,key,request:never,message:official}),{status:'skipped',intent:'other'});
 });
 
+test('a request for saved plans keeps the plural list intent without sending payer data to JeV',async()=>{
+  const states=[];
+  const request=async(_url,options)=>{
+    states.push(JSON.parse(options.body).state.message);
+    return Response.json({answers:{intent:{type:'choice',choice:'other'}}});
+  };
+  for(const message of ['Покажи мои план-поступления: плательщик, сумма и срок.',
+    'Какие у меня план-поступления от ООО «Лён»?',official,'Отмени план-поступление']){
+    await classifyIntent({env:contourEnv(config),key:secret,request,message});
+  }
+  for(const state of states.slice(0,2))assert.match(state,/перечислить ранее зарегистрированные план-поступления/u);
+  for(const state of states.slice(2))assert.doesNotMatch(state,/перечислить ранее зарегистрированные/u);
+  assert.ok(states.every(state=>!state.includes('Лён')));
+});
+
 test('the classifier can distinguish a requested outgoing payment from money expected from someone else',async()=>{
   const states=[];
   const env=contourEnv(config);

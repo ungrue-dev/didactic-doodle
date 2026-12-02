@@ -23,6 +23,7 @@ test('protected chat creates one real SQLite draft while the gateway sees only e
   t.after(()=>db.close());
   t.after(()=>redis.expire());
   const outbound = [];
+  let interrupted=false;
   const sessions = new Map();
   const clientFetch = globalThis.fetch;
   // The hosted session store uses global fetch. Keep its synthetic session across real browser requests.
@@ -46,6 +47,18 @@ test('protected chat creates one real SQLite draft while the gateway sees only e
     const payload = JSON.parse(options.body);
     outbound.push(payload);
     let message = {role:'assistant',content:'Проверьте карточку перевода.'};
+    if(interrupted){
+      const name=payload.tool_choice?.function?.name;
+      if(name){
+        assert.ok(['collect','documents','accounts'].includes(name),name);
+        const args=name==='collect'?{mode:'start'}:{};
+        message={role:'assistant',content:null,tool_calls:[{id:'read',type:'function',function:{name,arguments:JSON.stringify(args)}}]};
+      }else{
+        const content=JSON.parse(payload.messages.findLast(m=>m.role==='tool').content);
+        message={role:'assistant',content:content.documents?content.documents.map(row=>row.title).join(', '):
+          content.account?'Что вы хотите сделать с этим счётом?':'С какого счёта нужно подготовить перевод?'};
+      }
+    }
     if(payload.tool_choice?.function?.name==='propose'){
       const properties = payload.tools[0].function.parameters.properties;
       const args = Object.fromEntries(Object.entries(properties).map(([key,field])=>[key,field.enum[0]]));
@@ -96,4 +109,22 @@ test('protected chat creates one real SQLite draft while the gateway sees only e
   const assistantCall=outbound[1].messages.find(m=>m.role==='assistant' && m.tool_calls?.length)?.tool_calls[0];
   assert.ok(toolReply && assistantCall,'The encoded arguments must decode to the bank values and retain the successful tool exchange');
   assert.equal(toolReply.tool_call_id,assistantCall.id);
+  await t.test('a standalone account after an unrelated document read asks what to do with that account',async()=>{
+    interrupted=true;
+    const {chat}=await post({action:'newChat'});
+    const ask=message=>post({action:'chat',chatId:chat.id,requestId:randomUUID(),message});
+    const missing=await ask('Переведи 5 BYN получателю '+recipient);
+    assert.ok(!missing.draft && missing.actionLog.includes('terms_incomplete'));
+    const docs=await ask('Покажи список документов');
+    assert.ok(docs.actionLog.includes('documents_read'));
+    const start=outbound.length;
+    const selected=await ask('основной');
+    assert.deepEqual(outbound.slice(start).map(r=>r.tool_choice?.function?.name??r.tool_choice),['accounts','none']);
+    assert.deepEqual(selected.actionLog,['accounts_read']);
+    assert.match(selected.message,/Что вы хотите сделать/u);
+    assert.ok(!selected.ticket && !selected.draft && !selected.drafts);
+    assert.deepEqual((await activity('transactions')).transactions,transactions);
+    assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
+    assert.deepEqual(new Set((await activity('pending')).pending.map(row=>row.id)),new Set([...pending.map(row=>row.id),draft.id]));
+  });
 });

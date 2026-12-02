@@ -2,12 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
-import {contourRecordRequest} from './contour-record-reads.js';
+import {asksForBankDefinition,contourRecordRequest} from './contour-record-reads.js';
 import {makeHandler} from './api/chat.js';
 import {app} from './server.js';
 import {handler} from '../fresh-synthetic-bank/core.mjs';
 import {sqliteStore} from '../fresh-synthetic-bank/sqlite-store.mjs';
 import {fixtureRedis} from '../../scripts/fixture-redis.mjs';
+
+test('a request for a definition is separate from reading a particular account or preparing an order',()=>{
+  for(const question of ['Просто объясни, что означает счёт списания, никакой платёж готовить не нужно.',
+    'Что такое счёт зачисления?', 'Объясните мне, что значит порог остатка.'])
+    assert.ok(asksForBankDefinition(question));
+  for(const request of ['Что такое счёт списания и перечисли остатки?', 'Отмени черновик перевода',
+    'Переведи 50 BYN с основного', 'Что означает этот перевод в истории?'])
+    assert.equal(asksForBankDefinition(request),false);
+});
 
 test('keeps filters, ambiguous references and mutation requests in conversational routing',()=>{
   for(const message of ['Покажи первый документ','Прочитай этот документ','Покажи список документов и создай платёж',
@@ -34,6 +43,7 @@ test('protected chat returns real scoped document, floor, pending and receipt da
     if(op==='GET')return Response.json({result:sessions.get(k)??null});
     assert.equal(op,'SET');sessions.set(k,v);return Response.json({result:'OK'});
   });
+  const statementPaths=[];
   let expected,requests=0,failedPath,omitTool=false,documentReads=0,correctNumberOnRetry=false;
   const transport=async(target,options)=>{
     const url=new URL(target);
@@ -42,6 +52,7 @@ test('protected chat returns real scoped document, floor, pending and receipt da
       assert.ok(['GET','POST'].includes(options.method));
       if(options.method==='POST')assert.equal(url.pathname,'/v1/sessions');
       if(url.pathname==='/v1/documents')documentReads++;
+      if(url.pathname==='/v1/transactions')statementPaths.push(url.pathname+url.search);
       if(url.pathname===failedPath)return Response.json({error:'bank_down'},{status:500});
       return ledger({url:url.href,method:options.method,headers:new Headers(options.headers),body:options.body?[Buffer.from(options.body)]:[]});
     }
@@ -53,7 +64,9 @@ test('protected chat returns real scoped document, floor, pending and receipt da
       const result=JSON.parse(data.messages.findLast(row=>row.role==='tool').content);
       const previous=data.messages.findLast(row=>row.role==='assistant' && row.tool_calls?.length);
       assert.equal(previous.tool_calls[0].function.name,expected);
-      const content=expected==='documents'?result.documents.map(row=>row.title).join(', '):
+      const content=expected==='transactions'?result.transactions.map(row=>String(row.amountMinor/100)+' '+row.currency).join(', '):
+        expected==='promises'?result.records.map(row=>[row.payer,row.amount,row.dueDate].join(' | ')).join('\n'):
+        expected==='documents'?result.documents.map(row=>row.title).join(', '):
         expected==='documentDetail'?result.document.number:
         expected==='balanceFloors'?result.accounts.map(row=>row.name).join(', '):
         expected==='receipts'?result.receipts[0].amount:'На подтверждении нет платежей.';
@@ -65,6 +78,10 @@ test('protected chat returns real scoped document, floor, pending and receipt da
       assert.deepEqual(data.tools.map(t=>t.function.name),[expected]);
       assert.equal(data.tool_choice.function.name,expected);
       const args={};
+      if(expected==='transactions'){
+        assert.deepEqual(data.tools[0].function.parameters.properties,{});
+        assert.doesNotMatch(options.body,/Тестовая Луна Семнадцать/iu);
+      }
       if(expected==='documentDetail'){
         args.id=data.tools[0].function.parameters.properties.id.enum[0];
         assert.doesNotMatch(options.body,/Смета на печать каталога/iu);
@@ -87,6 +104,7 @@ test('protected chat returns real scoped document, floor, pending and receipt da
     return [response.status,await response.json()];
   }
   const checks=[
+    ['promises','Покажи мои план-поступления: плательщик, сумма и срок.','promises_read',/\d[.,]\d{2} BYN/u],
     ['documents','Покажи список документов','documents_read',/Смета на печать каталога/u],
     ['documentDetail','Прочитай документ «Смета на печать каталога» и назови его номер.','document_read',/СМ-008/u],
     ['balanceFloors','Покажи сохранённые пороги остатков по счетам, включая выключенные.','balance_floors_read',/Резервный/u],
@@ -109,4 +127,35 @@ test('protected chat returns real scoped document, floor, pending and receipt da
   const [missingStatus,missing]=await ask('documents','Покажи список документов');
   assert.equal(missingStatus,503);assert.equal(missing.code,'model_malformed');
   assert.equal(documentReads,before,'A prose-only model response must not cause a bank read');
+  omitTool=false;
+  const priorSearch=requests;
+  const [searchStatus,empty]=await ask('transactions','Покажи операции по контрагенту ООО «Тестовая Луна Семнадцать».');
+  assert.equal(searchStatus,200);
+  assert.equal(empty.source,'bank');
+  assert.deepEqual(empty.actionLog,['transactions_empty']);
+  assert.equal(empty.message,'Операции не найдены. Уточните контрагента или измените период.');
+  assert.equal(requests,priorSearch+1,'An authoritative empty bank search needs just the real tool call');
+
+  const beforeScoped=statementPaths.length;
+  const [statementStatus,statement]=await ask('transactions','Покажи историю операций по основному счёту за вчера');
+  assert.equal(statementStatus,200);
+  assert.ok(['transactions_read','transactions_empty'].includes(statement.actionLog[0]));
+  assert.equal(statement.actionLog.length,1);
+  assert.deepEqual(statementPaths.slice(beforeScoped),['/v1/transactions?accountId=main']);
+
+  // This gateway only reports the document number. When the user requests
+  // the conditions as well, show the bank record rather than return an error.
+  const [detailStatus,detail]=await ask('documentDetail','Прочитай «Смета на печать каталога» и назови его номер и условия.');
+  assert.equal(detailStatus,200);
+  assert.equal(detail.source,'bank');
+  assert.deepEqual(detail.actionLog,['document_read']);
+  assert.ok(detail.message.includes('СМ-008'));
+  assert.ok(detail.message.includes('Смета на печать каталога'));
+  assert.match(detail.message,/Итого — 390 BYN/u);
+  const [absentStatus,absent]=await ask('documentDetail','Прочитай «Вымышленный документ» и назови его номер.');
+  assert.equal(absentStatus,200);
+  assert.equal(absent.source,'bank');
+  assert.deepEqual(absent.actionLog,['document_missing']);
+  assert.doesNotMatch(absent.message,/СМ-008/u);
+
 });
