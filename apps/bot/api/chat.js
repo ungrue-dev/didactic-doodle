@@ -1070,6 +1070,10 @@ export function makeHandler(env=process.env, request=fetch){
  }
  const providerFailure=(code,error)=>{
    if(code.startsWith('model_')){
+     if(selectedMissing?.length && paymentIssue?.missingFields?.length){
+       const notice=code==='model_malformed'?'':'Помощник временно недоступен. ';
+       return sendPaymentResult({source:'bank',message:notice+'Получатель '+selectedPayee.name+' ('+selectedPayee.id+') выбран. '+paymentIssue.next});
+     }
      if(decision?.bankStatus)return send(200,{source:'bank',message:decision.bankStatus});
      if(promiseReview)return sendPromiseStatus();
      if(counterparty)return sendCounterpartyResult({code:'counterparty_form_status',error:counterpartyStatus(counterpartyForm)});

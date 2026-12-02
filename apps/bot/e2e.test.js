@@ -1179,9 +1179,15 @@ test('model-requested directory resolves same-name IDs only in the issuing chat'
  for(const [post,chatId] of [[owner,two],[other,foreign]])assert.equal((await post({...click,chatId}))[0],409);
  assert.equal((await owner({...click,selection:{...selection,id:'missing'}}))[0],409);
  rows=rows.slice(0,1);assert.equal((await owner(click))[0],409);rows.push({id:'p1',name:'Одно имя'});
- unavailable=true;assert.equal((await owner(click))[0],503);
- unavailable=false;const [status,selected]=await owner(click);assert.equal(status,200);assert.equal(selected.message,'Выбран p1');assert(!selected.draft && !selected.ticket);
- assert.equal((await owner(click))[0],409);
+ unavailable=true;
+ const [fallbackStatus,bankSelection]=await owner(click);
+ assert.equal(fallbackStatus,200);assert.equal(bankSelection.source,'bank');
+ assert.match(bankSelection.message,/недоступен.*Одно имя \(p1\) выбран/iu);assert.equal(bankSelection.payeeDirectory,undefined);
+ assert.ok(bankSelection.actionLog.includes('terms_incomplete'));assert(!bankSelection.draft && !bankSelection.ticket);
+ unavailable=false;assert.equal((await owner(click))[0],409);
+ const nextAsk={...ask,chatId:await create(owner)},nextOffer=(await owner(nextAsk))[1].payeeDirectory;
+ const [status,selected]=await owner({...click,chatId:nextAsk.chatId,selection:{id:'p1',listId:nextOffer.listId}});
+ assert.equal(status,200);assert.equal(selected.message,'Выбран p1');assert(!selected.draft && !selected.ticket);
  rows=[];assert.deepEqual((await owner(ask))[1].payeeDirectory.payees,[]);
 });
 
