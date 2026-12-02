@@ -181,3 +181,35 @@ test('cold workers open legacy SQLite sessions without exposing the retired reso
   }
   assert.equal([...blobs.objects.values()][0].etag,stored.etag);
 });
+
+test('protected bank binds every SQLite read and write to the dedicated Blob store',async()=>{
+  const {bankRuntime}=await import('./bank-runtime.mjs')
+  const config={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'preview/protected-contour',
+    BANK_SERVICE_KEY:'shared-service-'.repeat(3),BANK_APPROVAL_KEY:'shared-approval-'.repeat(3),
+    BLOB_READ_WRITE_TOKEN:'vercel_blob_rw_shared_ordinary-token',
+    CONTOUR_BANK_SERVICE_KEY:serviceKey,CONTOUR_BANK_APPROVAL_KEY:approvalKey,
+    CONTOUR_BLOB_READ_WRITE_TOKEN:'vercel_blob_rw_contour_isolated-token'}
+  const memory=fakeBlob(), operations=[]
+  const blobs={
+    get(path,opts){operations.push(['get',opts.token]);return memory.get(path,opts)},
+    put(path,bytes,opts){operations.push(['put',opts.token]);return memory.put(path,bytes,opts)},
+  }
+  for(const change of [{VERCEL_ENV:'production'}, {CONTOUR_BLOB_READ_WRITE_TOKEN:undefined},
+    {CONTOUR_BANK_SERVICE_KEY:undefined}, {CONTOUR_BANK_APPROVAL_KEY:undefined},
+    {CONTOUR_BANK_SERVICE_KEY:config.BANK_APPROVAL_KEY}, {BLOB_STORE_ID:'store_contour'},
+    {CONTOUR_BLOB_READ_WRITE_TOKEN:'vercel_blob_rw_shared_second-token'},
+    {VERCEL_BLOB_API_URL:'https://ordinary-storage.invalid'}]){
+    assert.throws(()=>bankRuntime({...config,...change},blobs))
+  }
+  const bank=bankRuntime(config,blobs)
+  const call=(path,token,method)=>bank(new Request('https://bank.invalid/v1/'+path,{method,headers:{authorization:'Bearer '+token}}))
+  assert.equal((await call('sessions',config.BANK_SERVICE_KEY,'POST')).status,401)
+  assert.deepEqual(operations,[])
+  const response=await call('sessions',serviceKey,'POST')
+  assert.equal(response.status,201)
+  const {sessionToken}=await response.json()
+  const accounts=await call('accounts',sessionToken,'GET')
+  assert.equal(accounts.status,200)
+  assert.ok((await accounts.json()).accounts.length)
+  assert.deepEqual(operations,[['put',config.CONTOUR_BLOB_READ_WRITE_TOKEN],['get',config.CONTOUR_BLOB_READ_WRITE_TOKEN]])
+})

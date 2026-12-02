@@ -1,14 +1,12 @@
-import {handler} from '../core.mjs'
-import {blobSqliteStore} from '../blob-sqlite.mjs'
+import {bankRuntime} from '../bank-runtime.mjs'
 
 let handle
 export default {
   async fetch(request) {
-    handle ??= handler({
-      store:blobSqliteStore(),
-      serviceKey:process.env.BANK_SERVICE_KEY,
-      approvalKey:process.env.BANK_APPROVAL_KEY,
-    })
+    try { handle ??= bankRuntime(process.env) }
+    catch {
+      return Response.json({error:'bank_configuration_unavailable'}, {status:503,headers:{'Cache-Control':'no-store'}})
+    }
     return handle(request)
   },
 }

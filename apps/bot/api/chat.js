@@ -5,6 +5,9 @@ import {localPaymentIssue,draftIssue,failedDraftState,issueSummary,issueRules,un
 import {verifiedFunds,fundsDescription,groupShortfall} from '../payment-funds.js';
 import {chatTiming} from '../chat-timing.js';
 import {requestCompletion} from '../model-transport.js';
+import {previewCompletion} from '../contour-completion.js';
+import {isContour,contourEnv} from '../contour.js';
+import {contourUnavailable} from '../contour-unavailable.js';
 import {isDocumentSelector,requestedDocumentNumbers} from '../document-selectors.js';
 import {chartDateReply,isDestinationChoiceReply,refersToReadDocument,requiresDocumentContext,documentReferenceTool} from '../review-destinations.js';
 import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
@@ -32,7 +35,6 @@ import {declinesRepeat,misstatesRepeatRefusal,postedOutgoing,repeatChoicesText,r
 import {sessionStore} from '../sessions.js';
 import {createHash,createHmac, randomUUID} from 'node:crypto';
 
-const deepseek = 'deepseek/deepseek-v4-flash-0731';
 const id = {type:'string', pattern:'^[a-zA-Z0-9_-]{1,80}$'};
 const accountId={type:'string',enum:['main','reserve','usd','archive']};
 const proposal = {accountId,payeeId:id,amountMinor:{type:'integer',minimum:1,maximum:1000000000},currency:{type:'string',enum:['BYN','USD']}};
@@ -333,7 +335,9 @@ function transactionPage(records){
  }
  return page;
 }
-export function makeHandler(env=process.env, request=fetch){
+export function makeHandler(config=process.env, request=fetch){
+ let env;
+ try { env=contourEnv(config) } catch { return contourUnavailable }
  let store;
  return async function handler(req,res){
  const timingStarted=performance.now();
@@ -532,8 +536,21 @@ export function makeHandler(env=process.env, request=fetch){
  const card=refreshPayees||createCounterparty||openReview||applyReview||documentAction(body.action)||isChat||prepare||historyAction||overview||floorAction||promiseAction(body.action)?undefined:tokens.open(body.ticket,promiseDecision?'promise':body.action==='incoming'?'incoming':'draft');
  if(card)check(card.sid===sid);
  const base=new URL(env.BANK_URL);check(base.protocol==='https:'||(base.protocol==='http:'&&base.hostname==='127.0.0.1'));
- const key=env.OPENROUTER_API_KEY?.trim() || env.OPEN_ROUTER_API_KEY?.trim();
- if(isChat&&!key?.trim())return send(503,{code:'model_key_missing',error:'Модель отключена. Настройте серверный ключ OpenRouter.'});
+ const protectedModel=isContour(env);
+ const key=protectedModel?undefined:env.OPENROUTER_API_KEY?.trim() || env.OPEN_ROUTER_API_KEY?.trim();
+ let complete;
+ if(isChat){
+   if(protectedModel){
+     try{complete=previewCompletion(env,request)}
+     catch{return send(503,{code:'model_config_missing',error:'Помощник временно недоступен. Обратитесь к администратору.'})}
+   }else{
+     if(!key)return send(503,{code:'model_key_missing',error:'Модель отключена. Настройте серверный ключ OpenRouter.'});
+     complete=(body,signal)=>requestCompletion(request,key,{
+       model:'deepseek/deepseek-v4-flash-0731',reasoning:{effort:'low'},service_tier:'default',...body,
+       provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}},
+     },signal);
+   }
+ }
  const bankKeyMissing={code:'bank_key_missing',error:'Сервис банка отключён. Настройте серверный ключ доступа к банку.'};
  if(!sid && !(env.BANK_SERVICE_KEY?.length>=32))return send(503,bankKeyMissing);
  let db,session;
@@ -1078,6 +1095,10 @@ export function makeHandler(env=process.env, request=fetch){
    return send(200,{...narrative,...(counterpartyForm?{counterpartyForm}:{}),...(payerDirectory?{payerDirectory}:{})});
  }
  const providerFailure=(code,error)=>{
+   if(protectedModel){
+     if(['model_route','model_credits','model_auth'].includes(code))error='Помощник временно недоступен. Обратитесь к администратору.';
+     else error=error.replace('OpenRouter','Сервис модели');
+   }
    if(code.startsWith('model_')){
      if(selectedMissing?.length && paymentIssue?.missingFields?.length){
        const notice=code==='model_malformed'?'':'Помощник временно недоступен. ';
@@ -1397,7 +1418,7 @@ export function makeHandler(env=process.env, request=fetch){
      referringToDocument && requestedTool==='reviewDestination'?[documentReferenceTool(readReference?.lastReadId)]:
      reviewRoute && requestedTool===reviewRoute.name?tools.filter(t=>t.function.name===requestedTool):tools;
    finishModel=timing.begin('model');
-   const response=await requestCompletion(request,key,{model:deepseek,reasoning:{effort:"low"},service_tier:'default',messages:grounded,...(toolChoice==='none'?{}:{tools:availableTools}),tool_choice:toolChoice,provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}}},client.signal);
+   const response=await complete({messages:grounded,...(toolChoice==='none'?{}:{tools:availableTools}),tool_choice:toolChoice},client.signal);
    if(!response.ok){
      category=completionCategory(response.status);
      if(response.status===429){

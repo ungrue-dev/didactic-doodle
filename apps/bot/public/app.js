@@ -28,7 +28,7 @@ async function ensureBankSession(){
    await bootstrap;
  }
 }
-const voice=installVoice({input,prepareSession:ensureBankSession});
+const voiceReady=installVoice({input,prepareSession:ensureBankSession});
 async function post(body){
  if(body.action==='chat'){
    await ensureBankSession();
@@ -271,7 +271,7 @@ function renderFunds(parent,data){
 }
 function renderAssistantAnswer(row,text,events,review){
  markdown(row,text);
- voice.addSpeaker(row);
+ void voiceReady.then(voice=>voice?.addSpeaker(row));
  renderActionLog(row,events);
  renderWorkspaceReview(row,review,workspaceUI);
  if(!Array.isArray(events))return;
@@ -310,7 +310,7 @@ let navigating=false;
 function updateComposer(){
  const disabled=navigating || sending.has(historyUI?.thread);
  form.querySelector('button').disabled=disabled;
- voice.setBlocked(disabled);
+ void voiceReady.then(voice=>voice?.setBlocked(disabled));
 }
 function notifyError(message){
  const note=add(log,'p',message);note.setAttribute('role','alert');
@@ -338,7 +338,7 @@ historyUI=installHistory({
  activate(messages,error,background,nodes){
    for(const dialog of log.querySelectorAll('.counterparty-dialog[open]'))dialog.close();
    payerUI.clear();
-   voice.reset();input.setCustomValidity('');
+   void voiceReady.then(voice=>voice?.reset());input.setCustomValidity('');
    log.replaceChildren(...(nodes||[]));input.value='';
    const lastDraftAnswer=messages.findLast(m=>m.actionLog?.includes('draft_created'));
    for(const message of messages){

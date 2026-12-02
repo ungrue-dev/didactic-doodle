@@ -1,3 +1,4 @@
+import {isContour} from './contour.js';
 import {boundedJson} from './guards.js';
 
 const criteria=Object.freeze({
@@ -31,6 +32,7 @@ export async function classifyIntent({env,request,key,message,context,signal,tim
     timing?.recordJev(performance.now()-started,status,intent);
     return {status,intent};
   }
+  if(isContour(env))return result('skipped');
   const enabled=env.JEV_ENABLED===undefined
     ?(env.VERCEL_ENV==='production' || !env.VERCEL_ENV && env.NODE_ENV==='production')
     :env.JEV_ENABLED==='true';
