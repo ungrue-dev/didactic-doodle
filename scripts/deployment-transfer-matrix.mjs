@@ -197,6 +197,19 @@ cases.push({group:'extras',name:'extras/recipient-click',async run(ctx) {
   await ctx.check(await ctx.say('93 BYN'),9300)
 }})
 
+cases.push({group:'extras',name:'extras/selected-payee-then-imperative',recipient:'Кружок «Оттиск»',async run(ctx) {
+  const opening = await ctx.say('Оплати')
+  await ctx.check(opening)
+  const directory = opening.payeeDirectory
+  assert.ok(directory?.payees.some(row => row.id === ctx.payee.id), 'Missing counterparty in picker')
+  const chosen = await ctx.say('Выбираю получателя: '+ctx.payee.name+' ('+ctx.payee.id+')', {
+    selection:{listId:directory.listId, id:ctx.payee.id}
+  })
+  await ctx.check(chosen, undefined, {knownPayee:true})
+  const complete = await ctx.say('переведи 38 руб. с основного счёта')
+  await ctx.check(complete, 3800)
+}})
+
 cases.push({group:'extras',name:'extras/empty-then-selected-then-reserve',async run(ctx) {
   const first = await ctx.say('Переведи денег')
   await ctx.check(first, undefined, {mask:0})

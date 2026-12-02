@@ -861,7 +861,14 @@ export function makeHandler(env=process.env, request=fetch){
    }
    active={...active,payeeId:selectedPayee.id,key:active?.key||randomUUID(),until:Date.now()+120000};
    delete active.recipientHint;delete active.confirmPayee;
-
+ }
+ const selectedMissing=selectedPayee?Object.keys(proposal).filter(key=>active[key]===undefined):undefined;
+ if(selectedMissing?.length){
+   // The click is verified user input even when the subsequent model summary fails.
+   await remember({...session,collection:active,payeeOffer:undefined});
+   const terms=Object.fromEntries(Object.keys(proposal).filter(key=>active[key]!==undefined).map(key=>[key,active[key]]));
+   transferUpdate={binding,operation:active.key,terms};
+   actions.events.push('terms_incomplete');
  }
  // The archive identifies the immediately preceding card. Its short-lived bank context
  // belongs to this exact chat and banking session, including after switching tabs.
@@ -1014,13 +1021,16 @@ export function makeHandler(env=process.env, request=fetch){
  },body.message);
  messages[0].content+=' Для нескольких отдельных платежей используй proposeBatch одним вызовом со всеми строками. Для каждой укажи quote из requestedRows или её дословный фрагмент с суммой. Общие реквизиты могут быть названы один раз. Сверь ID по справочнику. Сумма после «по» относится ко всем только при явном общем условии. При неизвестных полях опусти их и вызови proposeBatch со всеми строками. По результату проверки уточни номер строки и недостающие сведения. Для короткого уточнения по batchAwaitingDetails повтори все исходные quote и добавь к аргументам строки уточнённые поля. Каждый черновик подтверждается отдельно.';
  if(repeating)messages.splice(-1,0,{role:'system',content:'Пользователь повторяет проведённый исходящий платёж. Вызови transactions без фильтра. Для selected вызови transactionReference в режиме repeat с указанными ID, затем при sufficient вызови propose с точными verifiedTerms. При clarify_once задай один вопрос и перечисли варианты по порядку с номерами и ID. При unresolved, no_matching_payment, history_changed или недоступных условиях объясни результат без нового вопроса. Сообщай о черновике только после pending_human_review. Формулируй ответ своими словами.'});
- const selectedReady=Boolean(selectedPayee && Object.keys(proposal).every(key=>active[key]!==undefined));
+ const selectedReady=selectedMissing?.length===0;
  let readyToPropose=selectedReady || Boolean(writtenTerms),serverDraftResult;
  let collectedThisTurn=Boolean(writtenTerms) || selectedReady, cards=[], sealed=negativeFloor || batchOverLimit || Boolean(collection && !collection.complete), checkedRecipient, accountRows;
  const cardData=()=>cards.length===1?cards[0]:cards.length?{drafts:cards}:{};
  let paymentReport;
  let paymentIssue=batchOverLimit?localPaymentIssue({validation:'batch_limit'}):null;
- if(selectedPayee && !selectedReady)sealed=true;
+ if(selectedMissing?.length){
+   paymentIssue=localPaymentIssue({missingFields:selectedMissing.map(key=>paymentFieldLabels[key])});
+   sealed=true;
+ }
  const allCardsReady=()=>cards.length>0 && !paymentIssue &&
    (!paymentReport || paymentReport.rows.length===cards.length && paymentReport.rows.every(row=>row.state==='pending'));
  function sendVerifiedCards(){
@@ -1060,6 +1070,10 @@ export function makeHandler(env=process.env, request=fetch){
  }
  const providerFailure=(code,error)=>{
    if(code.startsWith('model_')){
+     if(selectedMissing?.length && paymentIssue?.missingFields?.length){
+       const notice=code==='model_malformed'?'':'Помощник временно недоступен. ';
+       return sendPaymentResult({source:'bank',message:notice+'Получатель '+selectedPayee.name+' ('+selectedPayee.id+') выбран. '+paymentIssue.next});
+     }
      if(decision?.bankStatus)return send(200,{source:'bank',message:decision.bankStatus});
      if(promiseReview)return sendPromiseStatus();
      if(counterparty)return sendCounterpartyResult({code:'counterparty_form_status',error:counterpartyStatus(counterpartyForm)});
@@ -1384,10 +1398,6 @@ export function makeHandler(env=process.env, request=fetch){
    }
    return send(200,{source:'model',message:message.slice(0,2400),...form});
  }
- if(selectedPayee && !selectedReady){
-   const missingFields=Object.keys(proposal).filter(key=>active[key]===undefined).map(key=>paymentFieldLabels[key]);
-   paymentIssue=localPaymentIssue({missingFields});
- }
  // Collect every recognized payment fragment before accepting prose or another tool. In particular,
  // a later account choice must not resurrect the previous amount after an explicit correction.
  if(collecting && expectedTool==='collect'){
@@ -1553,7 +1563,6 @@ export function makeHandler(env=process.env, request=fetch){
        active={...active,confirmPayee:Boolean(asks)};await remember({...session,collection:active});
      }
    }
-   if(selectedPayee && !cards.length){await remember({...session,collection:active,payeeOffer:undefined});transferUpdate={binding,operation:active.key,terms:Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]]))}}
    if(!selectedPayee && !directory && session.payeeOffer)await remember({...session,payeeOffer:undefined});
    return sendPaymentResult({source:'model',message:answer,...(payerDirectory?{payerDirectory}:{}),...(workspaceReview?{workspaceReview}:{}),...(promiseReview?{promiseReview}:{}),...(accountRows?{accounts:accountRows}:{}),...cardData()});
  }

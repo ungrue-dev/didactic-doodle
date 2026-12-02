@@ -1179,9 +1179,15 @@ test('model-requested directory resolves same-name IDs only in the issuing chat'
  for(const [post,chatId] of [[owner,two],[other,foreign]])assert.equal((await post({...click,chatId}))[0],409);
  assert.equal((await owner({...click,selection:{...selection,id:'missing'}}))[0],409);
  rows=rows.slice(0,1);assert.equal((await owner(click))[0],409);rows.push({id:'p1',name:'Одно имя'});
- unavailable=true;assert.equal((await owner(click))[0],503);
- unavailable=false;const [status,selected]=await owner(click);assert.equal(status,200);assert.equal(selected.message,'Выбран p1');assert(!selected.draft && !selected.ticket);
- assert.equal((await owner(click))[0],409);
+ unavailable=true;
+ const [fallbackStatus,bankSelection]=await owner(click);
+ assert.equal(fallbackStatus,200);assert.equal(bankSelection.source,'bank');
+ assert.match(bankSelection.message,/недоступен.*Одно имя \(p1\) выбран/iu);assert.equal(bankSelection.payeeDirectory,undefined);
+ assert.ok(bankSelection.actionLog.includes('terms_incomplete'));assert(!bankSelection.draft && !bankSelection.ticket);
+ unavailable=false;assert.equal((await owner(click))[0],409);
+ const nextAsk={...ask,chatId:await create(owner)},nextOffer=(await owner(nextAsk))[1].payeeDirectory;
+ const [status,selected]=await owner({...click,chatId:nextAsk.chatId,selection:{id:'p1',listId:nextOffer.listId}});
+ assert.equal(status,200);assert.equal(selected.message,'Выбран p1');assert(!selected.draft && !selected.ticket);
  rows=[];assert.deepEqual((await owner(ask))[1].payeeDirectory.payees,[]);
 });
 
@@ -1636,7 +1642,7 @@ test('assistant rejects embedded private promise and counterparty context but de
 
 test('the last verified transfer field creates exactly one pending bank draft even if the model only claims it appeared',async t=>{
   const {start}=await import('../../scripts/loopback.mjs');
-  const required=[],settled=[];
+  const required=[],settled=[];let clickNarration;
   const message=(name,args)=>({role:'assistant',tool_calls:[{id:'one',type:'function',function:{name,arguments:JSON.stringify(args)}}]});
   const model=(_url,options)=>{
     const {messages,tool_choice}=JSON.parse(options.body),tool=tool_choice?.function?.name;
@@ -1647,6 +1653,8 @@ test('the last verified transfer field creates exactly one pending bank draft ev
     if(result){
       settled.push(result.status || result.validation);
       reply={role:'assistant',content:result.status==='pending_human_review'?'Проверьте карточку перевода.':'Остатка на счёте недостаточно.'};
+    }else if(clickNarration && prompt.startsWith('Выбираю получателя')){
+      reply={role:'assistant',content:clickNarration==='invalid'?null:'Кому перевести? Выберите получателя из списка.'};
     }else if(tool==='propose'){
       required.push(prompt);
       if(prompt==='7500 BYN')reply=message('propose',{accountId:'reserve',currency:'BYN',amountMinor:1,payeeId:'p0'});
@@ -1657,7 +1665,8 @@ test('the last verified transfer field creates exactly one pending bank draft ev
     else reply={role:'assistant',content:'Уточните оставшиеся условия перевода.'};
     return Response.json({choices:[{message:reply}]});
   };
-  const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+  const redis=fixtureRedis();
+  const demo=await start(0,{model,redis,seed:()=>42});t.after(demo.close);
   const jar=new Map();
   const cookie=()=>[...jar.values()].join('; ');
   async function post(data,status=200){
@@ -1671,6 +1680,7 @@ test('the last verified transfer field creates exactly one pending bank draft ev
     [['7к','нет, пусть будет 7500 BYN','с основного','select'],750000],
     [['select','с основного','7500 BYN'],750000],
     [['select','переведи 38 руб. с основного счёта'],3800],
+    [['select','expire','переведи 39 руб. с основного счёта'],3900],
     [['select','сумма: 12,75 руб.','счёт списания — Основной'],1275],
     [['select','поправка: получатель — Бумага «Крапинка»','с основного','22 BYN'],2200,'Бумага «Крапинка»'],
     [['с основного','select','999999 BYN'],null],
@@ -1684,8 +1694,11 @@ test('the last verified transfer field creates exactly one pending bank draft ev
       if(step==='select'){
         const p=directory.payees.find(p=>p.id==='p21');assert(p);
         click={action:'chat',chatId,requestId:randomUUID(),message:'Выбираю получателя: '+p.name+' ('+p.id+')',selection:{id:p.id,listId:directory.listId}};
+        clickNarration=expected===3800?'wrong':expected===3900?'invalid':undefined;
         result=await post(click);
-      }else result=await ask(step);
+        clickNarration=undefined;
+      }else if(step==='expire')await redis.elapse();
+      else result=await ask(step);
       directory=result.payeeDirectory || directory;
     }
     assert.equal(result.draft?.amountMinor??null,expected);
@@ -1702,7 +1715,17 @@ test('the last verified transfer field creates exactly one pending bank draft ev
     }else assert(result.actionLog.includes('terms_insufficient'));
     assert.equal((await activity('pending')).length,previous+(expected?1:0));
   }
-  assert.equal(required.length,6);assert.deepEqual(settled,[...Array(5).fill('pending_human_review'),'insufficient_funds']);
+  const interrupted=(await post({action:'newChat'})).chat.id;
+  const ask=(message,extra={})=>post({action:'chat',chatId:interrupted,requestId:randomUUID(),message,...extra});
+  const offered=(await ask('Оплати')).payeeDirectory,chosen=offered.payees.find(p=>p.id==='p21');
+  clickNarration='wrong';
+  const recorded=await ask('Выбираю получателя: '+chosen.name+' ('+chosen.id+')',{selection:{listId:offered.listId,id:chosen.id}});
+  clickNarration=undefined;
+  assert.ok(recorded.actionLog.includes('terms_incomplete'));assert.equal(recorded.payeeDirectory,undefined);
+  assert.equal((await ask('создай документ')).documentForm?.mode,'create');
+  const unrelated=await ask('переведи 38 руб. с основного счёта');
+  assert.equal(unrelated.draft,undefined);assert(unrelated.payeeDirectory);
+  assert.equal(required.length,7);assert.deepEqual(settled,[...Array(6).fill('pending_human_review'),'insufficient_funds']);
   assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
   assert.deepEqual(await activity('transactions'),ledger);
 });
