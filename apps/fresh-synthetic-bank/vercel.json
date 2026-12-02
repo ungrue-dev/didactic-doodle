@@ -1,4 +1,5 @@
 {
+  "ignoreCommand": "git log -1 --format=%s | grep -Fq '[source-only:contour-20261202]'",
   "outputDirectory": "public",
   "rewrites": [
     {
