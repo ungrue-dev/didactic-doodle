@@ -345,7 +345,7 @@ export function makeHandler(config=process.env, request=fetch){
  let replayPromise=false,conversation=[],promiseInputs=[],priorPromiseBinding,promiseBinding,paymentTrail=[],awaitingTransfer=false,transferInterrupted=false,lastPaymentQuestion=false,lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
  const actions=agentActions();
  const reviewedKeys=[];
- let replay,requestProof,originalBinding,lastDraftProof,staleCollectionClear=false;
+ let replay,requestProof,originalBinding,lastDraftProof,staleCollectionClear=false,collectionStopped=false;
  const send=async(status,data)=>{
    if(typeof data.message==='string')data={...data,message:displayPlanTerms(data.message)};
    if(typeof data.error==='string')data={...data,error:displayPlanTerms(data.error)};
@@ -514,6 +514,7 @@ export function makeHandler(config=process.env, request=fetch){
      if(typeof accepted!=='string')throw new MemoryUnavailable();
      const window=await history.conversation(body.chatId,requestId,body.message,accepted);
      replay=window.replay;lastDraftProof=window.lastDraftProof;staleCollectionClear=window.retryOrEarlierTurn;
+     collectionStopped=window.collectionStopped;
      if(replay){
        record=undefined;
        const sameInput=replay.proof?replay.proof.requestProof===requestProof:replay.user===body.message;
@@ -855,7 +856,7 @@ export function makeHandler(config=process.env, request=fetch){
  }
  const binding=originalBinding;
  const resumeRequested=/^продолж(?:и|им)(?: этот)? перевод[.!]?$/iu.test(body.message.trim());
- const continuePayment=!transferInterrupted || resumeRequested;
+ const continuePayment=!collectionStopped && (!transferInterrupted || resumeRequested);
  let active=continuePayment && session.collection?.until>Date.now()?session.collection:null;
  const verified=continuePayment && savedTransfer?.binding===binding?{...savedTransfer.terms,...(savedTransfer.requiresAccount && {requiresAccount:true})}:null;
  const outstanding=active || (awaitingTransfer?verified:null);
@@ -1100,6 +1101,10 @@ export function makeHandler(config=process.env, request=fetch){
    }
    if(verifiedDocument && code.startsWith('model_'))return send(200,{source:'bank',message:documentEvidenceReply(recordRequest,verifiedDocument)});
    if(code.startsWith('model_')){
+     if(workspaceReview?.preview.kind==='reviewPromise' && workspaceReview.preview.mode==='cancel'){
+       const {buttonLabel,finalButton}=reviewPresentation(workspaceReview.preview);
+       return send(200,{source:'bank',workspaceReview,message:'Чтобы проверить план-поступление, нажмите «'+buttonLabel+'». Отмену можно подтвердить в форме кнопкой «'+finalButton.label+'».'});
+     }
      if(verifiedDraftState)return sendDraftState();
      if(verifiedAccountSelection)return send(200,{source:'bank',message:accountQuestion()});
      if(verifiedPlanRows)return send(200,{source:'bank',message:bankPlanTable(verifiedPlanRows,planColumns)});
@@ -1147,14 +1152,16 @@ export function makeHandler(config=process.env, request=fetch){
  const resumesPayment=Boolean(active && resumeRequested);
  const acceptsPayee=Boolean(active?.confirmPayee && /^да[.!]?$/iu.test(body.message.trim()));
  const namesCandidate=Boolean(active?.recipientHint?.length && /^да,\s+/iu.test(body.message.trim()));
- const collecting=!stopCollection && !declinedRepeat && !collection && !repeating && !body.selection && Boolean(
+ const onlyAccount=fragment && Object.keys(fragment).length===1 && fragment.accountId;
+ const accountAfterStop=protectedModel && collectionStopped && !body.selection &&
+   !counterparty && !collection && !repeating && !reviewRoute && !needsBatch && onlyAccount;
+ const collecting=!accountAfterStop && !stopCollection && !declinedRepeat && !collection && !repeating && !body.selection && Boolean(
    choiceReply || resumesPayment || acceptsPayee || namesCandidate || asksAmountAndPayee ||
    (writtenFields && !writtenTerms) || (active && fragment) || standaloneName && !standaloneName.suffix && categoryForms[words(body.message)]
  );
  const statementAllowed=!collecting && !needsBatch && !collection && !repeating && !reviewRoute;
- const accountWithoutOrder=protectedModel && statementAllowed && !active && !body.selection && !resumeRequested &&
-   !counterparty && !lastReview && (transferInterrupted || !savedTransfer?.operation && !lastPaymentQuestion) &&
-   fragment && Object.keys(fragment).length===1 && fragment.accountId;
+ const accountWithoutOrder=accountAfterStop || protectedModel && statementAllowed && !active && !body.selection && !resumeRequested &&
+   !counterparty && !lastReview && (transferInterrupted || !savedTransfer?.operation && !lastPaymentQuestion) && onlyAccount;
  let verifiedAccountSelection;
  const accountQuestion=()=>verifiedAccountSelection
    ?'Что вы хотите сделать со счётом «'+verifiedAccountSelection.name+'»?'
@@ -1326,7 +1333,7 @@ export function makeHandler(config=process.env, request=fetch){
        // Replaying an older cancellation must not discard a newer collection.
        finish('terms_clear_checked');sealed=true;return {alreadyHandled:true,cleared:false,bankChanged:false};
      }
-     const hadCollection=Boolean(session.collection || session.payeeOffer?.operation || session.amountChoice || savedTransfer?.binding===binding);
+     const hadCollection=!collectionStopped && Boolean(session.collection || session.payeeOffer?.operation || session.amountChoice || savedTransfer?.binding===binding);
      if(hadCollection){
        const {collection,amountChoice,payeeOffer,...rest}=session;
        await remember(rest);
@@ -1450,15 +1457,22 @@ export function makeHandler(config=process.env, request=fetch){
  const roundStarted=performance.now();
  let finishModel;
  try{
-   const finalContext=toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards,serverDraftResult):messages;
-   const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?systemPrompt('Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать соответствующее имя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')):m):messages;
+   const cancelReview=toolChoice==='none' && workspaceReview?.preview.kind==='reviewPromise' && workspaceReview.preview.mode==='cancel';
+   const finalContext=cancelReview?[messages[0],...messages.slice(messages.findLastIndex(message=>message.role==='user'))]:
+     toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards,serverDraftResult):messages;
+   const finalInstructions=cancelReview
+     ?'Клиент видит карточку выбранного план-поступления. Коротко предложи проверить её своими словами по-русски. Отмену отдельно подтверждает сам клиент внутри формы. Реквизиты уже видны. Если называешь кнопку, используй её подпись из результата банка.'
+     :'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать соответствующее имя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'');
+   const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?systemPrompt(finalInstructions):m):messages;
    const rules=decision?.kind==='workspaceDecision'?proposalInstructions:narrationRules(facts);
    const hint=jev.status==='ok'?'Предполагаемая тема по классификатору JeV: '+jev.intent+'. Проверенные поля и фактические результаты инструментов имеют приоритет.':null;
    const instructions=[];
    if(definitionOnly)instructions.push('Клиент просит только объяснить банковский термин. Дай краткое определение. Для такого вопроса никакие реквизиты не требуются.');
-   if(protectedModel)instructions.push('Имена и идентификаторы могут быть заменены временными ссылками. Копируй ссылку дословно из проверенных данных или enum инструмента. Она обозначает того же контрагента, счёт или документ в пределах этого запроса.');
-   if(hint)instructions.push(hint);
-   if(stopCollection)instructions.push('Речь только о сборе реквизитов незаконченного перевода в этом чате. В первом раунде вызови collect с mode=clear. По результату своими словами объясни, завершена ли подготовка. Если сбор уже был остановлен или не начинался, так и скажи. Этот инструмент не отменяет банковский черновик и не меняет проведённый платёж.');
+   if(protectedModel && !cancelReview)instructions.push('Имена и идентификаторы могут быть заменены временными ссылками. Копируй ссылку дословно из проверенных данных или enum инструмента. Она обозначает того же контрагента, счёт или документ в пределах этого запроса.');
+   if(hint && !cancelReview)instructions.push(hint);
+   if(stopCollection)instructions.push(requestedTool==='collect'
+     ?'Останови сбор реквизитов незаконченного перевода в этом чате. Вызови назначенный инструмент с аргументом из его схемы.'
+     :'Коротко скажи клиенту своими словами, остановлен ли сбор реквизитов. Если до этого сбор уже остановлен или не начинался, так и скажи. Опиши только результат для клиента. Не цитируй названия команд и их параметры.');
    if(boundStatement && requestedTool==='transactions')instructions.push('Фильтры точного запроса уже проверены сервером. Вызови transactions один раз с пустыми аргументами {}.');
    if(recordRequest?.name==='documents' && requestedTool==='documents')instructions.push('Нужен перечень документов. Вызови documents с пустыми аргументами {}.');
    if(verifiedDocument)instructions.push('Дай краткий ответ своими словами. После своего предложения вставь значение quote: оно дословно раскроется в запрошенные названия или в номер и условия документа. Значение body обозначает реальный текст документа. Не утверждай, что документ или условия недоступны.',{data:{quote:documentEvidenceReply(recordRequest,verifiedDocument)}});
@@ -1640,6 +1654,14 @@ export function makeHandler(config=process.env, request=fetch){
    return sendCounterpartyResult(narrative);
  }
  if(!m.tool_calls?.length){
+   if(stopCollection && !expectedTool && typeof m.content==='string'){
+     // Some providers annotate an otherwise usable sentence with their tool argument.
+     m.content=m.content.replace(/\s*\([^()\n]{0,100}\b(?:mode\s*[:=]\s*["']?clear\b|cleared\s*[:=]\s*(?:true|false))[^()\n]{0,100}\)/giu,'').trim();
+     if(!m.content || /\b(?:mode|clear|cleared|collect|bankChanged|alreadyHandled)\b/iu.test(m.content)){
+       if(round>=4)return providerFailure('model_malformed',completionErrors.malformed);
+       messages.push(systemPrompt('Напиши короткое сообщение для клиента по-русски без программного кода и названия инструмента.'));continue;
+     }
+   }
    if(verifiedAccountSelection){
      const answer=m.content?.trim()||'';
      const question=answer.length<=320 && answer.includes('?') && /(?:что|какую|какая|для чего|зачем)/iu.test(answer) &&

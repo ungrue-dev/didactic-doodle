@@ -227,6 +227,13 @@ test('review guidance uses the human controls of each actual screen',async()=>{
   assert(conflatesReviewButtons('Нажмите «Проверить изменение порога» — именно она сохранит и вносит изменение.',floor));
   assert(!conflatesReviewButtons('«Проверить изменение порога» откроет форму. Эта кнопка не вносит изменения. Для сохранения нажмите «Сохранить порог».',floor));
   assert(!conflatesReviewButtons('«Проверить изменение порога» откроет форму. В ней нажмите «Сохранить порог» — именно она вносит изменение.',floor));
+  const preview={kind:'reviewPromise',mode:'cancel'},cancel=reviewPresentation(preview);
+  assert(!conflatesReviewButtons('Проверьте выбранное план-поступление в карточке.',cancel));
+  assert(conflatesReviewButtons('Нажмите «Проверить план-поступление», и запись отменится автоматически.',cancel));
+  assert(claimsWorkspaceExecution('Отмена уже подтверждена.',preview));
+  assert(claimsWorkspaceExecution('План-поступление уже отменено, но больше ничего делать не нужно.',preview));
+  assert(!claimsWorkspaceExecution('План-поступление не отменено. Откройте карточку для проверки.',preview));
+  assert(!claimsWorkspaceExecution('Запись будет отменена после нажатия «Подтвердить отмену».',preview));
 });
 
 test('stored currency-only chart action can reopen only on one bank-confirmed account',async()=>{

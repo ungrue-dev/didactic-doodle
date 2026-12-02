@@ -83,8 +83,10 @@ async function conversation(previousSessionPayee) {
     {role: 'tool', tool_call_id: read.tool_calls[0].id, content: JSON.stringify(bankEvidence)}],
     tools: [proposal], tool_choice: choose('propose')});
   if (previousSessionPayee) {
-    await assert.rejects(secondRound);
-    assert.equal(requests.length, 2);
+    await assert.rejects(secondRound,{code:'contour_model_reply_invalid'});
+    assert.equal(requests.length, 3);
+    assert.deepEqual(requests[2].messages.slice(1),requests[1].messages);
+    assert.ok(!JSON.stringify(requests[2]).includes(previousSessionPayee));
     assert.ok(encodedDraft.payeeId && encodedDraft.payeeId !== previousSessionPayee);
     return;
   }

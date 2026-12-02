@@ -1,6 +1,6 @@
 import {Agent} from 'undici';
 import {boundedJson} from './guards.js';
-import {createContourPrivacy, IncompleteContourReference, InvalidContourReply} from './contour-privacy.js';
+import {createContourPrivacy, IncompleteContourReference, InvalidContourArguments, InvalidContourReply} from './contour-privacy.js';
 import {encodeContourTools} from './contour-privacy-tools.js';
 import {contourModelCredentials} from './contour.js';
 import {requestCompletion} from './model-transport.js';
@@ -69,10 +69,15 @@ export function previewCompletion(env, request) {
     try {
       return await fetchDecoded(safeMessages);
     } catch (error) {
-      if (!(error instanceof IncompleteContourReference)) throw error;
-      // No tool has executed. Ask once using only the already-encoded round.
-      const instruction = {role:'system',content:'В предыдущем ответе ссылки были сокращены. Скопируй все нужные ссылки из данных целиком, включая скобки. Сохрани названия и остальные проверенные реквизиты.'};
-      return fetchDecoded([instruction, ...safeMessages]);
+      const abbreviated = error instanceof IncompleteContourReference;
+      if (!abbreviated && !(forced && error instanceof InvalidContourArguments)) throw error;
+      signal?.throwIfAborted();
+      // The first reply has never reached a tool. Reuse only the masked input
+      // and its reference map; do not echo even a fragment of the invalid reply.
+      const correction = forced
+        ? 'Вызови назначенный инструмент один раз. Передай JSON строго по его схеме: только разрешённые поля, все обязательные поля, включая вложенные. При пустом properties передай {} без фильтров. Значения enum и ссылки скопируй целиком из схемы и проверенных данных, включая скобки.'
+        : 'В предыдущем ответе ссылки были сокращены. Скопируй все нужные ссылки из данных целиком, включая скобки. Сохрани названия и остальные проверенные реквизиты.';
+      return fetchDecoded([{role:'system',content:correction}, ...safeMessages]);
     }
   };
 }

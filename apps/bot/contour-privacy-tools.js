@@ -61,7 +61,10 @@ export function encodeContourTools(tools, choice, privacy) {
       const base = catalog.get(tool?.function?.name);
       if (!base || tool.type !== 'function') invalid();
       const parameters = projectSchema(base.function.parameters,tool.function.parameters,privacy);
-      return {type:'function',function:{...base.function,parameters}};
+      const description = base.function.name === 'transactions' && !Object.keys(parameters.properties).length
+        ? 'Прочитать выписку по уже проверенным условиям поиска. Банк применит фильтры. Передай пустой объект {}.'
+        : base.function.description;
+      return {type:'function',function:{...base.function,description,parameters}};
     });
   }
   if (choice === 'none' || choice === 'auto' || choice === 'required') result.tool_choice = choice;

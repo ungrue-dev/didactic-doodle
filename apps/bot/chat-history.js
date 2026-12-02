@@ -117,10 +117,14 @@ export function chatHistory(env,request,sid,timing){
      if(!raw)return null;
      const turns=JSON.parse(raw);
      const messages=conversationMessages(turns.map(t=>t.pending?{...t,source:'system'}:t),requestId,query);
-     const position=turns.findLastIndex(turn=>turn.id!==requestId && Object.hasOwn(turn,'transferContext'));
+     // A recorded clear closes the order even in archives with no explicit null checkpoint.
+     const cleared=turn=>turn?.actionLog?.some(event=>event==='terms_cleared' || event==='terms_clear_checked');
+     const position=turns.findLastIndex(turn=>turn.id!==requestId && (Object.hasOwn(turn,'transferContext') || cleared(turn)));
      const last=turns[position];
+     const collectionStopped=Boolean(cleared(last));
+     const transferContext=collectionStopped?null:last?.transferContext;
      // Replay only user evidence after the last checkpoint of this specific payment.
-     const paymentTrail=last?.transferContext && turns.length-position<=12
+     const paymentTrail=transferContext && turns.length-position<=12
        ? turns.slice(position).filter(t=>t.id!==requestId && t.source!=='system').map(t=>t.user) : [];
      // Replaying a request must never borrow payer evidence from a later turn.
      const current=turns.findIndex(t=>t.id===requestId);
@@ -131,11 +135,11 @@ export function chatHistory(env,request,sid,timing){
      const later=priorTurns.slice(position+1);
      // Checking available accounts or recipients can be part of choosing payment details.
      // A separate banking task ends implicit continuation, including while Redis is warm.
-     const transferInterrupted=Boolean(last?.transferContext && later.some(turn=>
+     const transferInterrupted=Boolean(transferContext && later.some(turn=>
        turn.newDocumentForm || turn.workspaceReview || turn.promiseBinding ||
        turn.actionLog?.some(event=>!/^(?:accounts|payees|terms)_/u.test(event))));
 
-     const awaitingTransfer=Boolean(last?.transferContext?.operation && current===turns.length-1 && completed.pending &&
+     const awaitingTransfer=Boolean(transferContext?.operation && current===turns.length-1 && completed.pending &&
        later.every(t=>!t.pending && t.user===archiveText(query,'user') && t.actionLog?.length &&
          t.actionLog.every(event=>event==='terms_incomplete')) &&
        last.actionLog?.some(event=>['terms_incomplete','terms_collected','terms_insufficient'].includes(event)) &&
@@ -154,7 +158,7 @@ export function chatHistory(env,request,sid,timing){
      const lastReview=lastTurn?.actionLog?.includes('awaiting_confirmation')?'payment':
        lastTurn?.actionLog?.includes('promise_preview')?'promise':
        availableReviewKind(pointer?.preview?.kind)?'workspace:'+pointer.preview.kind:activeReminder;
-     return {remaining:100-turns.length,replay,retryOrEarlierTurn:current>=0 && (!completed.pending || current<turns.length-1),lastDraftProof:previousDraftProof(priorTurns),replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,transferInterrupted,lastPaymentQuestion,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
+     return {remaining:100-turns.length,replay,retryOrEarlierTurn:current>=0 && (!completed.pending || current<turns.length-1),lastDraftProof:previousDraftProof(priorTurns),replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,transferInterrupted,collectionStopped,lastPaymentQuestion,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async payeeQuestion(id,questionId,binding){
      const raw=await command(['HGET',key,id],4*1024*1024);

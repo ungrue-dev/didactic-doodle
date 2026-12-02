@@ -4,10 +4,11 @@ import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
 import {app} from './server.js';
 import {makeHandler} from './api/chat.js';
-import {handler} from '../fresh-synthetic-bank/core.mjs';
+import {fixtures,handler} from '../fresh-synthetic-bank/core.mjs';
 import {sqliteStore} from '../fresh-synthetic-bank/sqlite-store.mjs';
 import {fixtureRedis} from '../../scripts/fixture-redis.mjs';
 import {currentDraftReference,describesDraftState,readDraftState} from './current-draft-status.js';
+import {chatHistory} from './chat-history.js';
 
 test('protected model prepares the actual estimate and a named plan for review, including when the payer conflicts',async t=>{
   const fixture=fixtureRedis(),db=sqliteStore(':memory:');
@@ -28,15 +29,22 @@ test('protected model prepares the actual estimate and a named plan for review, 
     if((JSON.parse(sessions.get(key)).revision || '')!==previous)return Response.json({result:0});
     sessions.set(key,next);return Response.json({result:1});
   });
-  let expected,replies=0,tools=0,statusId,collectionMode,statusReply='valid',statusReads=0;
+  let expected,replies=0,tools=0,statusId,collectionMode,statusReply='valid',statusReads=0,cancelReply='valid';
+  let staleCollection,serveStale=false;
+  const accountRounds=[],accountReads=[];
   const transport=async(target,init)=>{
     const url=new URL(target);
     if(url.origin===fixture.url){
       // Use the fixture's supported history namespace for the same isolated commands.
       const args=JSON.parse(init.body).map(item=>typeof item==='string'?item.replace(/^vadarod-contour-preview:/u,'vadarod:'):item);
+      if(args[0]==='EVAL' && args[3].includes(':chat-memory:') && JSON.parse(args[5]).collection?.amountMinor===10100)staleCollection=args[5];
+      if(serveStale && args[0]==='GET' && args[1].includes(':chat-memory:')){
+        assert.ok(staleCollection);return Response.json({result:staleCollection});
+      }
       return fixture.request({...init,body:JSON.stringify(args)});
     }
     if(url.origin===env.CONTOUR_BANK_URL){
+      if(expected==='accounts')accountReads.push([init.method,url.pathname]);
       if(init.method!=='GET')assert.ok(init.method==='POST' && (url.pathname==='/v1/sessions' || expected==='propose' && url.pathname==='/v1/drafts'));
       if(expected==='status' && url.pathname.startsWith('/v1/drafts/')){
         assert.equal(url.pathname,'/v1/drafts/'+statusId);assert.equal(init.method,'GET');statusReads++;
@@ -45,6 +53,7 @@ test('protected model prepares the actual estimate and a named plan for review, 
     }
     assert.equal(url.origin,env.CONTOUR_MODEL_ORIGIN);
     const payload=JSON.parse(init.body);
+    if(expected==='accounts')accountRounds.push({tools:(payload.tools??[]).map(t=>t.function.name),choice:payload.tool_choice?.function?.name??payload.tool_choice});
     let message;
     if(payload.tool_choice==='none'){
       replies++;
@@ -53,7 +62,7 @@ test('protected model prepares the actual estimate and a named plan for review, 
       else if(expected==='accounts')message={role:'assistant',content:'Что хотите сделать с этим счётом?'};
       else if(expected==='collect'){
         if(collectionMode==='clear')assert.equal(result.bankChanged,false);
-        message={role:'assistant',content:collectionMode==='clear'?'Сбор реквизитов завершён.':'С какого счёта списать средства?'};
+        message={role:'assistant',content:collectionMode==='clear'?'Сбор реквизитов завершён (mode=clear, результат cleared:true).':'С какого счёта списать средства?'};
       }
       else if(expected==='status'){
         assert.deepEqual(result,{status:'pending'});
@@ -65,7 +74,13 @@ test('protected model prepares the actual estimate and a named plan for review, 
         assert.equal(result.preview.kind,expected==='preparePromiseReview'?'reviewPromise':'document');
         assert.equal(result.presentation.cardButton.appliesChange,false);
         assert.equal(result.presentation.finalButton.requiresSeparateHumanClick,true);
-        message={role:'assistant',content:'Нажмите «'+result.presentation.cardButton.label+'», чтобы проверить выбранную запись.'};
+        if(expected==='preparePromiseReview'){
+          assert.match(payload.messages[0].content,/Клиент видит карточку выбранного план-поступления/u);
+          assert.doesNotMatch(payload.messages[0].content,/демопоступлен|prepareBalanceFloor/u);
+        }
+        if(expected==='preparePromiseReview' && cancelReply==='offline')return new Response(null,{status:503});
+        message={role:'assistant',content:expected!=='preparePromiseReview'?'Нажмите «'+result.presentation.cardButton.label+'», чтобы проверить выбранную запись.':
+          cancelReply==='falseClaim'?'План-поступление уже отменено, но ничего дополнительно делать не нужно.':'Проверьте выбранное план-поступление в карточке.'};
       }else message={role:'assistant',content:'Уточните плательщика для выбранной записи.'};
     }else{
       tools++;
@@ -112,11 +127,24 @@ test('protected model prepares the actual estimate and a named plan for review, 
   const cancel=await say('Отмени обещание '+plan.id+' от '+plan.payer+'.');
   assert.equal(cancel.source,'model');assert.deepEqual(cancel.actionLog,['workspace_review_ready']);
   assert.deepEqual([cancel.workspaceReview.preview.id,cancel.workspaceReview.preview.mode],[plan.id,'cancel']);
+  assert.equal(cancel.message,'Проверьте выбранное план-поступление в карточке.');
   const mismatch=await say('Отмени обещание '+plan.id+' от ООО Несовпадение.');
   assert.equal(mismatch.workspaceReview,undefined);assert.deepEqual(mismatch.actionLog,['workspace_review_unavailable']);
   assert.deepEqual((await request({action:'listPromises'})).records,plans);
   assert.deepEqual((await request({action:'listDocuments'})).documents,docs);
   assert.deepEqual([tools,replies],[3,3]);
+  for(const scenario of ['falseClaim','offline']){
+    cancelReply=scenario;
+    const callCount=tools;
+    const response=await say('Отмени обещание '+plan.id+' от '+plan.payer+'.');
+    assert.equal(tools,callCount+1);
+    assert.deepEqual(response.actionLog,['workspace_review_ready']);
+    assert.deepEqual([response.workspaceReview.preview.id,response.workspaceReview.preview.mode],[plan.id,'cancel']);
+    assert.equal(response.source,'bank');
+    assert.match(response.message,/«Проверить план-поступление».*«Подтвердить отмену»/u);
+    assert.doesNotMatch(response.message,/уже отменено/u);
+    assert.deepEqual((await request({action:'listPromises'})).records,plans);
+  }
   const chat=(await request({action:'newChat'})).chat.id;
   expected='propose';
   const prepared=await say('Переведи 48 BYN получателю Кружок «Оттиск» с основного',chat);
@@ -145,14 +173,23 @@ test('protected model prepares the actual estimate and a named plan for review, 
   const collectionChat=(await request({action:'newChat'})).chat.id;
   const cancelId=randomUUID(),stop='Передумал, отмени подготовку этого перевода';
   expected='collect';collectionMode='start';
-  const partial=await say('Переведи 101 BYN получателю Кружок «Оттиск»',collectionChat);
+  const printer=fixtures(42,Date.now()).payees.find(row=>row.name.startsWith('Типография')).name;
+  const partial=await say('Переведи 101 BYN получателю '+printer,collectionChat);
   assert.ok(partial.actionLog.includes('terms_incomplete'));
   collectionMode='clear';
   const stopped=await say(stop,collectionChat,cancelId);
   assert.equal(stopped.source,'model');assert.deepEqual(stopped.actionLog,['terms_cleared']);
+  assert.equal(stopped.message,'Сбор реквизитов завершён.');
   expected='accounts';
-  const follow=await say('основной',collectionChat);
-  assert.equal(follow.draft,undefined);
+  for(const stale of [true,false]){
+    serveStale=stale;
+    accountRounds.length=0;accountReads.length=0;
+    const follow=await say('основной',collectionChat);
+    assert.equal(follow.draft,undefined);assert.equal(follow.source,'model');
+    assert.deepEqual(follow.actionLog,['accounts_read']);
+    assert.deepEqual(accountRounds,[{tools:['accounts'],choice:'accounts'},{tools:[],choice:'none'}]);
+    assert.deepEqual(accountReads,[['GET','/v1/accounts']]);
+  }
   expected='collect';collectionMode='start';
   const next=await say('Переведи 79 BYN получателю Кружок «Оттиск»',collectionChat);
   assert.ok(next.actionLog.includes('terms_incomplete'));
@@ -166,6 +203,22 @@ test('protected model prepares the actual estimate and a named plan for review, 
 });
 
 const optionsInclude=(payload,string)=>JSON.stringify(payload).includes(string);
+
+test('a recorded cancellation closes earlier checkpoints even in an archive without a null checkpoint',async()=>{
+  const history=chatHistory({},()=>assert.fail('Use the atomic snapshot'),'owner');
+  const old={id:randomUUID(),user:'Переведи 101 BYN',actionLog:['terms_incomplete'],transferContext:{binding:'session',operation:randomUUID(),terms:{amountMinor:10100}}};
+  const cancel={id:randomUUID(),user:'Отмени подготовку перевода',actionLog:['terms_cleared']};
+  const current={id:randomUUID(),user:'основной',pending:true};
+  for(const change of [{},{transferContext:old.transferContext},{transferContext:null}]){
+    const view=await history.conversation('chat',current.id,current.user,JSON.stringify([old,{...cancel,...change},current]));
+    assert.equal(view.collectionStopped,true);assert.equal(view.transferContext,null);
+    assert.deepEqual(view.paymentTrail,[]);assert.equal(view.awaitingTransfer,false);
+  }
+  const fresh={...old,id:randomUUID(),transferContext:{...old.transferContext,operation:randomUUID(),terms:{amountMinor:7900}}};
+  const view=await history.conversation('chat',current.id,current.user,JSON.stringify([old,cancel,fresh,current]));
+  assert.equal(view.collectionStopped,false);assert.deepEqual(view.transferContext,fresh.transferContext);
+});
+
 test('multiple recent drafts, old bank proofs and expired session bindings remain distinct',async()=>{
   const id=randomUUID(),ids=[id,randomUUID()],chat=randomUUID(),keys=['a'.repeat(64)];
   const noRead=()=>assert.fail('unexpected bank read');

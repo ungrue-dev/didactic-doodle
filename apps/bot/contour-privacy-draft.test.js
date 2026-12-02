@@ -23,6 +23,7 @@ test('protected chat creates one real SQLite draft while the gateway sees only e
   t.after(()=>db.close());
   t.after(()=>redis.expire());
   const outbound = [];
+  let draftPosts=0;
   let interrupted=false;
   let clarification;
   const sessions = new Map();
@@ -41,6 +42,7 @@ test('protected chat creates one real SQLite draft while the gateway sees only e
     if(url.origin===redis.url)return redis.request(options);
     if(url.origin===config.CONTOUR_BANK_URL){
       assert.equal(options.headers['x-vercel-trusted-oidc-idp-token'],'workload-fixture');
+      if(options.method==='POST' && url.pathname==='/v1/drafts')draftPosts++;
       return bank({url:url.href,method:options.method,headers:new Headers(options.headers),
         body:options.body ? [Buffer.from(options.body)] : []});
     }
@@ -63,6 +65,8 @@ test('protected chat creates one real SQLite draft while the gateway sees only e
     if(payload.tool_choice?.function?.name==='propose'){
       const properties = payload.tools[0].function.parameters.properties;
       const args = Object.fromEntries(Object.entries(properties).map(([key,field])=>[key,field.enum[0]]));
+      if(outbound.length===1)args.payeeId='first-invalid-payee-id';
+      assert.equal(draftPosts,0,'The bank must not receive the rejected first proposal');
       message = {role:'assistant',content:null,tool_calls:[{id:'draft-tool',type:'function',function:{name:'propose',arguments:JSON.stringify(args)}}]};
     }
     return Response.json({choices:[{message}]});
@@ -102,12 +106,13 @@ test('protected chat creates one real SQLite draft while the gateway sees only e
   assert.deepEqual(new Set((await activity('pending')).pending.map(row=>row.id)),new Set([...pending.map(row=>row.id),draft.id]));
   assert.deepEqual((await activity('transactions')).transactions,transactions);
   assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
-  assert.deepEqual(outbound.map(r=>r.tool_choice?.function?.name??r.tool_choice),['propose','none']);
+  assert.deepEqual(outbound.map(r=>r.tool_choice?.function?.name??r.tool_choice),['propose','propose','none']);
+  assert.equal(draftPosts,1);
   for(const packet of outbound){
-    assert.doesNotMatch(JSON.stringify(packet),/Оттиск|\bp21\b/iu,'Raw recipient sent to the private inference endpoint');
+    assert.doesNotMatch(JSON.stringify(packet),/Оттиск|\bp21\b|first-invalid-payee-id/iu,'Raw or rejected recipient sent to the private inference endpoint');
   }
-  const toolReply=outbound[1].messages.find(m=>m.role==='tool');
-  const assistantCall=outbound[1].messages.find(m=>m.role==='assistant' && m.tool_calls?.length)?.tool_calls[0];
+  const toolReply=outbound.at(-1).messages.find(m=>m.role==='tool');
+  const assistantCall=outbound.at(-1).messages.find(m=>m.role==='assistant' && m.tool_calls?.length)?.tool_calls[0];
   assert.ok(toolReply && assistantCall,'The encoded arguments must decode to the bank values and retain the successful tool exchange');
   assert.equal(toolReply.tool_call_id,assistantCall.id);
   await t.test('a standalone account after an unrelated document read asks what to do with that account',async()=>{

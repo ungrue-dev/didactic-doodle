@@ -59,11 +59,13 @@ for(const {function:spec} of catalog){
 }
 const expectedTools=new Set(Object.keys(toolInputs));
 const clarification='Используй доступные банковские инструменты. Возвращай непрозрачные ссылки на предоставленные значения без изменений. Действия с деньгами подтверждает пользователь.';
-const fault=()=>{throw Error('Unusable protected model message')};
+class UnusableContourMessage extends Error {}
+const fault=()=>{throw new UnusableContourMessage('Unusable protected model message')};
 export class InvalidContourReply extends Error {
   constructor(){super('Invalid protected model response');this.code='contour_model_reply_invalid'}
 }
 export class IncompleteContourReference extends InvalidContourReply {}
+export class InvalidContourArguments extends InvalidContourReply {}
 const exactReference=/\[R_[0-9A-V]{12}\]/gu;
 const referenceFragment=/(?:\[\s*R(?:EF)?(?=\s*[_….*:\]\-])|\bR(?:EF)?\s*(?:_|…|\.{2,}))/iu;
 const plain=v=>v!==null && typeof v==='object' && !Array.isArray(v) && [Object.prototype,null].includes(Object.getPrototypeOf(v));
@@ -289,22 +291,30 @@ export function createContourPrivacy(){
     const allowed=new Set(allowedNames);
     const choice=data?.choices?.[0],m=choice?.message;
     if(!plain(m) || (m.role && m.role!=='assistant') || (m.content!=null && typeof m.content!=='string'))fault();
-    const message={role:'assistant',content:m.content==null?null:restoredText(m.content)};
+    const finish=choice.finish_reason;
+    if(finish!=null && !['tool_calls','stop','length','content_filter'].includes(finish))fault();
     if(m.refusal || m.function_call)fault();
+    const message={role:'assistant',content:null};
     if(m.tool_calls!=null){
       if(!Array.isArray(m.tool_calls) || m.tool_calls.length>8)fault();
       const originalIds=new Set();
       message.tool_calls=m.tool_calls.map(call=>{
         const name=call?.function?.name;
-        if(!allowed.has(name) || !expectedTools.has(name) || call.type!=='function' ||
+        if(!allowed.has(name) || !expectedTools.has(name) || call.type!=='function' || typeof call.function.arguments!=='string' ||
            typeof call.id!=='string' || !call.id || originalIds.has(call.id))fault();
         originalIds.add(call.id);
-        const args=decodeObject(schemas.get(name),JSON.parse(call.function.arguments),roundSchemas.get(name));
+        let args;
+        try{
+          args=decodeObject(schemas.get(name),JSON.parse(call.function.arguments),roundSchemas.get(name));
+        }catch(error){
+          if(m.tool_calls.length!==1)throw new InvalidContourReply();
+          if(error instanceof SyntaxError || error instanceof UnusableContourMessage)throw new InvalidContourArguments();
+          throw error;
+        }
         return {id:'call_'+randomBytes(12).toString('hex'),type:'function',function:{name,arguments:JSON.stringify(args)}};
       });
     }
-    const finish=choice.finish_reason;
-    if(finish!=null && !['tool_calls','stop','length','content_filter'].includes(finish))fault();
+    if(m.content!=null)message.content=restoredText(m.content);
     const result={choices:[{message,...(finish && {finish_reason:finish})}]};
     if(plain(data.usage)){
       const usage={};

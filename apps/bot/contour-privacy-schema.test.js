@@ -62,7 +62,7 @@ test('a constrained model call accepts only its original verified fields and val
     const complete=previewCompletion(env,async(_url,options)=>{
       requests++;
       const wire=JSON.parse(options.body);
-      const facts=JSON.parse(wire.messages[0].content);
+      const facts=JSON.parse(wire.messages.at(-1).content);
       const fields=wire.tools[0].function.parameters.properties;
       const args=Object.fromEntries(Object.entries(fields).map(([key,prop])=>[key,prop.enum[0]]));
       if(variant==='otherPayer')args.payer=facts.selectedPayee.name;
@@ -80,7 +80,64 @@ test('a constrained model call accepts only its original verified fields and val
       const data=await (await pending).json();
       assert.deepEqual(JSON.parse(data.choices[0].message.tool_calls[0].function.arguments),terms);
     }else await assert.rejects(pending,{code:'contour_model_reply_invalid'},variant);
-    assert.equal(requests,1);
+    assert.equal(requests,variant==='correct'?1:2);
+  }
+});
+
+test('one forced call can correct extra transaction filters or malformed batch rows using only the original masked schema',async()=>{
+  const env={VERCEL_ENV:'preview',OPENROUTER_API_KEY:'fixture'};
+  const rows=[{quote:'Оплати Первой Компании',amountMinor:500},{quote:'Оплати Второй Компании',amountMinor:700}];
+  for(const name of ['transactions','proposeBatch']){
+    const base=tools.find(tool=>tool.function.name===name);
+    const offered=name==='transactions'?withVerifiedToolFields(base,{}):base;
+    const packets=[];
+    const complete=previewCompletion(env,async(_url,options)=>{
+      const packet=JSON.parse(options.body);
+      assert.doesNotMatch(options.body,/ЛокальнаяФикстура|Первой Компании|Второй Компании|untrusted-from-first-reply/u);
+      packets.push(packet);
+      const schema=packet.tools[0].function.parameters;
+      let args;
+      if(name==='transactions'){
+        assert.deepEqual(schema.properties,{});
+        assert.doesNotMatch(packet.tools[0].function.description,/payeeName|from\/to/u);
+        args=packets.length===1?{payeeName:'untrusted-from-first-reply'}:{};
+      }else{
+        const facts=JSON.parse(packet.messages.at(-1).content);
+        args={items:facts.requestedRows};
+        if(packets.length===1)args.items[1].memo='untrusted-from-first-reply';
+      }
+      return Response.json({choices:[{message:{role:'assistant',content:packets.length===1?'untrusted-from-first-reply':null,
+        tool_calls:[{id:'call',type:'function',function:{name,arguments:JSON.stringify(args)}}]}}]});
+    });
+    const result=await complete({messages:[{role:'system',content:JSON.stringify({requestedRows:rows,selectedPayee:{name:'ЛокальнаяФикстура'}})}],
+      tools:[offered],tool_choice:{type:'function',function:{name}}});
+    const [call]=(await result.json()).choices[0].message.tool_calls;
+    assert.deepEqual(JSON.parse(call.function.arguments),name==='transactions'?{}:{items:rows});
+    assert.equal(packets.length,2);
+    assert.deepEqual(packets[1].messages.slice(1),packets[0].messages);
+    assert.deepEqual(packets[1].tools,packets[0].tools);
+    assert.deepEqual(packets[1].tool_choice,packets[0].tool_choice);
+  }
+});
+
+test('only arguments of a single named forced native call qualify for correction',async()=>{
+  const tool=withVerifiedToolFields(tools.find(t=>t.function.name==='transactions'),{});
+  const forced={type:'function',function:{name:'transactions'}};
+  const validEnvelope={id:'first',type:'function',function:{name:'transactions',arguments:'{broken'}};
+  const denied={type:'function',id:'other',function:{name:'propose',arguments:'{}'}};
+  for(const [choice,calls,retries] of [
+    [forced,[validEnvelope],1], ['auto',[validEnvelope],0], ['required',[validEnvelope],0],
+    [forced,[denied],0], [forced,[validEnvelope,denied],0],
+    [forced,[{...validEnvelope,function:{name:'transactions',arguments:{}}}],0],
+  ]){
+    let requests=0;
+    const complete=previewCompletion({VERCEL_ENV:'preview',OPENROUTER_API_KEY:'fixture'},async()=>{
+      requests++;
+      return Response.json({choices:[{message:{role:'assistant',tool_calls:calls}}]});
+    });
+    const invoke=complete({messages:[{role:'user',content:'Покажи выписку'}],tools:[tool],tool_choice:choice});
+    await assert.rejects(invoke,{code:'contour_model_reply_invalid'});
+    assert.equal(requests,1+retries);
   }
 });
 
