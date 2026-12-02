@@ -13,6 +13,11 @@ import {bank} from '../fresh-synthetic-bank/bank.mjs';
 import {app} from './server.js';
 import {makeHandler} from './api/chat.js';
 const listen=async s=>{await new Promise(r=>s.listen(0,'127.0.0.1',r));return 'http://127.0.0.1:'+s.address().port};
+// A forced proposal exposes one permitted value per field in the OpenRouter schema.
+function proposalFromRequest(request){
+  const {properties}=request.tools.find(tool=>tool.function.name==='propose').function.parameters;
+  return Object.fromEntries(Object.entries(properties).map(([field,schema])=>[field,schema.enum[0]]));
+}
 test('named payment survives an account question and archive expiry, and accepts a final bare amount',async t=>{
  const {start}=await import('../../scripts/loopback.mjs');
  let now=Date.now();
@@ -1031,7 +1036,7 @@ test('every fragment reaches the provider and only model-requested reviews can b
      return result;
    }
    assert.equal(url,'https://openrouter.ai/api/v1/chat/completions');
-   const {messages}=JSON.parse(options.body);
+   const completion=JSON.parse(options.body),{messages}=completion;
    const user=messages.findLast(m=>m.role==='user').content;
    if(['постоянный сбой формата','повтори ответ','поправь сумму пожалуйста'].includes(user)){
      const count=(malformedCalls.get(user)||0)+1;malformedCalls.set(user,count);
@@ -1056,8 +1061,9 @@ test('every fragment reaches the provider and only model-requested reviews can b
    if(last.role==='tool' && JSON.parse(last.content).status==='pending_human_review')throw new DOMException('fixture','TimeoutError');
    let message={role:'assistant',content:'Ответ для проверки транспорта.'};
    if(last.role==='user')message=call('collect',{mode:user.startsWith('Подготовь перевод')?'start':'update'});
-   if(user==='с основного' && last.role==='tool')assert.deepEqual(JSON.parse(last.content).verifiedTerms,requested);
-   if(user==='с основного' && last.role==='tool' && JSON.parse(last.content).verifiedTerms)message=call('propose',requested);
+   if(user==='с основного' && completion.tool_choice?.function?.name==='propose'){
+     assert.deepEqual(proposalFromRequest(completion),requested);message=call('propose',requested);
+   }
    return Response.json({choices:[{message}]});
  };
  const server=app(makeHandler(env,transport));
@@ -1312,7 +1318,7 @@ test('payment fragments revalidate skipped archive turns, present real payees an
    if(name==='collect')message=call('collect',{mode:'start'}); // Model forgets that this is a correction.
    else if(name==='payees')message=call('collect',{mode:'start'}); // Alternative spelling of the initial intent.
    else if(name==='propose'){
-     evidence=JSON.parse(last.content).verifiedTerms;
+     evidence=proposalFromRequest(req);
      message=call('propose',evidence);
    }else if(req.tool_choice==='none'){
      assert.equal(req.tools,undefined);
@@ -1386,7 +1392,7 @@ test('model narrates card actions without requesting additional bank fields or p
    }else if(user==='12 BYN с основного'){
      if(q.tool_choice?.function?.name==='collect')message=tool('collect',{mode:'update'});
      else if(q.tool_choice?.function?.name==='propose'){
-       proposed=JSON.parse(last.content).verifiedTerms;message=tool('propose',proposed);
+       proposed=proposalFromRequest(q);message=tool('propose',proposed);
      }else message={content:'Черновик готов. Решение принимается в карточке.'};
    }else{
      if(user.startsWith('Клиент')){
@@ -1755,9 +1761,8 @@ test('a verified named payee and amount survive model reads until a short source
   let leakOnce=true;
   const call=(name,args)=>({id:name,type:'function',function:{name,arguments:JSON.stringify(args)}});
   const model=(_url,options)=>{
-    const {messages,tool_choice}=JSON.parse(options.body),name=tool_choice?.function?.name;
+    const completion=JSON.parse(options.body),{messages,tool_choice}=completion,name=tool_choice?.function?.name;
     const prompt=messages.findLast(m=>m.role==='user').content;
-    const last=messages.at(-1);
     const facts=messages.flatMap(m=>{try{return [JSON.parse(m.content)]}catch{return []}});
     const collected=facts.find(f=>f?.verifiedCollection)?.verifiedCollection;
     let message;
@@ -1767,7 +1772,7 @@ test('a verified named payee and amount survive model reads until a short source
     }else if(name==='collect'){
       message=prompt==='основной'?{tool_calls:[call('collect',{mode:'start'})]}:{content:'Выбран счёт.'};
     }else if(name==='propose'){
-      const terms=last.role==='tool'?JSON.parse(last.content).verifiedTerms:collected.verifiedTerms;
+      const terms=proposalFromRequest(completion);
       drafts.push(terms);
       message={tool_calls:[call('propose',{...terms,payeeId:'p0'})]};
     }else if(collected && !collected.verifiedTerms.accountId){
@@ -1987,4 +1992,84 @@ test('payment corrections replace the source, retain a rejected source question,
   const identified=await ask(byUnp,unp);
   assert.deepEqual([identified.draft?.payeeId,identified.draft?.accountId,identified.draft?.amountMinor],[created.id,'main',1200]);
   assert.ok(!identified.payeeDirectory);assert.deepEqual(await overview(),before);
+});
+
+test('last payment details force the OpenRouter propose tool with the exact terms written to the bank',async t=>{
+  const {start}=await import('../../scripts/loopback.mjs');
+  const completions=[];
+  const model=(url,options)=>{
+    const request=JSON.parse(options.body),name=request.tool_choice?.function?.name;
+    completions.push({url,request});
+    let message={role:'assistant',content:'Проверьте реквизиты.'};
+    if(name){
+      const args=name==='propose'?proposalFromRequest(request):{mode:'update'};
+      message={role:'assistant',tool_calls:[{id:'route-'+name,type:'function',function:{name,arguments:JSON.stringify(args)}}]};
+    }
+    return Response.json({choices:[{message}]});
+  };
+  const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+  const cookies=new Map();
+  async function request(path,data){
+    const response=await fetch(demo.url+path,{method:data?'POST':'GET',headers:{origin:demo.url,'content-type':'application/json',
+      cookie:[...cookies.values()].join('; ')},body:JSON.stringify(data)});
+    for(const entry of response.headers.getSetCookie()){const pair=entry.split(';')[0];cookies.set(pair.split('=')[0],pair)}
+    const result=await response.json();assert.equal(response.status,200,JSON.stringify(result));return result;
+  }
+  const post=data=>request('/api/chat',data),activity=view=>request('/api/activity?view='+view);
+  const accounts=(await post({action:'getOverview'})).accounts,before=await activity('transactions');
+  const recipient='Кружок «Оттиск»',to=' получателю '+recipient,amount=2450;
+  const scenarios=[
+    {label:'complete in one turn',steps:['Переведи 24,50 BYN с основного счёта'+to],account:'main'},
+    {label:'amount last',steps:['Подготовь перевод с основного счёта'+to,'24,50 BYN'],account:'main'},
+    {label:'source last',steps:['Переведи 24,50 BYN'+to,'резервный'],account:'reserve'},
+    {label:'currency last on unique account',steps:['Переведи 24,50'+to,'в USD'],account:'usd'},
+    {label:'name last',steps:['Переведи 24,50 BYN с основного счёта',recipient],account:'main'},
+    {label:'picker last',steps:['Переведи 24,50 BYN с основного счёта','picker'],account:'main'},
+    {label:'corrected account and final amount',steps:['Подготовь перевод с основного счёта'+to,'Нет, с резервного','24,50 BYN'],account:'reserve'},
+    {label:'selected amount after two choices',steps:['Переведи 11 BYN или 24,50 BYN с основного счёта'+to,'24,50 BYN'],account:'main'},
+    {label:'no recipient',steps:['Переведи 24,50 BYN с основного счёта']},
+    {label:'ambiguous source',steps:['Переведи 24,50 BYN'+to,'Основной или резервный?']},
+  ];
+  for(const {label,steps,account} of scenarios)await t.test(label,async()=>{
+    const {chat}=await post({action:'newChat'}),initial=(await activity('pending')).pending.map(d=>d.id);
+    let reply;
+    for(const [index,step] of steps.entries()){
+      completions.length=0;
+      const turn={action:'chat',chatId:chat.id,requestId:randomUUID(),message:step};
+      if(step==='picker'){
+        const menu=reply.payeeDirectory,payee=menu.payees.find(p=>p.name===recipient);
+        turn.message='Выбираю получателя: '+payee.name+' ('+payee.id+')';turn.selection={id:payee.id,listId:menu.listId};
+      }
+      reply=await post(turn);
+      assert.ok(completions.length>0);
+      const calls=completions.map(({request})=>request.tool_choice?.function?.name || request.tool_choice);
+      if(index+1<steps.length || !account){
+        assert(!calls.includes('propose'));assert(!reply.draft && !reply.drafts && !reply.actionLog?.includes('draft_created'));
+        assert.deepEqual((await activity('pending')).pending.map(d=>d.id),initial);continue;
+      }
+      assert.deepEqual(calls,['propose','none']);
+      assert.equal(reply.payeeDirectory,undefined);
+      for(const {url,request:body} of completions){
+        assert.equal(String(url),'https://openrouter.ai/api/v1/chat/completions');
+        const forced=body.tool_choice?.function?.name;
+        if(forced){
+          assert.deepEqual(body.tool_choice,{type:'function',function:{name:forced}});
+          assert.deepEqual(body.tools.map(tool=>tool.function.name),[forced]);
+        }else assert.equal(body.tools,undefined);
+      }
+      const terms={payeeId:'p21',accountId:account,currency:account==='usd'?'USD':'BYN',amountMinor:amount};
+      const {parameters}=completions.at(-2).request.tools[0].function;
+      assert.deepEqual(new Set(parameters.required),new Set(Object.keys(terms)));
+      for(const [field,value] of Object.entries(terms))assert.deepEqual(parameters.properties[field].enum,[value]);
+      const outcome=completions.at(-1).request.messages.find(m=>m.role==='tool' && m.tool_call_id==='route-propose');
+      assert.equal(JSON.parse(outcome.content).status,'pending_human_review');
+      assert.equal(reply.actionLog.filter(code=>code==='draft_created').length,1);assert(!reply.actionLog.includes('payees_read'));
+      const {draft}=await activity('draft&id='+reply.draft.id);
+      assert.equal(draft.status,'pending');
+      for(const [field,value] of Object.entries(terms))assert.equal(draft[field],value);
+      assert.deepEqual(new Set((await activity('pending')).pending.map(d=>d.id)),new Set([...initial,draft.id]));
+    }
+  });
+  assert.deepEqual((await post({action:'getOverview'})).accounts,accounts);
+  assert.deepEqual(await activity('transactions'),before);
 });

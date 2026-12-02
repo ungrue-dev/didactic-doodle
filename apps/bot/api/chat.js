@@ -1166,25 +1166,21 @@ export function makeHandler(env=process.env, request=fetch){
    sealed=true;
  }
  if(declinedRepeat)sealed=true;
- async function collectPayment(requestedMode){
-   const finish=actions.begin('terms_unknown');
-   const mode=resumesPayment?'resume':needsDirectory || (writtenFields && !extendsPayment) || asksAmountAndPayee?'start':expectedTool==='collect'?(active?'update':'start'):requestedMode;
-   expectedTool=undefined;
-   if(mode==='clear'){
-     const {collection,amountChoice,...rest}=session;await remember(rest);active=null;transferUpdate=null;
-     finish('terms_cleared');sealed=true;return {cleared:true};
-   }
+ function collectionMode(requestedMode){
+   return resumesPayment?'resume':needsDirectory || (writtenFields && !extendsPayment) || asksAmountAndPayee?'start':expectedTool==='collect'?(active?'update':'start'):requestedMode;
+ }
+ async function resolvePayment(mode){
    const [{accounts},{payees}]=await paymentDirectory();
    const resume=mode==='resume' && resumeRequested;
    const yes=mode==='update' && acceptsPayee;
    const options=amountChoices(accounts,payees);
-   if(options && !writtenFields?.amountUnspecified){await remember({...session,collection:undefined,amountChoice:options});active=null;sealed=true;finish('terms_incomplete');return {currency:options.currency,choices:options.choices};}
+   if(options && !writtenFields?.amountUnspecified)return {amountOptions:options,saveOptions:true};
    const choicePayee=choiceReply && payees.find(p=>p.id===amountChoice.payeeId);
    const chosen=choicePayee && explicitAmountMinor(choiceReply[1]+' '+(choiceReply[2]||amountChoice.currency),amountChoice.currency,choicePayee);
    let fresh=writtenFields?writtenFields:resume?{}:yes?{confirmPayee:false}:collecting?continuationSlots(body.message,accounts,payees):paymentSlots(body.message,accounts,payees);
    if(choiceReply){
      if(!amountChoice.choices.includes(chosen)){
-       sealed=true;finish('terms_incomplete');return {currency:amountChoice.currency,choices:amountChoice.choices};
+       return {amountOptions:amountChoice};
      }
      fresh={accountId:amountChoice.accountId,payeeId:amountChoice.payeeId,currency:amountChoice.currency,amountMinor:chosen};
    }
@@ -1209,7 +1205,7 @@ export function makeHandler(env=process.env, request=fetch){
      }
    }
    const prior=(mode==='update'||resume)?(active||verified||{}):{};
-   if(mode==='update' && !fresh){sealed=true;finish('terms_incomplete');return {validation:'no_verified_update',selectionRequired:Boolean(active?.recipientHint?.length),amountMinor:active?.amountMinor,currency:active?.currency};}
+   if(mode==='update' && !fresh)return {noUpdate:true};
    let restoredFields={};
    if(mode==='update' && collecting && active && savedTransfer?.binding===binding && savedTransfer.operation===active.key && paymentTrail.length){
      // The first user turn produced the checkpoint. Revalidate a standalone
@@ -1237,12 +1233,51 @@ export function makeHandler(env=process.env, request=fetch){
    if(state.accountId && !state.currency)state.currency=accounts.find(a=>a.id===state.accountId && a.status==='open')?.currency;
    const eligible=accounts.filter(a=>a.status==='open' && a.currency===state.currency);
    if(!state.accountId && !state.requiresAccount && eligible.length===1)state.accountId=eligible[0].id;
-   checkedRecipient=payees.find(p=>p.id===state.payeeId);
-   const terms=Object.fromEntries(Object.keys(proposal).filter(k=>state[k]!==undefined).map(k=>[k,state[k]]));
-   await remember({...session,...(choiceReply || mode==='start'?{amountChoice:undefined}:{}),collection:state}); const restoring=!active && Boolean(verified) && mode==='update';
-   active=state;collectedThisTurn=Boolean(fresh) && !restoring;
-   transferUpdate={binding,terms,operation:state.key,...(state.requiresAccount && {requiresAccount:true})};
+   const recipient=payees.find(p=>p.id===state.payeeId);
    const chosenAccount=accounts.find(a=>a.id===state.accountId && a.status==='open');
+   // A previous turn cannot authorize a recipient or account missing from today's bank response.
+   if(state.payeeId && !recipient)delete state.payeeId;
+   if(state.accountId && !chosenAccount){delete state.accountId;state.requiresAccount=true}
+   const terms=Object.fromEntries(Object.keys(proposal).filter(k=>state[k]!==undefined).map(k=>[k,state[k]]));
+   const missingFields=Object.keys(proposal).filter(k=>terms[k]===undefined);
+   const restoring=!active && Boolean(verified) && mode==='update';
+   const ready=collecting && fresh && !restoring && !state.confirmPayee && !missingFields.length &&
+     recipient && chosenAccount && chosenAccount.currency===state.currency;
+   return {mode,state,fresh,accounts,payees,eligible,recipient,chosenAccount,terms,missingFields,restoring,ready};
+ }
+ async function retainPayment({state,mode,terms,fresh,restoring,recipient}){
+   await remember({...session,...(choiceReply || mode==='start'?{amountChoice:undefined}:{}),collection:state});
+   active=state;checkedRecipient=recipient;collectedThisTurn=Boolean(fresh) && !restoring;
+   transferUpdate={binding,terms,operation:state.key,...(state.requiresAccount && {requiresAccount:true})};
+ }
+ // Resolve each slot against the bank before choosing the model's required tool.
+ let resolvedPayment;
+ if(collecting && expectedTool==='collect' && !newDocument && !counterparty && !negativeFloor && !sealed){
+   resolvedPayment=await resolvePayment(collectionMode(active?'update':'start'));
+   if(resolvedPayment.ready){
+     await retainPayment(resolvedPayment);
+     actions.events.push('terms_collected');
+     readyToPropose=true;expectedTool='propose';
+   }
+ }
+ async function collectPayment(requestedMode){
+   const finish=actions.begin('terms_unknown');
+   const mode=collectionMode(requestedMode);
+   expectedTool=undefined;
+   if(mode==='clear'){
+     const {collection,amountChoice,...rest}=session;await remember(rest);active=null;transferUpdate=null;
+     finish('terms_cleared');sealed=true;return {cleared:true};
+   }
+   const result=resolvedPayment || await resolvePayment(mode);
+   resolvedPayment=undefined;
+   if(result.amountOptions){
+     const {amountOptions}=result;
+     if(result.saveOptions){await remember({...session,collection:undefined,amountChoice:amountOptions});active=null;}
+     sealed=true;finish('terms_incomplete');return {currency:amountOptions.currency,choices:amountOptions.choices};
+   }
+   if(result.noUpdate){sealed=true;finish('terms_incomplete');return {validation:'no_verified_update',selectionRequired:Boolean(active?.recipientHint?.length),amountMinor:active?.amountMinor,currency:active?.currency};}
+   const {state,fresh,accounts,payees,eligible,chosenAccount,terms,missingFields,restoring}=result;
+   await retainPayment(result);
    if(chosenAccount && state.currency && chosenAccount.currency!==state.currency){
      finish('terms_incomplete');sealed=true;
      accountChoices=eligible.map(a=>a.name+' ('+a.currency+')');
@@ -1251,7 +1286,6 @@ export function makeHandler(env=process.env, request=fetch){
        next:accountChoices.length?'Для перевода в '+state.currency+' выберите счёт: '+accountChoices.join(', ')+'.':'Укажите другую валюту или счёт списания.'};
      return {validation:'currency_mismatch',verifiedTerms:terms,paymentIssue};
    }
-   const missingFields=Object.keys(proposal).filter(k=>terms[k]===undefined);
    finish(missingFields.length?'terms_incomplete':'terms_collected');
    if(missingFields.length){
      paymentIssue=localPaymentIssue({validation:fresh?.amountProblem,missingFields:missingFields.map(k=>paymentFieldLabels[k])});
@@ -1263,7 +1297,7 @@ export function makeHandler(env=process.env, request=fetch){
        directory=payeeDirectory(payees);needsDirectory=false;
        actions.events.push(payees.length?'payees_read':'payees_empty');
      }
-   }else if(collecting && fresh && !restoring && !state.confirmPayee){
+   }else if(result.ready){
      readyToPropose=true;expectedTool='propose';
    }
    return {verifiedTerms:terms,missingFields:missingFields.map(key=>paymentFieldLabels[key]),...(directory?{payees:directory.payees}:{}),restored:restoring,recipientName:checkedRecipient?.name,possibleRecipients:state.recipientHint};
@@ -1353,7 +1387,9 @@ export function makeHandler(env=process.env, request=fetch){
    const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать соответствующее имя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')}:m):messages;
    const rules=decision?.kind==='workspaceDecision'?proposalInstructions:narrationRules(facts);
    const hint=jev.status==='ok'?'Предполагаемая тема по классификатору JeV: '+jev.intent+'. Проверенные поля и фактические результаты инструментов имеют приоритет.':null;
-   const instructions=[hint,facts && rules+' '+JSON.stringify(facts),(paymentIssue || rejectedPaymentNarration) && issueRules+' '+JSON.stringify(paymentIssue || rejectedPaymentNarration),rejectedPaymentNarration && 'Дай клиенту краткий итог по этим фактам. Если остались незаполненные поля, задай вопрос только о них. Не комментируй предыдущие формулировки.'].filter(Boolean);
+   const verifiedOrder=readyToPropose && requestedTool==='propose'
+     ? 'Передай проверенные реквизиты перевода в propose: '+JSON.stringify(Object.fromEntries(Object.keys(proposal).map(key=>[key,active[key]]))) : '';
+   const instructions=[hint,verifiedOrder,facts && rules+' '+JSON.stringify(facts),(paymentIssue || rejectedPaymentNarration) && issueRules+' '+JSON.stringify(paymentIssue || rejectedPaymentNarration),rejectedPaymentNarration && 'Дай клиенту краткий итог по этим фактам. Если остались незаполненные поля, задай вопрос только о них. Не комментируй предыдущие формулировки.'].filter(Boolean);
    const grounded=instructions.length?requestMessages.map((m,i)=>i===0?{...m,content:m.content+' '+instructions.join(' ')}:m):requestMessages;
    const availableTools=(repeating && requestedTool===repeatStep || readyToPropose && requestedTool==='propose')?
      [boundPaymentTool(tools.find(t=>t.function.name===requestedTool),selected,active)]:
