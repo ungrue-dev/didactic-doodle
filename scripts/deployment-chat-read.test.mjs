@@ -388,6 +388,13 @@ test('Live iterative transfers use the last field or click to return a pending b
   const needingAccount = await turn(byName, 'Переведи 500 белорусских рублей получателю '+payee.name)
   assert.ok(!needingAccount.draft && !needingAccount.drafts)
   await checkCard(await turn(byName, 'основной'), payee, 50000)
+
+  const switched = await newChat()
+  assert.ok(!(await turn(switched, 'Переведи 5 BYN получателю '+payee.name)).draft)
+  assert.ok((await turn(switched, 'Покажи список документов')).actionLog.includes('documents_read'))
+  const next = await turn(switched, 'основной')
+  assert.ok(!next.draft && !next.drafts && !next.actionLog?.includes('draft_created'), 'Unrelated request must end implicit continuation')
+  assert.deepEqual(new Set((await activity('pending')).map(row => row.id)), ids)
   assert.deepEqual((await action('getOverview')).accounts, overview.accounts)
   assert.deepEqual(await activity('transactions'), ledger)
 })
