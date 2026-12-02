@@ -1,6 +1,9 @@
 // Require both ends of a gesture on the backdrop so selecting text or dragging
 // a scrollbar out of a document leaves the open record intact.
+const configured = new WeakSet();
 export function openDismissibleDialog(dialog){
+  if(configured.has(dialog)){dialog.showModal();return}
+  configured.add(dialog);
   let pressedOutside=false;
   function onBackdrop(event){
     if(event.target!==dialog)return false;
