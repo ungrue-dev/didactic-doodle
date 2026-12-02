@@ -130,10 +130,8 @@ test('Live assistant handles incomplete payments and an empty statement search',
   }
   function paymentQuestion(reply) {
     assert.ok(reply.actionLog?.includes('terms_incomplete'), 'The bank must verify that the order is incomplete')
-    if (reply.source === 'system') {
-      assert.ok(['payment_clarification','payment_summary_unverified'].includes(reply.code), reply.error)
-      return reply.error
-    }
+    assert.ok(['model','bank'].includes(reply.source), reply.error)
+    assert.equal(reply.error, undefined)
     return reply.message
   }
   await t.test('Asks for recipient and amount when neither was provided', async () => {
@@ -390,6 +388,13 @@ test('Live iterative transfers use the last field or click to return a pending b
   const needingAccount = await turn(byName, 'Переведи 500 белорусских рублей получателю '+payee.name)
   assert.ok(!needingAccount.draft && !needingAccount.drafts)
   await checkCard(await turn(byName, 'основной'), payee, 50000)
+
+  const switched = await newChat()
+  assert.ok(!(await turn(switched, 'Переведи 5 BYN получателю '+payee.name)).draft)
+  assert.ok((await turn(switched, 'Покажи список документов')).actionLog.includes('documents_read'))
+  const next = await turn(switched, 'основной')
+  assert.ok(!next.draft && !next.drafts && !next.actionLog?.includes('draft_created'), 'Unrelated request must end implicit continuation')
+  assert.deepEqual(new Set((await activity('pending')).map(row => row.id)), ids)
   assert.deepEqual((await action('getOverview')).accounts, overview.accounts)
   assert.deepEqual(await activity('transactions'), ledger)
 })

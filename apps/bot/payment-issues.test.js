@@ -23,6 +23,15 @@ test('a repeated text span is evidence about the instruction, not a previous deb
     draftIssue([{status:'pending'},{status:'insufficient_funds'}],2)),true);
   assert.equal(ungroundedPaymentError('Строка 1 — черновик готов. Строка 2 — недостаточно средств.',
     draftIssue([{status:'pending'},{status:'insufficient_funds'}],2)),false);
+  const ready=draftIssue([{status:'pending'}],1);
+  const knownRecipient=localPaymentIssue({missingFields:['сумма']});
+  for(const lie of ['Черновик платежа не создан.', 'Запрос на создание черновика не отправлялся.',
+    'Сумма 12,00 BYN отображается в черновике. Чтобы продолжить, уточните: какой именно черновик нужно подтвердить?',
+    'Для продолжения требуется справочник — пожалуйста, выберите получателя из справочника.'])
+    assert.equal(ungroundedPaymentError(lie,ready),true,lie);
+  assert.equal(ungroundedPaymentError('Не удалось проверить условия поручения.',knownRecipient),true);
+  assert.equal(ungroundedPaymentError('Укажите получателя.',knownRecipient),true);
+  assert.equal(ungroundedPaymentError('Какую сумму перевести?',knownRecipient),false);
   const gap=draftIssue([{status:'pending'},{status:'unknown'}],3);
   assert.match(issueSummary(gap),/Строка 3\. Запрос на черновик не отправлялся/);
   assert.equal(ungroundedPaymentError('Все черновики готовы.',gap),true);
@@ -51,7 +60,7 @@ test('chat reports unreconciled rows, explicit rejection, lost write responses a
         modelWrites.push(pathname);
         if(pathname==='/v1/drafts' && ++posts===2){
           if(mode==='reject')return Response.json({error:'undocumented_private_failure'},{status:409});
-          if(mode==='funds')return Response.json({error:'insufficient_funds'},{status:409});
+          if(mode==='funds' || mode==='funds_malformed')return Response.json({error:'insufficient_funds'},{status:409});
           if(mode==='lost'){
             const committed=await fetch(url,o);assert(committed.ok);await committed.body.cancel();
             throw new TypeError('response lost after commit');
@@ -69,6 +78,7 @@ test('chat reports unreconciled rows, explicit rejection, lost write responses a
     if(mode==='invalid' && finalCalls===2)return result({content:'Какое назначение для каждого перевода?'});
     if(mode==='invalid')return result({content:'Банк вернул quote_not_unique. Уже есть списание. Создать дубликат?'});
     if(mode==='funds')return result({content:'Строка 1 — черновик готов. Строка 2 — недостаточно средств.'});
+    if(mode==='funds_malformed')return result({content:''});
     return new Response(null,{status:503});
   };
   env.APP_ORIGIN=await listen(app(makeHandler(env,transport)));
@@ -83,12 +93,16 @@ test('chat reports unreconciled rows, explicit rejection, lost write responses a
   async function pending(){return (await (await fetch(bankUrl+'/v1/pending-drafts',{headers:{Authorization:'Bearer '+readToken}})).json()).pending}
   const bad=await ask('invalid');
   assert.equal(seen.draftRequestSent,false);assert.equal(posts,0);assert.equal(finalCalls,2);
-  assert.equal(bad.source,'system');assert.doesNotMatch(bad.error,/банк вернул|списание|дубликат|quote_not_unique|назначение/iu);
-  assert.match(bad.error,/строк|сопоставить/iu);assert.equal((await pending()).length,0);
+  assert.equal(bad.source,'bank');assert.doesNotMatch(bad.message,/банк вернул|списание|дубликат|quote_not_unique|назначение/iu);
+  assert.match(bad.message,/строк|сопоставить/iu);assert.equal((await pending()).length,0);
   const funds=await ask('funds');
   assert.equal(funds.source,'model');assert.match(funds.message,/недостаточно средств/iu);assert.equal(funds.draft.status,'pending');
   assert.deepEqual(seen.rows.map(r=>r.state),['pending','insufficient_funds']);
   assert.ok(funds.actionLog.includes('draft_rejected'));assert.equal((await pending()).length,1);
+  const partial=await ask('funds_malformed');
+  assert.equal(partial.source,'bank');assert.equal(partial.error,undefined);
+  assert.match(partial.message,/Строка 1.+ожидает/iu);assert.match(partial.message,/Строка 2.+недостаточ/iu);
+  assert.equal(partial.draft.status,'pending');assert.equal((await pending()).length,1);
   const lost=await ask('lost');
   assert.equal(lost.source,'system');assert.equal(lost.code,'model_upstream');assert.ok(lost.draft);
   assert.match(lost.error,/Строка 1.+ожидает/);assert.match(lost.error,/Строка 2.+не удалось проверить/iu);
@@ -129,8 +143,8 @@ test('malformed narration clarifies only the verified missing payment fields whi
   await ask('Оплати, пожалуйста, получателю Бумага «Крапинка»');
   const terms='С основного в BYN. Сумму пока не указал.';
   const clarify=await ask(terms);
-  assert.equal(clarify.source,'system');assert.equal(clarify.code,'payment_clarification');
-  assert.equal(clarify.error,'Укажите сумму перевода.');assert.deepEqual(clarify.actionLog,['terms_incomplete']);assert.ok(!clarify.draft);
+  assert.equal(clarify.source,'bank');assert.equal(clarify.error,undefined);
+  assert.equal(clarify.message,'Укажите сумму перевода.');assert.deepEqual(clarify.actionLog,['terms_incomplete']);assert.ok(!clarify.draft);
   failure='network';
   const unavailable=await ask(terms);
   assert.equal(unavailable.code,'model_network');assert.match(unavailable.error,/Не удалось соединиться с OpenRouter/u);
@@ -182,7 +196,7 @@ test('a fee can exhaust the balance at write time; the same chat can lower the a
   failAt='/v1/drafts';
   const refused=await ask('Переведи 43 BYN с резервного счёта получателю Бумага «Крапинка»');
   assert.equal(checkedPosts,1);assert.equal(refused.draft,undefined);assert.deepEqual(refused.funds,funds);
-  assert.match(refused.error,/0,15 BYN/);assert.doesNotMatch(refused.error,/300|модел/u);
+  assert.equal(refused.source,'bank');assert.match(refused.message,/0,15 BYN/);assert.doesNotMatch(refused.message,/300|модел/u);
   failAt=undefined;
   const corrected=await ask('42 BYN');
   assert.equal(checkedPosts,2);
@@ -395,4 +409,65 @@ test('statement filters match payer names and inclusive dates in the Minsk banki
   assert.equal(matchesTransaction(tx,{payeeName:'ЛЕН',from:'2026-12-02',to:'2026-12-02'}),true);
   assert.equal(matchesTransaction(tx,{payeeName:'Другой'}),false);
   assert.equal(matchesTransaction(tx,{to:'2026-12-01'}),false);
+});
+
+test('only the verified payment is proposed when the provider substitutes the directory or changes the terms',async t=>{
+  const proposals=[];
+  const wrongTerms={accountId:'reserve',payeeId:'p0',amountMinor:100,currency:'USD'};
+  const call=(name,args)=>({id:'step',type:'function',function:{name,arguments:args}});
+  const model=(_url,options)=>{
+    const {tool_choice,tools,messages}=JSON.parse(options.body),tool=tool_choice?.function?.name;
+    let message;
+    if(tool==='propose'){
+      const [spec]=tools;
+      assert.deepEqual(tools.map(t=>t.function.name),['propose']);
+      proposals.push(Object.fromEntries(Object.entries(spec.function.parameters.properties).map(([field,rule])=>[field,rule.enum[0]])));
+      const responses=[call('payees','{}'),call('propose',JSON.stringify(wrongTerms)),call('propose',wrongTerms)];
+      message={tool_calls:[responses[(proposals.length-1)%responses.length]]};
+    }else if(tool==='collect'){
+      assert.deepEqual(tools.map(t=>t.function.name),['collect']);
+      message={tool_calls:[call('payees','{}')]};
+    }else if(messages.at(-1)?.role==='user' && messages.at(-1).content.includes('Поправка:'))message={tool_calls:[call('collect','{"mode":"start"}')]};
+    else if(messages.some(m=>m.content?.includes('pending_human_review')))message={content:'Проверьте карточку перевода.'};
+    else message={content:'Уточните реквизиты.'};
+    return Response.json({choices:[{message:{role:'assistant',...message}}]});
+  };
+  const demo=await start(0,{model,seed:()=>42});t.after(demo.close);
+  const jar=new Map();
+  async function post(data){
+    const headers={Cookie:[...jar.values()].join('; '),Origin:demo.url,'Content-Type':'application/json'};
+    const reply=await fetch(demo.url+'/api/chat',{headers,method:'POST',body:JSON.stringify(data)});
+    for(const entry of reply.headers.getSetCookie()){const pair=entry.split(';')[0];jar.set(pair.split('=')[0],pair)}
+    const value=await reply.json();assert.equal(reply.status,200,JSON.stringify(value));return value;
+  }
+  const before=await post({action:'getOverview'}),open=async()=>(await post({action:'newChat'})).chat.id;
+  const ask=(chatId,message,extra={})=>post({action:'chat',chatId,requestId:randomUUID(),message,...extra});
+  const expected={accountId:'main',payeeId:'p3',amountMinor:4200,currency:'BYN'};
+  const direct=await ask(await open(),'Переведи 42 BYN с основного счёта получателю Бумага «Крапинка»');
+  const accountLast=await open();
+  assert.ok(!(await ask(accountLast,'Переведи 42 BYN получателю Бумага «Крапинка»')).draft);
+  const typed=await ask(accountLast,'основной');
+  const recipientLast=await open();
+  const offer=await ask(recipientLast,'Подготовь перевод 42 BYN с основного счёта');
+  const payee=offer.payeeDirectory.payees.find(p=>p.id===expected.payeeId);
+  const click={action:'chat',chatId:recipientLast,requestId:randomUUID(),
+    message:'Выбираю получателя: '+payee.name+' ('+payee.id+')',selection:{id:payee.id,listId:offer.payeeDirectory.listId}};
+  const clicked=await post(click);
+  for(const reply of [direct,typed,clicked]){
+    assert.equal(reply.draft?.status,'pending',JSON.stringify(reply));
+    assert.deepEqual(Object.fromEntries(Object.keys(expected).map(k=>[k,reply.draft[k]])),expected);
+    assert.deepEqual(reply.actionLog.filter(event=>event==='draft_created'),['draft_created']);
+    assert.equal(reply.payeeDirectory,undefined);
+  }
+  const choiceChat=await open();
+  const options=await ask(choiceChat,'Переведи получателю Бумага «Крапинка» с основного 10 BYN. Поправка: 42 BYN.');
+  assert.ok(!options.draft);
+  assert.ok(!(await ask(choiceChat,'41')).draft);
+  const choice=await ask(choiceChat,'42');
+  assert.equal(choice.draft?.status,'pending',JSON.stringify(choice));
+  assert.deepEqual(Object.fromEntries(Object.keys(expected).map(k=>[k,choice.draft[k]])),expected);
+  assert.ok(!(await ask(choiceChat,'42')).draft);
+  assert.deepEqual(proposals,[expected,expected,expected,expected]);
+  assert.equal((await post(click)).draft?.id,clicked.draft.id);
+  assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
 });

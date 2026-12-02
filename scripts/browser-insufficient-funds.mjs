@@ -8,7 +8,7 @@ export function insufficientFundsModel(input){
   const tool=input.tool_choice?.function?.name
   const message=tool==='propose'
     ? {tool_calls:[{id:'review-funds',type:'function',function:{name:tool,arguments:JSON.stringify({accountId:'main',payeeId:'p3',currency:'BYN',amountMinor})}}]}
-    : {content:'На основном счёте недостаточно средств. Укажите меньшую сумму или другой счёт списания.'}
+    : {content:'Не хватает 300 BYN. Укажите меньшую сумму.'}
   return Response.json({choices:[{message}]})
 }
 
@@ -38,14 +38,17 @@ export async function checkInsufficientFunds({evaluate,waitFor,view,press,api}){
   const before=await pending()
   await newChat();await send(expensive)
   await checkPanel('#log article:last-child .funds-summary')
+  assert.doesNotMatch(await evaluate(node('#log article:last-child')+'.innerText'),/Сообщение сервиса|300 BYN/u)
   assert.deepEqual(await pending(),before)
   const chatId=await evaluate('localStorage.getItem("vadarod.activeChat")')
   const {messages}=await api({action:'getChat',chatId})
   const saved=messages.at(-1)
+  assert.equal(saved.role,'assistant')
   assert.equal(saved.funds?.shortfallMinor,amountMinor-main.balanceMinor)
   await view('chats')
   await press('[...document.querySelectorAll(".archive-entry")].find(b=>b.textContent.includes("Переведи 9999999"))')
   await checkPanel('#log article.archived:last-child .funds-summary')
+  assert.doesNotMatch(await evaluate(node('#log article.archived:last-child')+'.innerText'),/Сообщение сервиса|300 BYN/u)
   assert.equal(await evaluate('Boolean(document.querySelector("#log aside"))'),false)
 
   await newChat();await send('Перевод 75 BYN с основного получателю p0')

@@ -78,7 +78,7 @@ function select(rows, selector, payees) {
 
 // A repeat searches the complete ledger. Once the bank resolves one row, later
 // tool calls may refer only to that row and its checked payment terms.
-export function repeatTool(tool, transaction, terms) {
+export function boundPaymentTool(tool, transaction, terms) {
   const name=tool.function.name;
   let fields={};
   if(name==='transactionReference')fields={accountId:transaction.accountId,transactionId:transaction.id,mode:'repeat'};

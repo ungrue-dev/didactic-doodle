@@ -76,7 +76,7 @@ function commonOrder(text,accounts,payees,groundedRecipient,explicitAmountMinor)
   for(const source of sources)mask(source.index,source[0].length);
   // A dash immediately after an ordinal introduces its amount; a signed amount is never accepted.
   const ordinalMarks=[...remainder.matchAll(/(?<!\p{L})(первый|второй|третий|четв[её]ртый|пятый|шестой|седьмой|восьмой)(?:\s+(?:плат[её]ж|перевод))?\s*(?:[—–]\s+|:\s*)?/giu)];
-  if(ordinalMarks.length && (ordinalMarks.length!==n || ordinalMarks.some((m,i)=>normalize(m[1])!==['первый','второй','третий','четвертый','пятый','шестой','седьмой','восьмой'][i])))return;
+  if(ordinalMarks.length && (ordinalMarks.length!==n || ordinalMarks.some((m,i)=>normalize(m[1])!==ordinalNames[i])))return;
   for(const m of ordinalMarks)mask(m.index,m[0].length);
   // An amount may inherit a trailing unit in “200 и 400 BYN”. Without an
   // explicit currency in the request, use only an explicitly named open account.
@@ -115,6 +115,52 @@ function commonOrder(text,accounts,payees,groundedRecipient,explicitAmountMinor)
   const rows=amounts.map(m=>({quote:text.slice(m.index,m.index+m[0].length),start:m.index,payeeId:payee?.id,accountId:account?.id,currency,
     amountMinor:currency?explicitAmountMinor(m[1]+(m[2]?'.'+m[2]:'')+' '+currency,currency,payee||{name:''}):undefined}));
   return {rows,recipientSpans,repeated};
+}
+
+const ordinalNames=['первый','второй','третий','четвертый','пятый','шестой','седьмой','восьмой'];
+const ordinalWord=ordinalNames.join('|').replace('четвертый','четв[её]ртый');
+const numberedMarker=new RegExp('(?<![\\p{L}\\d])('+ordinalWord+')(?:\\s+(?:плат[её]ж|перевод))?\\s*[:—–]\\s*','giu');
+const ordinalAnswer=new RegExp('^('+ordinalWord+')(?:\\s+(?:плат[её]ж|перевод))?\\s*(?:[:—–]\\s*|\\s+)(.+)$','iu');
+const ordinalGenitives=['первого','второго','третьего','четвертого','пятого','шестого','седьмого','восьмого'];
+
+export function numberedAmountReply(saved,message){
+  if(!saved?.numbered)return;
+  const text=message.trim(),specified=ordinalAnswer.exec(text);
+  if(specified)return {index:ordinalNames.indexOf(normalize(specified[1])),text:specified[2].trim().replace(/\s+/gu,' ')};
+  if(/^[+−-]?\d/u.test(text))return {index:saved.item-1,text:text.replace(/\s+/gu,' ')};
+}
+
+// An ordinal is a row address only inside an explicit, ordered batch. Re-read all
+// directory entries on each turn. The checkpoint stores the user's words, never model arguments.
+export function numberedPaymentPlan(text,accounts,payees,readFields,saved,answer){
+  const marks=[...text.matchAll(numberedMarker)],count=batchCount(text);
+  if(marks.length<2 || marks.length>8 || marks.length!==count)return;
+  const heading=text.slice(0,marks[0].index).trim().replace(directive,'').replace(/[.:\s]+$/u,'');
+  if(!countDirective(text) || countPattern.exec(heading)?.[0]!==heading)return;
+  const replies={...saved?.replies},spans=[],rows=[];
+  for(const [index,mark] of marks.entries()){
+    if(normalize(mark[1])!==ordinalNames[index])return;
+    const start=mark.index+mark[0].length;
+    const quote=text.slice(start,marks[index+1]?.index??text.length).trimEnd().replace(/[.;]+$/u,'').trimEnd();
+    const deferred=/[;,]\s*сумму(?:\s+(\p{L}+))?\s+(?:уточню|укажу|сообщу)(?:\s+позже)?$/iu.exec(quote);
+    if(deferred?.[1] && normalize(deferred[1])!==ordinalGenitives[index])return;
+    const terms=readFields(deferred?quote.slice(0,deferred.index):quote,accounts,payees);
+    if(!terms?.payeeId || !terms.accountId || !terms.currency || terms.amountUnspecified ||
+       !accounts.some(a=>a.id===terms.accountId && a.currency===terms.currency && a.status==='open') ||
+       deferred && terms.amountMinor!==undefined)return;
+    const selected=terms.amountMinor===undefined && !replies[index] && answer?.index===index;
+    const correction=selected?answer.text:replies[index];
+    if(correction){
+      const amount=readFields(correction,accounts,[]);
+      if(amount?.amountMinor && Object.keys(amount).every(k=>k==='amountMinor'||k==='currency') &&
+         (!amount.currency || amount.currency===terms.currency)){
+        terms.amountMinor=amount.amountMinor;replies[index]=correction;
+      }
+    }
+    spans.push([start,quote.length]);rows.push({quote,...terms});
+  }
+  const missing=rows.findIndex(row=>row.amountMinor===undefined);
+  return {rows,...(missing<0?{}:{checkpoint:{numbered:true,text,spans,item:missing+1,replies}})};
 }
 
 export function batchRows(text,accounts,payees,groundedRecipient,explicitAmountMinor){

@@ -22,8 +22,9 @@ const aliases = {source_account_unverified:'source_account_needs_clarification',
 const accusativeFieldNames={получатель:'получателя',сумма:'сумму перевода',валюта:'валюту','счёт списания':'счёт списания'};
 const fieldList=new Intl.ListFormat('ru',{type:'conjunction'});
 export function localPaymentIssue(result) {
-  const [detail,next]=textChecks[aliases[result.validation]||result.validation] || ['Не удалось проверить условия поручения.', 'Уточните условия перевода.'];
   const fields=result.missingFields;
+  const [detail,next]=textChecks[aliases[result.validation]||result.validation] ||
+    [fields?.length?'Для подготовки черновика не хватает данных.':'Не удалось проверить условия поручения.', 'Уточните условия перевода.'];
   const amountOnly=fields?.length===1 && fields[0]==='сумма' && ['ambiguous_amount','nonpositive_amount'].includes(result.validation);
   return {stage:'проверка условий',draftRequestSent:false,...(result.validation==='nonpositive_amount'?{invalidAmount:true}:{}),detail:result.funds?fundsDescription(result.funds):detail,...(result.funds?{funds:result.funds}:{}),
     next:amountOnly?next:fields?.length?'Укажите '+fieldList.format(fields.map(field=>accusativeFieldNames[field]??field))+'.':result.funds?'Укажите меньшую сумму или другой счёт списания.':next,...(fields?.length?{missingFields:fields}:{}),...(Number.isInteger(result.item)?{row:result.item}:{})};
@@ -70,6 +71,15 @@ export function ungroundedPaymentError(text,issue) {
   if(/дубликат|дублирующ|не\s*уникальн|повторное списание|уже (?:есть|существ|имеется).{0,35}(?:платеж|перевод|списан)|(?:платеж|списание|перевод).{0,20}уже (?:есть|существ|имеется)/u.test(normalized))return true;
   if(!issue.rows?.some(r=>r.state==='confirmed') && /(?:уже\s+|успешно\s+)?(?:списал[иа]?|списан[ыоа]?|перевел[иа]?|проведен[аы]?|подтвержден[аы]?|совершен[аы]?|оплачен[аы]?)(?![а-я])/u.test(normalized.replace(/не\s+(?:были?\s+)?(?:списан[ыоа]?|подтвержден[аы]?|проведен[аы]?|совершен[аы]?|оплачен[аы]?)/gu,'')))return true;
   if(issue.funds && !/(?:недостат|не хват|превыша|меньш[еую]|больше остатка)/u.test(normalized))return true;
+  const allPending=issue.rows?.length>0 && issue.rows.every(r=>r.state==='pending');
+  const plain=normalized.replace(/[*_`]/gu,'');
+  const requestsRecipient=/(?:выбер|выбрат|укаж|уточн|назов|нужен|требуется)[а-я]*\s+(?:(?:еще раз|снова|пожалуйста|нужного)\s+)?(?:получател|контрагент|справочник)/u;
+  const reportsFailedCheck=/не удалось (?:проверить|подтвердить) (?:условия|параметры)|проверка условий[^.!?\n]{0,60}(?:не прошла|неудач|неуспеш)/u;
+  // A verified, ready card has no outstanding questions for the chat to settle.
+  if(allPending && (plain.includes('?') || /(?:уточните|укажите|назовите|введите)\s+(?:сумм|валют|счет|как(?:ой|ую)|номер черновика)/u.test(plain)))return true;
+  if((allPending || issue.missingFields?.length) && reportsFailedCheck.test(plain))return true;
+  if((allPending || issue.missingFields?.length && !issue.missingFields.includes('получатель')) && requestsRecipient.test(plain))return true;
+  if(allPending && /(?:черновик|карточк)[а-я]*[^.!?\n]{0,45}?(?:не (?:был[аио]? )?(?:создан|готов|подготовлен|сформирован)|отсутствует)|запрос на (?:создание )?черновик[а-я]* не (?:был )?отправ/u.test(plain))return true;
   const pending=issue.rows?.some(r=>r.state==='pending');
   if(pending && /(?:ни одного|ни один|ничего не|все.{0,8}не)\s*(?:черновик[а-я]*\s+)?(?:не )?(?:созда|подготов|готов)|черновик[аи]? не (?:созданы|подготовлены)/u.test(normalized))return true;
   if(issue.rows?.some(r=>!['pending','confirmed','cancelled'].includes(r.state)) &&
