@@ -140,13 +140,15 @@ export function chatHistory(env,request,sid,timing){
      const boundary=priorTurns.findLastIndex(t=>t.promiseBinding!==promiseBinding);
      const promiseInputs=promiseBinding?priorTurns.slice(boundary+1).filter(t=>!t.counterpartyTurn).map(t=>t.user).filter(text=>!requestsPayerDirectory(text)).slice(-7):[];
      const lastTurn=turns.findLast(t=>t.id!==requestId);
+     const lastPaymentQuestion=Boolean(lastTurn?.actionLog?.includes('terms_incomplete') &&
+       lastTurn.actionLog.every(event=>/^(?:accounts|payees|terms)_/u.test(event)));
      const pointer=lastTurn?.workspaceReview;
      const reminder=lastTurn?.reviewReminder;
      const activeReminder=reminder?.startsWith('workspace:') && !availableReviewKind(reminder.slice('workspace:'.length))?undefined:reminder;
      const lastReview=lastTurn?.actionLog?.includes('awaiting_confirmation')?'payment':
        lastTurn?.actionLog?.includes('promise_preview')?'promise':
        availableReviewKind(pointer?.preview?.kind)?'workspace:'+pointer.preview.kind:activeReminder;
-     return {remaining:100-turns.length,replay,replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,transferInterrupted,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
+     return {remaining:100-turns.length,replay,replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,transferInterrupted,lastPaymentQuestion,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async payeeQuestion(id,questionId,binding){
      const raw=await command(['HGET',key,id],4*1024*1024);

@@ -331,7 +331,7 @@ export function makeHandler(env=process.env, request=fetch){
  let timing;
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
  let record,archiveOwner,reviewChat,workspaceReview,payerQuestionId,payerDirectory,counterpartyTurn,counterpartyForm;
- let replayPromise=false,conversation=[],promiseInputs=[],priorPromiseBinding,promiseBinding,paymentTrail=[],awaitingTransfer=false,transferInterrupted=false,lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
+ let replayPromise=false,conversation=[],promiseInputs=[],priorPromiseBinding,promiseBinding,paymentTrail=[],awaitingTransfer=false,transferInterrupted=false,lastPaymentQuestion=false,lastReview,lastReviewGuide,reviewReminder,savedTransfer,transferUpdate,reference,refUpdate;
  const actions=agentActions();
  const reviewedKeys=[];
  let replay,requestProof,originalBinding;
@@ -511,7 +511,7 @@ export function makeHandler(env=process.env, request=fetch){
          return send(409,{code:'draft_unavailable',error:'Исходная банковская сессия недоступна.'});
      }
      replayPromise=window.replayPromise;
-     conversation=window.messages;promiseInputs=window.promiseInputs;priorPromiseBinding=window.promiseBinding;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;awaitingTransfer=window.awaitingTransfer;transferInterrupted=window.transferInterrupted;lastReview=window.lastReview;lastReviewGuide=window.lastReviewGuide;reference=window.reference;
+     conversation=window.messages;promiseInputs=window.promiseInputs;priorPromiseBinding=window.promiseBinding;savedTransfer=window.transferContext;paymentTrail=window.paymentTrail;awaitingTransfer=window.awaitingTransfer;transferInterrupted=window.transferInterrupted;lastPaymentQuestion=window.lastPaymentQuestion;lastReview=window.lastReview;lastReviewGuide=window.lastReviewGuide;reference=window.reference;
 
    }
  }
@@ -1093,6 +1093,8 @@ export function makeHandler(env=process.env, request=fetch){
  const standaloneName=shortName(body.message);
  const asksAmountAndPayee=/^(?:переведи(?:те)?|отправь(?:те)?)\s+(?:мне\s+)?(?:деньги|денег)[.!?]?$/iu.test(body.message.trim());
  const barePayment=!repeating && !body.selection && /^(?:оплати|переведи(?:те)? (?:деньги|денег)|подготовь плат[её]ж)[.!]?$/iu.test(body.message.trim());
+ // A bare number can answer the pending amount question only while it is still the active question.
+ if(session.amountChoice && body.chatId && !lastPaymentQuestion)await remember({...session,amountChoice:undefined});
  const amountChoice=session.amountChoice?.until>Date.now()?session.amountChoice:null;
  const choiceReply=amountChoice && /^(\d{1,8}(?:[.,]\d{1,2})?)(?:\s*(USD|BYN|доллар(?:ов|а)?|бакс(?:ов|а)?|рублей|рубля|рубль))?[.!]?$/iu.exec(body.message.trim());
  const resumesPayment=Boolean(active && resumeRequested);

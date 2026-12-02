@@ -26,6 +26,9 @@ test('named payment survives an account question and archive expiry, and accepts
    if(last.role==='user' && last.content==='основной' && messages.some(m=>m.role==='user' && m.content==='Какие документы у меня есть?')){
      return Response.json({choices:[{message:{tool_calls:[{id:'stale',type:'function',function:{name:'collect',arguments:'{"mode":"update"}'}}]}}]});
    }
+   if(last.role==='user' && last.content.includes('10 USD. Поправка: 42 USD')){
+     return Response.json({choices:[{message:{tool_calls:[{id:'choice',type:'function',function:{name:'collect',arguments:'{"mode":"start"}'}}]}}]});
+   }
    if(last.role==='user' && last.content==='Какие документы у меня есть?'){
      return Response.json({choices:[{message:{tool_calls:[{id:'docs',type:'function',function:{name:'documents',arguments:'{}'}}]}}]});
    }
@@ -149,6 +152,15 @@ test('named payment survives an account question and archive expiry, and accepts
    assert.ok(!answer.actionLog?.includes('draft_created'));
  }
  assert.equal(proposalCalls.length,14);
+ const stoppedChoice=await open();
+ const choice=await ask(stoppedChoice,'Переведи получателю '+recipient+' с валютного 10 USD. Поправка: 42 USD.');
+ assert.ok(choice.actionLog.includes('terms_incomplete'));
+ assert.ok((await ask(stoppedChoice,'Какие документы у меня есть?')).actionLog.includes('documents_read'));
+ assert.equal((await ask(stoppedChoice,'42 USD')).draft,undefined,'An interrupted choice cannot create a payment');
+ const currentChoice=await open();
+ await ask(currentChoice,'Переведи получателю '+recipient+' с валютного 10 USD. Поправка: 42 USD.');
+ const chosenDraft=(await ask(currentChoice,'42 USD')).draft;
+ assert.deepEqual([chosenDraft?.payeeName,chosenDraft?.accountId,chosenDraft?.amountMinor],[recipient,'usd',4200]);
  assert.deepEqual((await post({action:'getOverview'})).accounts,overview.accounts);
 });
 test('only an uninterrupted payment or the same previously rejected field can resume an archived collection',async()=>{
