@@ -1,8 +1,9 @@
 import {tools as bankTools} from './bank-tool-contracts.js';
+import {validStatementPeriod} from './public/transaction-search.js';
 
 const catalog = new Map(bankTools.map(tool => [tool.function.name, tool]));
 const referenceFields = new Set(['id','accountId','payeeId','draftId','transactionId']);
-const dynamicEnums = new Set(['id','draftId','accountId','payeeId','transactionId','amountMinor','payer','date']);
+const dynamicEnums = new Set(['id','draftId','accountId','payeeId','transactionId','amountMinor','payer','date','payeeName','from','to']);
 const accountRoles = {main:'основной',reserve:'резервный',usd:'валютный',archive:'архивный'};
 
 function invalid() {
@@ -40,7 +41,8 @@ function projectSchema(base, incoming, privacy, field) {
         if (!dynamicEnums.has(field) || values.length !== 1) invalid();
         if (field === 'amountMinor') {
           if (!Number.isSafeInteger(value) || value < base.minimum || value > base.maximum) invalid();
-        } else if (typeof value !== 'string' || !value || value.length > 160) invalid();
+        } else if (typeof value !== 'string' || !value || value.length > (base.maxLength ?? 160)) invalid();
+        if ((field === 'from' || field === 'to') && !validStatementPeriod({from:value})) invalid();
       }
       return referenceFields.has(field) || dynamicEnums.has(field) ? privacy.encodeField(field,value) : value;
     });
@@ -61,9 +63,12 @@ export function encodeContourTools(tools, choice, privacy) {
       const base = catalog.get(tool?.function?.name);
       if (!base || tool.type !== 'function') invalid();
       const parameters = projectSchema(base.function.parameters,tool.function.parameters,privacy);
-      const description = base.function.name === 'transactions' && !Object.keys(parameters.properties).length
-        ? 'Прочитать выписку по уже проверенным условиям поиска. Банк применит фильтры. Передай пустой объект {}.'
-        : base.function.description;
+      let description = base.function.description;
+      if (base.function.name === 'transactions' && Object.values(parameters.properties).every(field=>field.enum?.length===1)) {
+        description = parameters.required.length
+          ? 'Прочитать выписку по указанным условиям поиска. Заполни все поля их точными значениями из enum.'
+          : 'Прочитать выписку по уже проверенным условиям поиска. Передай пустой объект {}.';
+      }
       return {type:'function',function:{...base.function,description,parameters}};
     });
   }

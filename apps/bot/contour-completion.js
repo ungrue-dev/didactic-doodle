@@ -32,7 +32,7 @@ function configuredGateway(env, request) {
   });
 }
 
-export function previewCompletion(env, request) {
+export function previewCompletion(env, request, recordProtocol) {
   if (env.VERCEL_ENV !== 'preview') throw new Error('Protected preview required');
   const send = configuredGateway(env, request);
   return async ({messages, tools, tool_choice}, signal) => {
@@ -49,17 +49,34 @@ export function previewCompletion(env, request) {
     const forced = safeTools.tool_choice?.function?.name;
     const allowed = new Set(safeTools.tool_choice === 'none' ? [] : forced ? [forced] : (safeTools.tools ?? []).map(tool => tool.function.name));
     async function fetchDecoded(messagesToSend) {
-      const response = await send({messages:messagesToSend, ...safeTools}, signal);
-      if (!response.ok) return response;
-      let restored;
+      let response;
       try {
-        const completion = await boundedJson(response,64000);
-        signal?.throwIfAborted();
-        restored = privacy.decodeCompletion(completion,allowed,roundSchemas);
+        response = await send({messages:messagesToSend, ...safeTools}, signal);
       } catch (error) {
-        if (signal?.aborted || error instanceof TypeError || error instanceof InvalidContourReply) throw error;
-        throw new InvalidContourReply();
+        if (!signal?.aborted) recordProtocol?.('transport_error');
+        throw error;
       }
+      if (!response.ok) {
+        recordProtocol?.('provider_http');
+        return response;
+      }
+      let restored,completion;
+      try {
+        completion = await boundedJson(response,64000);
+        signal?.throwIfAborted();
+        restored = privacy.decodeCompletion(completion,allowed,roundSchemas,forced);
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        if (error instanceof TypeError) {
+          recordProtocol?.('transport_error');
+          throw error;
+        }
+        const invalid = error instanceof InvalidContourReply ? error : new InvalidContourReply(completion===undefined?'response_json':'envelope');
+        recordProtocol?.(invalid.reason);
+        throw invalid;
+      }
+      const {message} = restored.choices[0];
+      recordProtocol?.(message.tool_calls?.length?'ok_tool':message.content?.trim()?'ok_text':'empty_message');
       // Restoring identifiers changes both the bytes and their length.
       const headers = new Headers(response.headers);
       for (const name of ['content-length','content-encoding','content-range','etag','digest','content-digest','repr-digest','content-md5']) headers.delete(name);

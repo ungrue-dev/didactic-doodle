@@ -58,14 +58,19 @@ for(const {function:spec} of catalog){
   }
 }
 const expectedTools=new Set(Object.keys(toolInputs));
+const optionalEmptyReads=new Set(['accounts','transactions','promises','incomeForecast','monthlyCashflow','balanceFloors','documents','receipts','pendingDrafts']);
 const clarification='Используй доступные банковские инструменты. Возвращай непрозрачные ссылки на предоставленные значения без изменений. Действия с деньгами подтверждает пользователь.';
 class UnusableContourMessage extends Error {}
 const fault=()=>{throw new UnusableContourMessage('Unusable protected model message')};
 export class InvalidContourReply extends Error {
-  constructor(){super('Invalid protected model response');this.code='contour_model_reply_invalid'}
+  constructor(reason='envelope'){super('Invalid protected model response');this.code='contour_model_reply_invalid';this.reason=reason}
 }
-export class IncompleteContourReference extends InvalidContourReply {}
-export class InvalidContourArguments extends InvalidContourReply {}
+export class IncompleteContourReference extends InvalidContourReply {
+  constructor(){super('reference_fragment')}
+}
+export class InvalidContourArguments extends InvalidContourReply {
+  constructor(reason='arguments_schema'){super(reason)}
+}
 const exactReference=/\[R_[0-9A-V]{12}\]/gu;
 const referenceFragment=/(?:\[\s*R(?:EF)?(?=\s*[_….*:\]\-])|\bR(?:EF)?\s*(?:_|…|\.{2,}))/iu;
 const plain=v=>v!==null && typeof v==='object' && !Array.isArray(v) && [Object.prototype,null].includes(Object.getPrototypeOf(v));
@@ -245,7 +250,7 @@ export function createContourPrivacy(){
     // literal name resembles a reference may be restored without a second pass.
     if(referenceFragment.test(value.replace(exactReference,'')))throw new IncompleteContourReference();
     return value.replace(exactReference,token=>{
-      if(!inbound.has(token))fault();
+      if(!inbound.has(token))throw new InvalidContourReply('unknown_reference');
       return String(inbound.get(token).value);
     });
   }
@@ -258,6 +263,7 @@ export function createContourPrivacy(){
     if(typeof value!=='string')fault();
     const entry=inbound.get(value);
     if(!entry && referenceFragment.test(value) && !/^\[R_[0-9A-V]{12}\]$/u.test(value))throw new IncompleteContourReference();
+    if(!entry && /^\[R_[0-9A-V]{12}\]$/u.test(value))throw new InvalidContourArguments('unknown_reference');
     if(identifier.has(key)){
       if(!entry || typeof entry.value!=='string' || ![...entry.fields].some(field=>identifier.has(field) || key==='id' && ['name','title','number','text','literal'].includes(field)))fault();
       return entry.value;
@@ -287,10 +293,12 @@ export function createContourPrivacy(){
       return [key,restored];
     }));
   }
-  function decodeCompletion(data,allowedNames=[],roundSchemas=schemas){
+  function decodeCompletion(data,allowedNames=[],roundSchemas=schemas,forced){
     const allowed=new Set(allowedNames);
     const choice=data?.choices?.[0],m=choice?.message;
-    if(!plain(m) || (m.role && m.role!=='assistant') || (m.content!=null && typeof m.content!=='string'))fault();
+    if(data?.error || choice?.error || choice?.finish_reason==='error')throw new InvalidContourReply('provider_error');
+    if(!plain(m))throw new InvalidContourReply('missing_message');
+    if((m.role && m.role!=='assistant') || (m.content!=null && typeof m.content!=='string'))fault();
     const finish=choice.finish_reason;
     if(finish!=null && !['tool_calls','stop','length','content_filter'].includes(finish))fault();
     if(m.refusal || m.function_call)fault();
@@ -300,15 +308,26 @@ export function createContourPrivacy(){
       const originalIds=new Set();
       message.tool_calls=m.tool_calls.map(call=>{
         const name=call?.function?.name;
-        if(!allowed.has(name) || !expectedTools.has(name) || call.type!=='function' || typeof call.function.arguments!=='string' ||
-           typeof call.id!=='string' || !call.id || originalIds.has(call.id))fault();
+        if(!allowed.has(name) || !expectedTools.has(name))throw new InvalidContourReply('tool_name');
+        if(call.type!=='function' || typeof call.id!=='string' || !call.id || originalIds.has(call.id))
+          throw new InvalidContourReply('tool_envelope');
         originalIds.add(call.id);
+        const offered=roundSchemas.get(name);
+        let serialized=call.function.arguments;
+        const missing=serialized===undefined,blank=typeof serialized==='string' && !serialized.trim();
+        // Several native providers omit the JSON string for a parameterless read.
+        // Only the sole requested read on a closed, zero-field schema can mean {}.
+        if((missing || blank) && name===forced && m.tool_calls.length===1 && optionalEmptyReads.has(name) &&
+           offered?.type==='object' && offered.additionalProperties===false && !offered.required?.length &&
+           plain(offered.properties) && !Object.keys(offered.properties).length)serialized='{}';
+        if(typeof serialized!=='string')throw new InvalidContourReply(missing?'arguments_missing':serialized===null?'arguments_null':'arguments_type');
         let args;
         try{
-          args=decodeObject(schemas.get(name),JSON.parse(call.function.arguments),roundSchemas.get(name));
+          args=decodeObject(schemas.get(name),JSON.parse(serialized),offered);
         }catch(error){
           if(m.tool_calls.length!==1)throw new InvalidContourReply();
-          if(error instanceof SyntaxError || error instanceof UnusableContourMessage)throw new InvalidContourArguments();
+          if(error instanceof SyntaxError)throw new InvalidContourArguments(blank?'arguments_empty':'arguments_json');
+          if(error instanceof UnusableContourMessage)throw new InvalidContourArguments();
           throw error;
         }
         return {id:'call_'+randomBytes(12).toString('hex'),type:'function',function:{name,arguments:JSON.stringify(args)}};

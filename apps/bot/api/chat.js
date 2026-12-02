@@ -15,7 +15,7 @@ import {isDocumentSelector,requestedDocumentNumbers} from '../document-selectors
 import {chartDateReply,isDestinationChoiceReply,refersToReadDocument,requiresDocumentContext,documentReferenceTool} from '../review-destinations.js';
 import {isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
 import {isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
-import {asksForBankDefinition,contourRecordRequest,requiredRecordFacts,documentEvidenceReply,appendDocumentEvidence} from '../contour-record-reads.js';
+import {asksForBankDefinition,contourRecordRequest,requiredRecordFacts,documentEvidenceReply,appendDocumentEvidence,emptyRecordReply,describesEmptyRecords} from '../contour-record-reads.js';
 import {containsModelInstructions,actionFacts,canonicalCardLabels,draftActions,promiseActions,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
 import {batchCount,numberedAmountReply,numberedPaymentPlan,commonBatchReply,explicitBatchRequest,batchRows,completeRowQuotes,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
@@ -542,7 +542,7 @@ export function makeHandler(config=process.env, request=fetch){
  let complete;
  if(isChat){
    if(protectedModel){
-     try{complete=previewCompletion(env,request)}
+     try{complete=previewCompletion(env,request,timing.recordModelProtocol)}
      catch{return send(503,{code:'model_config_missing',error:'Помощник временно недоступен. Обратитесь к администратору.'})}
    }else{
      if(!key)return send(503,{code:'model_key_missing',error:'Модель отключена. Настройте серверный ключ OpenRouter.'});
@@ -1101,6 +1101,7 @@ export function makeHandler(config=process.env, request=fetch){
    }
    if(verifiedDocument && code.startsWith('model_'))return send(200,{source:'bank',message:documentEvidenceReply(recordRequest,verifiedDocument)});
    if(code.startsWith('model_')){
+     if(emptyRecordMessage)return send(200,{source:'bank',message:emptyRecordMessage});
      if(workspaceReview?.preview.kind==='reviewPromise' && workspaceReview.preview.mode==='cancel'){
        const {buttonLabel,finalButton}=reviewPresentation(workspaceReview.preview);
        return send(200,{source:'bank',workspaceReview,message:'Чтобы проверить план-поступление, нажмите «'+buttonLabel+'». Отмену можно подтвердить в форме кнопкой «'+finalButton.label+'».'});
@@ -1170,11 +1171,15 @@ export function makeHandler(config=process.env, request=fetch){
  let verifiedPlanRows,planListRetried=false;
  const specificStatement=statementAllowed && protectedModel && exactNamedStatement(body.message);
  const boundStatement=specificStatement || (statementAllowed && protectedModel && (exactNamedStatementList(body.message) || scopedAccountStatement(body.message)));
+ // Invalid calendar boundaries are reported before the bank is read. Only
+ // verified filters belong in the tool schema presented to the model.
+ const statementFields=boundStatement && (validStatementPeriod(boundStatement)?boundStatement:
+   Object.fromEntries(Object.entries(boundStatement).filter(([key])=>key!=='from' && key!=='to')));
  const requestedStatement=statementAllowed && (boundStatement || statementSearch(body.message));
  const recordRequest=protectedModel && !reviewRoute && !collecting && !needsBatch && !collection && !repeating &&
    !body.selection && !newDocument && !counterparty && !writtenTerms && !selectedReady && !declinedRepeat && contourRecordRequest(body.message);
  let requiredReadFacts=[],readNarrationRetried=false;
- let verifiedDocument;
+ let verifiedDocument,emptyRecordMessage;
  let statusReference;
  if(protectedModel && asksCurrentDraftStatus(body.message)){
    try{statusReference=await currentDraftReference(lastDraftProof,originalBinding,body.chatId,bank)}catch{return unavailableRead()}
@@ -1460,7 +1465,9 @@ export function makeHandler(config=process.env, request=fetch){
    const cancelReview=toolChoice==='none' && workspaceReview?.preview.kind==='reviewPromise' && workspaceReview.preview.mode==='cancel';
    const finalContext=cancelReview?[messages[0],...messages.slice(messages.findLastIndex(message=>message.role==='user'))]:
      toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards,serverDraftResult):messages;
-   const finalInstructions=cancelReview
+   const finalInstructions=emptyRecordMessage
+     ?'Список, запрошенный клиентом, пуст. Скажи это одним коротким предложением по-русски. Укажи, какой именно список проверен.'
+     :cancelReview
      ?'Клиент видит карточку выбранного план-поступления. Коротко предложи проверить её своими словами по-русски. Отмену отдельно подтверждает сам клиент внутри формы. Реквизиты уже видны. Если называешь кнопку, используй её подпись из результата банка.'
      :'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать соответствующее имя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'');
    const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?systemPrompt(finalInstructions):m):messages;
@@ -1468,12 +1475,12 @@ export function makeHandler(config=process.env, request=fetch){
    const hint=jev.status==='ok'?'Предполагаемая тема по классификатору JeV: '+jev.intent+'. Проверенные поля и фактические результаты инструментов имеют приоритет.':null;
    const instructions=[];
    if(definitionOnly)instructions.push('Клиент просит только объяснить банковский термин. Дай краткое определение. Для такого вопроса никакие реквизиты не требуются.');
-   if(protectedModel && !cancelReview)instructions.push('Имена и идентификаторы могут быть заменены временными ссылками. Копируй ссылку дословно из проверенных данных или enum инструмента. Она обозначает того же контрагента, счёт или документ в пределах этого запроса.');
-   if(hint && !cancelReview)instructions.push(hint);
+   if(protectedModel && !cancelReview && !emptyRecordMessage)instructions.push('Имена и идентификаторы могут быть заменены временными ссылками. Копируй ссылку дословно из проверенных данных или enum инструмента. Она обозначает того же контрагента, счёт или документ в пределах этого запроса.');
+   if(hint && !cancelReview && !emptyRecordMessage)instructions.push(hint);
    if(stopCollection)instructions.push(requestedTool==='collect'
      ?'Останови сбор реквизитов незаконченного перевода в этом чате. Вызови назначенный инструмент с аргументом из его схемы.'
      :'Коротко скажи клиенту своими словами, остановлен ли сбор реквизитов. Если до этого сбор уже остановлен или не начинался, так и скажи. Опиши только результат для клиента. Не цитируй названия команд и их параметры.');
-   if(boundStatement && requestedTool==='transactions')instructions.push('Фильтры точного запроса уже проверены сервером. Вызови transactions один раз с пустыми аргументами {}.');
+   if(statementFields && requestedTool==='transactions')instructions.push('Вызови transactions один раз. Для каждого указанного фильтра скопируй точное значение его enum, включая полную ссылку на контрагента или счёт. Банк прочитает операции по этим условиям.');
    if(recordRequest?.name==='documents' && requestedTool==='documents')instructions.push('Нужен перечень документов. Вызови documents с пустыми аргументами {}.');
    if(verifiedDocument)instructions.push('Дай краткий ответ своими словами. После своего предложения вставь значение quote: оно дословно раскроется в запрошенные названия или в номер и условия документа. Значение body обозначает реальный текст документа. Не утверждай, что документ или условия недоступны.',{data:{quote:documentEvidenceReply(recordRequest,verifiedDocument)}});
    if(protectedModel && referringToDocument && requestedTool==='reviewDestination')instructions.push('Пользователь просит перейти к подписи только что прочитанного документа. Вызови reviewDestination с единственным аргументом kind=document. Банк сам найдёт последнюю прочитанную в этом чате ревизию. Инструмент лишь открывает карточку проверки, подписать может только пользователь.');
@@ -1491,7 +1498,7 @@ export function makeHandler(config=process.env, request=fetch){
      stopCollection && requestedTool==='collect'?[withVerifiedToolFields(tools.find(t=>t.function.name==='collect'),{mode:'clear'})]:
      (collecting && requestedTool==='collect' || numberedPlan && requestedTool==='proposeBatch')?tools.filter(t=>t.function.name===requestedTool):
      statusReference?.id && requestedTool==='status'?[withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),{draftId:statusReference.id})]:
-     boundStatement && requestedTool==='transactions'?[withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),{})]:
+     statementFields && requestedTool==='transactions'?[withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),statementFields)]:
      planColumns && requestedTool==='promises'?tools.filter(t=>t.function.name==='promises'):
      accountWithoutOrder && requestedTool==='accounts'?tools.filter(t=>t.function.name==='accounts'):
      recordRequest?.name==='documents' && requestedTool==='documents'?tools.filter(t=>t.function.name==='documents'):
@@ -1551,6 +1558,10 @@ export function makeHandler(config=process.env, request=fetch){
  }
  const visible=typeof m.content==='string'?m.content.normalize('NFKC').replace(/&lt;/gi,'<'):'';
  const invalidModelFormat=containsModelInstructions(visible) || /<\s*\/?\s*(?:\|\s*(?:DSML|tool▁calls?)[^>]*|(?:tool_calls?|function_calls?|invoke)(?=[\s>]))/iu.test(visible);
+ if(emptyRecordMessage){
+   const truthful=!invalidModelFormat && !m.tool_calls?.length && describesEmptyRecords(m.content,recordRequest.name);
+   return send(200,truthful?{source:'model',message:m.content.trim()}:{source:'bank',message:emptyRecordMessage});
+ }
  if(verifiedDraftState && (invalidModelFormat || m.tool_calls?.length || !describesDraftState(m.content,verifiedDraftState)))return sendDraftState();
  if(newDocument){
    const form={documentForm:{mode:'create'}};
@@ -2071,6 +2082,7 @@ export function makeHandler(config=process.env, request=fetch){
      const content=await readWorkspace(name,args);
      if(recordRequest?.name===name){
        const data=JSON.parse(content);
+       emptyRecordMessage=emptyRecordReply(name,data);
        if(name==='documents'){
          verifiedDocument=data;
          if(!data.documents.length)return send(200,{source:'bank',message:documentEvidenceReply(recordRequest,data)});

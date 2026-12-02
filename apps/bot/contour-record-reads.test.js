@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
-import {appendDocumentEvidence,asksForBankDefinition,contourRecordRequest} from './contour-record-reads.js';
+import {appendDocumentEvidence,asksForBankDefinition,contourRecordRequest,describesEmptyRecords,emptyRecordReply} from './contour-record-reads.js';
 import {makeHandler} from './api/chat.js';
 import {app} from './server.js';
 import {handler} from '../fresh-synthetic-bank/core.mjs';
@@ -43,8 +43,8 @@ test('protected chat returns real scoped document, floor, pending and receipt da
     if(op==='GET')return Response.json({result:sessions.get(k)??null});
     assert.equal(op,'SET');sessions.set(k,v);return Response.json({result:'OK'});
   });
-  const statementPaths=[];
-  let flowingDocs=false;
+  const statementPaths=[],statementFields=[];
+  let flowingDocs=false,pendingFinal,changeStatementScope=false;
   let expected,requests=0,failedPath,omitTool=false,documentReads=0,correctNumberOnRetry=false;
   const transport=async(target,options)=>{
     const url=new URL(target);
@@ -65,13 +65,18 @@ test('protected chat returns real scoped document, floor, pending and receipt da
       const result=JSON.parse(data.messages.findLast(row=>row.role==='tool').content);
       const previous=data.messages.findLast(row=>row.role==='assistant' && row.tool_calls?.length);
       assert.equal(previous.tool_calls[0].function.name,expected);
-      const content=expected==='transactions'?result.transactions.map(row=>String(row.amountMinor/100)+' '+row.currency).join(', '):
+      const content=expected==='transactions'?result.transactions.map(row=>[row.payeeName,row.amount??row.amountMinor/100,row.currency,row.date].filter(Boolean).join(' ')).join(', '):
         expected==='promises'?result.records.map(row=>[row.payer,row.amount,row.dueDate].join(' | ')).join('\n'):
         expected==='documents'?result.documents.map(row=>row.title).join(', '):
         expected==='documentDetail'?result.document.number:
         expected==='balanceFloors'?result.accounts.map(row=>row.name).join(', '):
         expected==='receipts'?result.receipts[0].amount:'На подтверждении нет платежей.';
       message={role:'assistant',content:'По вашему вопросу. '+content};
+      if(expected==='pendingDrafts' && pendingFinal){
+        if(pendingFinal==='offline')return new Response(null,{status:502});
+        if(pendingFinal==='malformed')return Response.json({choices:[]});
+        message.content=pendingFinal;
+      }
       if(flowingDocs){
         const lead=expected==='documents'?'Вот перечень доступных документов:':expected==='documentDetail'?'Ниже привожу номер и условия документа.':
           'Карточка открывается по кнопке. Подпись требует вашего решения в форме документа.';
@@ -95,8 +100,16 @@ test('protected chat returns real scoped document, floor, pending and receipt da
         args.kind='document';
       }
       if(expected==='transactions'){
-        assert.deepEqual(data.tools[0].function.parameters.properties,{});
-        assert.doesNotMatch(options.body,/Тестовая Луна Семнадцать/iu);
+        const schema=data.tools[0].function.parameters;
+        assert.ok(schema.required.length);
+        for(const key of schema.required){
+          assert.equal(schema.properties[key].enum.length,1);
+          args[key]=schema.properties[key].enum[0];
+        }
+        if(args.payeeName || args.accountId)assert.match(args.payeeName??args.accountId,/^\[R_[0-9A-V]{12}\]$/u);
+        statementFields.push({...args});
+        if(changeStatementScope)args.payeeName='other-unverified-party';
+        assert.doesNotMatch(options.body,/Тестовая Луна Семнадцать|Крапинка/iu);
       }
       if(expected==='documentDetail'){
         args.id=data.tools[0].function.parameters.properties.id.enum[0];
@@ -116,7 +129,7 @@ test('protected chat returns real scoped document, floor, pending and receipt da
       headers:{origin:config.CONTOUR_APP_ORIGIN,'x-vercel-oidc-token':'test','content-type':'application/json',cookie:[...cookies.values()].join('; ')},
       body:JSON.stringify(fields)});
     for(const cookie of response.headers.getSetCookie())cookies.set(cookie.split('=')[0],cookie.split(';')[0]);
-    return [response.status,await response.json()];
+    return [response.status,await response.json(),response.headers.get('server-timing')];
   }
   function ask(tool,message,chatId){
     expected=tool;
@@ -141,6 +154,16 @@ test('protected chat returns real scoped document, floor, pending and receipt da
   assert.equal(status,503);assert.equal(problem.code,'bank_read_unavailable');
   assert.deepEqual(problem.actionLog,['documents_unknown']);
   assert.equal(requests,checks.length*2+2); // one narration retry, one failed bank read
+  failedPath=undefined;
+  for(const final of ['Платежей на подтверждении нет. Есть перевод на 30 BYN.','malformed','offline']){
+    pendingFinal=final;
+    const [status,pending]=await ask('pendingDrafts',checks.find(row=>row[0]==='pendingDrafts')[1]);
+    assert.equal(status,200);assert.equal(pending.source,'bank');assert.deepEqual(pending.actionLog,['pending_drafts_read']);
+    assert.equal(pending.message,'Платежей на подтверждении нет.');assert.equal(pending.error,undefined);
+  }
+  pendingFinal=undefined;failedPath='/v1/pending-drafts';
+  const [pendingStatus,unknown]=await ask('pendingDrafts','Что сейчас на подтверждении?');
+  assert.equal(pendingStatus,503);assert.deepEqual(unknown.actionLog,['pending_drafts_unknown']);assert.equal(unknown.message,undefined);
   failedPath=undefined;omitTool=true;
   const before=documentReads;
   const [missingStatus,missing]=await ask('documents','Покажи список документов');
@@ -148,12 +171,26 @@ test('protected chat returns real scoped document, floor, pending and receipt da
   assert.equal(documentReads,before,'A prose-only model response must not cause a bank read');
   omitTool=false;
   const priorSearch=requests;
-  const [searchStatus,empty]=await ask('transactions','Покажи операции по контрагенту ООО «Тестовая Луна Семнадцать».');
+  const [searchStatus,empty,searchTiming]=await ask('transactions','Покажи операции по контрагенту ООО «Тестовая Луна Семнадцать».');
   assert.equal(searchStatus,200);
   assert.equal(empty.source,'bank');
   assert.deepEqual(empty.actionLog,['transactions_empty']);
   assert.equal(empty.message,'Операции не найдены. Уточните контрагента или измените период.');
   assert.equal(requests,priorSearch+1,'An authoritative empty bank search needs just the real tool call');
+  assert.deepEqual(Object.keys(statementFields.at(-1)),['payeeName']);
+  assert.match(searchTiming,/model_protocol;desc="ok_tool"/u);
+  const [latestStatus,latest]=await ask('transactions','Покажи последнюю исходящую операцию по контрагенту Бумага «Крапинка». Назови сумму и дату.');
+  assert.equal(latestStatus,200,JSON.stringify(latest));assert.deepEqual(latest.actionLog,['transactions_read']);
+  assert.match(latest.message,/Бумага «Крапинка»/u);
+  assert.equal(statementFields.at(-1).order,'newest');assert.equal(statementFields.at(-1).direction,'outgoing');
+  assert.equal(statementPaths.at(-1),'/v1/transactions?direction=outgoing');
+  const bankReads=statementPaths.length;
+  changeStatementScope=true;
+  const [wrongStatus,wrong,wrongTiming]=await ask('transactions','Покажи операции по контрагенту ООО «Тестовая Луна Семнадцать».');
+  changeStatementScope=false;
+  assert.equal(wrongStatus,503);assert.equal(wrong.code,'model_malformed');
+  assert.match(wrongTiming,/model_protocol;desc="arguments_schema\+arguments_schema"/u);
+  assert.equal(statementPaths.length,bankReads,'An invalid named filter must never read the unfiltered statement');
 
   const beforeScoped=statementPaths.length;
   const [statementStatus,statement]=await ask('transactions','Покажи историю операций по основному счёту за вчера');
@@ -161,6 +198,7 @@ test('protected chat returns real scoped document, floor, pending and receipt da
   assert.ok(['transactions_read','transactions_empty'].includes(statement.actionLog[0]));
   assert.equal(statement.actionLog.length,1);
   assert.deepEqual(statementPaths.slice(beforeScoped),['/v1/transactions?accountId=main']);
+  assert.deepEqual(Object.keys(statementFields.at(-1)),['accountId','from','to']);
 
   // Retain the gateway's verified number and its own introduction. The bank
   // supplies the conditions that the model omitted.
@@ -195,6 +233,18 @@ test('protected chat returns real scoped document, floor, pending and receipt da
   assert.deepEqual(after.documents,catalog.documents);
 
 
+});
+
+test('empty record evidence distinguishes an empty session from an empty page or a different list',()=>{
+  assert.equal(emptyRecordReply('receipts',{receipts:[],total:0}),'Квитанций по проведённым операциям нет.');
+  assert.equal(emptyRecordReply('receipts',{receipts:[],total:20}),undefined);
+  assert.equal(emptyRecordReply('pendingDrafts',{pendingDrafts:[]}),undefined);
+  assert.equal(emptyRecordReply('pendingDrafts',{pendingDrafts:[{id:'row'}],total:0}),undefined);
+  assert(describesEmptyRecords('Сейчас в ваших чатах нет платежей, ожидающих подтверждения.','pendingDrafts'));
+  assert(describesEmptyRecords('Квитанций по проведённым операциям пока нет.','receipts'));
+  assert(!describesEmptyRecords('Переводов нет.','pendingDrafts'));
+  assert(!describesEmptyRecords('Квитанций нет. Но за вчера есть перевод на 40 BYN.','receipts'));
+  assert(!describesEmptyRecords('Ни одного черновика на подтверждении нет.','receipts'));
 });
 
 test('arbitrary names, decisions and numbers cannot be introduced in a neutral document summary',()=>{

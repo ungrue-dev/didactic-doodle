@@ -141,6 +141,55 @@ test('only arguments of a single named forced native call qualify for correction
   }
 });
 
+test('protected native reads distinguish absent, null, blank, nonserialized and mismatched arguments without recording content',async()=>{
+  const env={VERCEL_ENV:'preview',OPENROUTER_API_KEY:'fixture'};
+  const find=name=>tools.find(t=>t.function.name===name);
+  const empty=find('accounts');
+  const named=withVerifiedToolFields(find('transactions'),{payeeName:'ООО «Фикстура для выписки»'});
+  const cases=[
+    [empty,undefined,['ok_tool']], [empty,'  ',['ok_tool']], [empty,'{}',['ok_tool']],
+    [empty,null,['arguments_null']], [empty,{},['arguments_type']],
+    [named,undefined,['arguments_missing']], [named,null,['arguments_null']], [named,{},['arguments_type']],
+    [named,'',['arguments_empty','arguments_empty']], [named,'{private-message',['arguments_json','arguments_json']],
+    [named,'{}',['arguments_schema','arguments_schema']],
+    [find('propose'),undefined,['arguments_missing']],
+    [empty,undefined,['arguments_missing'],'auto'],
+  ];
+  for(const [tool,args,expected,choice] of cases){
+    const seen=[],name=tool.function.name;
+    const complete=previewCompletion(env,async(_url,options)=>{
+      assert.doesNotMatch(options.body,/Фикстура для выписки|private-message/u);
+      return Response.json({choices:[{message:{role:'assistant',tool_calls:[{id:'fixture',type:'function',function:{name,arguments:args}}]}}]});
+    },label=>seen.push(label));
+    const invocation=complete({messages:[{role:'user',content:'Покажи операции'}],tools:[tool],
+      tool_choice:choice??{type:'function',function:{name}}});
+    if(expected[0]==='ok_tool'){
+      const [call]=(await (await invocation).json()).choices[0].message.tool_calls;
+      assert.equal(call.function.arguments,'{}');
+    }else await assert.rejects(invocation,{code:'contour_model_reply_invalid'});
+    assert.deepEqual(seen,expected);
+  }
+});
+
+test('provider and completion envelope diagnostics contain only fixed outcomes',async()=>{
+  const env={VERCEL_ENV:'preview',OPENROUTER_API_KEY:'fixture'};
+  const request={messages:[{role:'user',content:'Покажи операции'}],tools:[tools.find(t=>t.function.name==='accounts')],
+    tool_choice:{type:'function',function:{name:'accounts'}}};
+  for(const [data,expected] of [
+    [{error:{message:'secretValue'}},'provider_error'], [{choices:[]},'missing_message'],
+    [{choices:[{finish_reason:'error',message:{}}]},'provider_error'],
+    [{choices:[{message:{role:'bad-role'}}]},'envelope'],
+    [{choices:[{message:{tool_calls:[{id:'id',type:'function',function:{name:'foreign-name'}}]}}]},'tool_name'],
+    [{choices:[{message:{tool_calls:[{type:'function',function:{name:'accounts'}}]}}]},'tool_envelope'],
+    [undefined,'response_json'],
+  ]){
+    const seen=[];
+    const complete=previewCompletion(env,async()=>data?Response.json(data):new Response('private invalid JSON'),label=>seen.push(label));
+    await assert.rejects(complete(request),{code:'contour_model_reply_invalid'});
+    assert.deepEqual(seen,[expected]);
+  }
+});
+
 test('account role hints let the model identify the reserve account without a raw identifier', () => {
   const privacy = createContourPrivacy();
   const tool = tools.find(t=>t.function.name==='prepareBalanceFloor');

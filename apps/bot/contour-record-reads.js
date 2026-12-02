@@ -36,6 +36,38 @@ export function requiredRecordFacts(request,result){
   return [];
 }
 
+const emptyListReplies={
+  pendingDrafts:'Платежей на подтверждении нет.',
+  receipts:'Квитанций по проведённым операциям нет.',
+};
+const emptyListVocabulary={
+  pendingDrafts:new Set('подтверждении подтверждения подтверждению платежей платежи платежа переводов переводы перевода черновиков черновики черновика'.split(' ')),
+  receipts:new Set('квитанции квитанций чека чеков чеки проведенным платежам операциям переводам'.split(' ')),
+};
+const emptyListContext=new Set('вас у в во ваших всех моих чатах сейчас пока данный момент на по вашего вашем ни одного одной нет отсутствуют не найдено найдены ожидающих ожидают требующих'.split(' '));
+
+export function emptyRecordReply(name,result){
+  if(Object.hasOwn(emptyListReplies,name) && result.total===0 && Array.isArray(result[name]) && result[name].length===0){
+    return emptyListReplies[name];
+  }
+}
+
+// An authoritative empty page should never turn into an invented row, amount
+// or different status, even if the model adds a caveat after its first sentence.
+export function describesEmptyRecords(text,name){
+  if(typeof text!=='string' || text.length>280)return false;
+  const phrase=text.toLowerCase().replaceAll('ё','е').replace(/[*_`]/gu,'').trim()
+    .replace(/^по вашему вопросу[.,:]\s*/u,'').replace(/[.!]$/u,'').replace(/\s+/gu,' ');
+  if(!phrase || !/^[а-я ,—–-]+$/u.test(phrase))return false;
+  const domainWords=emptyListVocabulary[name];
+  if(!domainWords)return false;
+  const tokens=phrase.match(/[а-я]+/gu);
+  if(!tokens?.every(word=>emptyListContext.has(word) || domainWords.has(word)))return false;
+  const absence=(phrase.match(/(?:^| )(?:нет|отсутствуют|не найден[оы])(?= |$)/gu)??[]).length;
+  return absence===1 && !/(?:^| )не (?!найден[оы](?: |$))/u.test(phrase) &&
+    (name==='pendingDrafts'?/подтверждени|черновик/u.test(phrase):/квитанци|чек/u.test(phrase));
+}
+
 export function documentEvidenceReply(request,result){
   if(request.name==='documents')return result.documents.length?result.documents.map(row=>'• '+row.title).join('\n'):'Документы не найдены.';
   if(!result.found)return 'Документ не найден. Уточните его название или номер.';
