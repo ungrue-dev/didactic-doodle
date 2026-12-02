@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createContourPrivacy} from './contour-privacy.js';
+import {systemPrompt} from './contour-prompt-parts.js';
+
+const response=message=>({choices:[{message}]});
+function decodeCall(codec,name,args){
+  const tool_calls=[{id:'test',type:'function',function:{name,arguments:JSON.stringify(args)}}];
+  return JSON.parse(codec.decodeCompletion(response({tool_calls}),[name]).choices[0].message.tool_calls[0].function.arguments);
+}
+
+test('known bank names take precedence over otherwise ordinary banking words, even in earlier history',()=>{
+  const codec=createContourPrivacy();
+  const messages=codec.encodeMessages([
+    {role:'user',content:'Оплати Первый Платеж'},
+    {role:'assistant',content:'Выбираю первый платеж'},
+    systemPrompt('Список.',{data:{recipientDirectory:[{id:'private-id',name:'Первый Платеж'}]}}),
+  ]);
+  const row=JSON.parse(messages[2].content.slice('Список. '.length)).recipientDirectory[0];
+  assert.equal(messages[0].content,'оплати '+row.name);
+  assert.equal(messages[1].content,'выбираю '+row.name);
+  assert.equal(codec.decodeCompletion(response({content:row.name})).choices[0].message.content,'Первый Платеж');
+  assert.ok(!JSON.stringify(messages).includes('private-id'));
+});
+
+test('unknown subtrees never expose keys or nested numeric fields, and known opaque fields reject embedded objects',()=>{
+  const codec=createContourPrivacy();
+  const projected=codec.encodeField('',{selectedPayee:{id:'private',name:'Платёж',unexpected:{name:'Клиент',amountMinor:987654321}},
+    privateMetadata:{currency:'BYN',amountMinor:987654321},registered:false,account:undefined});
+  const payload=JSON.stringify(projected);
+  for(const word of ['private','Платёж','unexpected','Клиент','987654321','privateMetadata','account'])assert.ok(!payload.includes(word));
+  assert.equal(projected.registered,false);
+  for(const field of ['name','date','unp','body','currency'])assert.throws(()=>codec.encodeField(field,{amountMinor:987654321}));
+  assert.notEqual(codec.encodeField('date','2026-02-30'),'2026-02-30');
+});
+
+test('a promise and multiple draft rows can return using their own evidence and a valid typed amount or date',()=>{
+  const codec=createContourPrivacy();
+  const promise={accountId:'reserve',payer:'Лён',amountMinor:34599,currency:'BYN',date:'2026-12-20'};
+  const source={promiseCollection:{terms:promise,complete:true,registered:false,payerCandidates:['Лён'],missing:[],ambiguous:[]},
+    requestedTool:'proposeBatch',requestedRows:[{quote:'Оплати мастерской',amountMinor:12345},{quote:'Оплати издательству',amountMinor:23456}]};
+  const row=codec.encodeField('',source);
+  const collection=row.promiseCollection;
+  assert.equal(collection.terms.payer,collection.payerCandidates[0]);
+  assert.equal(collection.terms.amountMinor,34599);
+  assert.equal(collection.terms.date,'2026-12-20');
+  assert.deepEqual(decodeCall(codec,'registerPromise',collection.terms),promise);
+  assert.equal(row.requestedTool,'proposeBatch');
+  assert.deepEqual(decodeCall(codec,'proposeBatch',{items:row.requestedRows}),{items:source.requestedRows});
+  const chosen=codec.encodeField('id','low-balance');
+  assert.deepEqual(decodeCall(codec,'reviewDestination',{kind:'cashflow',accountId:chosen,date:'tomorrow'}),
+    {kind:'cashflow',accountId:'low-balance',date:'tomorrow'});
+});
+
+test('restores only references minted for this request and discards unusable calls',()=>{
+  const codec=createContourPrivacy(),other=createContourPrivacy();
+  const id=codec.encodeField('id','draft-local');
+  const foreign=other.encodeField('id','draft-local');
+  assert.notEqual(id,foreign);
+  for(const bad of [foreign,'draft-local','[REF_000000000000000000000000_1]',false])assert.throws(()=>decodeCall(codec,'status',{draftId:bad}));
+  assert.deepEqual(decodeCall(codec,'status',{draftId:id}),{draftId:'draft-local'});
+  assert.throws(()=>decodeCall(codec,'status',{}));
+  assert.throws(()=>decodeCall(codec,'transactions',{surprise:'x'}));
+  assert.throws(()=>decodeCall(codec,'confirm',{}));
+  assert.throws(()=>codec.decodeCompletion(response({content:'[REF_bad]'})));
+  const literal='[REF_000000000000000000000000_1]';
+  const encoded=codec.encodeField('name',literal);
+  assert.equal(codec.decodeCompletion(response({content:encoded})).choices[0].message.content,literal);
+});
+
+test('forecast rows keep typed dates and money while private documents and identity fields stay opaque',()=>{
+  const codec=createContourPrivacy(),days=[['2026-12-02',null,'45.00',null,'300.00','100.00','1255.00']];
+  const data=codec.encodeField('',{accounts:[{accountId:'reserve',currentBalance:'1055.00',days}],document:{body:'Тайный текст',signature:{signer:'Вася'}}});
+  assert.deepEqual(data.accounts[0].days,days);
+  assert.equal(data.accounts[0].currentBalance,'1055.00');
+  assert.ok(!JSON.stringify(data).includes('Тайный'));
+  assert.ok(!JSON.stringify(data).includes('Вася'));
+});
+
+test('the currency in a denominated sum is still available when an account ID uses its lowercase code',()=>{
+  const codec=createContourPrivacy();
+  const account=codec.encodeField('accountId','usd');
+  const messages=codec.encodeMessages([{role:'user',content:'Переведи 500 USD'},{role:'user',content:'Выбираю usd'}]);
+  assert.equal(messages[0].content,'переведи 500 USD');
+  assert.equal(messages[1].content,'выбираю '+account);
+  assert.deepEqual(codec.encodeField('receivedToday',{USD:12345,BYN:67890,unknown:987654321}),{USD:12345,BYN:67890});
+});

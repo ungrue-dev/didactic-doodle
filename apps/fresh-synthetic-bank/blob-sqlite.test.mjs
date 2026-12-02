@@ -194,7 +194,7 @@ test('protected bank binds every SQLite read and write to the dedicated Blob sto
     get(path,opts){operations.push(['get',opts.token]);return memory.get(path,opts)},
     put(path,bytes,opts){operations.push(['put',opts.token]);return memory.put(path,bytes,opts)},
   }
-  for(const change of [{VERCEL_ENV:'production'}, {CONTOUR_BLOB_READ_WRITE_TOKEN:undefined},
+  for(const change of [{VERCEL_ENV:'production'}, {CONTOUR_BLOB_READ_WRITE_TOKEN:undefined,BLOB_READ_WRITE_TOKEN:undefined},
     {CONTOUR_BANK_SERVICE_KEY:undefined}, {CONTOUR_BANK_APPROVAL_KEY:undefined},
     {CONTOUR_BANK_SERVICE_KEY:config.BANK_APPROVAL_KEY}, {BLOB_STORE_ID:'store_contour'},
     {CONTOUR_BLOB_READ_WRITE_TOKEN:'vercel_blob_rw_shared_second-token'},
@@ -212,4 +212,45 @@ test('protected bank binds every SQLite read and write to the dedicated Blob sto
   assert.equal(accounts.status,200)
   assert.ok((await accounts.json()).accounts.length)
   assert.deepEqual(operations,[['put',config.CONTOUR_BLOB_READ_WRITE_TOKEN],['get',config.CONTOUR_BLOB_READ_WRITE_TOKEN]])
+})
+
+test('a shared Blob token isolates Preview SQLite snapshots and their conditional writes from ordinary sessions',async()=>{
+  const {bankRuntime}=await import('./bank-runtime.mjs')
+  const token='vercel_blob_rw_shared_fixture'
+  const config={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'preview/protected-contour',
+    BLOB_READ_WRITE_TOKEN:token,CONTOUR_BANK_SERVICE_KEY:serviceKey,CONTOUR_BANK_APPROVAL_KEY:approvalKey}
+  const memory=fakeBlob(), ordinary=worker(memory)
+  const [,old]=await ordinary(serviceKey,'sessions',{})
+  const ordinaryKey='synthetic-bank/v1/'+old.sessionId+'.sqlite'
+  const initial=memory.objects.get(ordinaryKey)
+  const calls=[]
+  const blobs={
+    get(path,options){calls.push({path,token:options.token});return memory.get(path,options)},
+    put(path,bytes,options){calls.push({path,token:options.token,ifMatch:options.ifMatch});return memory.put(path,bytes,options)},
+  }
+  const request=(route,credential,body,id)=>{
+    const headers={authorization:'Bearer '+credential}
+    if(id)headers['Idempotency-Key']=id
+    const bank=bankRuntime(config,blobs)
+    return bank(new Request('https://preview-bank.invalid/v1/'+route,{
+      headers,...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)}),
+    }))
+  }
+  const start=await request('sessions',serviceKey,{})
+  assert.equal(start.status,201)
+  const session=await start.json()
+  const key='protected-preview/v1/synthetic-bank/v1/'+session.sessionId+'.sqlite'
+  assert.ok(memory.objects.has(key))
+  assert.equal((await request('accounts',old.sessionToken)).status,401)
+  assert.equal((await ordinary(session.sessionToken,'accounts'))[0],401)
+  const quote={accountId:'main',payeeId:'p0',currency:'BYN',amountMinor:3800}
+  const draft=await request('drafts',session.proposalToken,quote,'preview-draft')
+  assert.equal(draft.status,201)
+  const result=await request('pending-drafts',session.sessionToken)
+  assert.equal(result.status,200)
+  assert.deepEqual((await result.json()).pending.map(row=>row.id),[(await draft.json()).id])
+  assert.ok(calls.some(call=>call.path===key && call.ifMatch))
+  assert.ok(calls.every(call=>call.token===token && call.path.startsWith('protected-preview/v1/synthetic-bank/v1/')))
+  assert.deepEqual([...memory.objects.keys()].sort(),[ordinaryKey,key].sort())
+  assert.equal(memory.objects.get(ordinaryKey),initial)
 })

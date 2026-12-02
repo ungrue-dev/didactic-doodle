@@ -1,3 +1,5 @@
+import {id,proposal,specs,tools} from '../bank-tool-contracts.js';
+import {systemPrompt} from '../contour-prompt-parts.js';
 import {emptyTransactions,unavailableBank,validStatementPeriod} from '../public/transaction-search.js';
 import {retryBankRead} from '../bank-read.js';
 import {identityUnp,invalidUnp,unpError} from '../public/counterparty-identity.js';
@@ -10,11 +12,11 @@ import {isContour,contourEnv} from '../contour.js';
 import {contourUnavailable} from '../contour-unavailable.js';
 import {isDocumentSelector,requestedDocumentNumbers} from '../document-selectors.js';
 import {chartDateReply,isDestinationChoiceReply,refersToReadDocument,requiresDocumentContext,documentReferenceTool} from '../review-destinations.js';
-import {proposalTools,isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
-import {workspaceReadTools,isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
+import {isWorkspaceProposal,validateWorkspaceProposal,workspaceProposals,proposalInstructions,claimsWorkspaceExecution,requestedWorkspaceReview,reviewPresentation,conflatesReviewButtons} from '../workspace-proposals.js';
+import {isWorkspaceRead,validateWorkspaceRead,workspaceReads,workspaceInstructions} from '../workspace-read-tools.js';
 import {containsModelInstructions,actionFacts,canonicalCardLabels,draftActions,promiseActions,narrationRules,paymentFieldLabels,unsupportedActionClaim} from '../action-narration.js';
 import {draftSummaryMessages,matchesDraftAmounts} from '../draft-summary.js';
-import {batchCount,numberedAmountReply,numberedPaymentPlan,commonBatchReply,explicitBatchRequest,batchRows,completeRowQuotes,batchTool,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
+import {batchCount,numberedAmountReply,numberedPaymentPlan,commonBatchReply,explicitBatchRequest,batchRows,completeRowQuotes,verifyBatch,clarificationEvidence,completeBatchEvidence} from '../batch-payments.js';
 import {exactHttpsOrigins,trustedParents} from '../embed-policy.js';
 import {documentAction,validDocumentRequest,humanDocumentAction,documentEnvelopeBytes,requestsDocumentForm} from '../business-documents.js';
 import {invalidFloorAmount} from '../settings-proposals.js';
@@ -35,14 +37,6 @@ import {declinesRepeat,misstatesRepeatRefusal,postedOutgoing,repeatChoicesText,r
 import {sessionStore} from '../sessions.js';
 import {createHash,createHmac, randomUUID} from 'node:crypto';
 
-const id = {type:'string', pattern:'^[a-zA-Z0-9_-]{1,80}$'};
-const accountId={type:'string',enum:['main','reserve','usd','archive']};
-const proposal = {accountId,payeeId:id,amountMinor:{type:'integer',minimum:1,maximum:1000000000},currency:{type:'string',enum:['BYN','USD']}};
-const transactionDate={type:'string',pattern:'^\\d{4}-\\d{2}-\\d{2}$',description:'Календарная дата YYYY-MM-DD по времени Минска, включительно.'};
-const specs = {transactionReference:{accountId,transactionId:id,mode:{type:'string',enum:['inspect','repeat']}},collect:{mode:{type:"string",enum:["start","update","clear","resume"]}},accounts:{},transactions:{accountId,payeeId:id,payeeName:{type:'string',maxLength:100,description:'Название или его фрагмент из запроса пользователя, включая неизвестного контрагента.'},from:transactionDate,to:transactionDate,direction:{type:'string',enum:['incoming','outgoing']},order:{type:'string',enum:['newest','oldest']}},payees:{offerSelection:{type:"boolean"}},status:{draftId:id},propose:proposal,promises:{},incomeForecast:{},registerPromise:{accountId:{type:'string',enum:['main','reserve','usd'],description:'Счёт зачисления только при явном указании пользователя. Иначе опусти поле.'},payer:{type:"string",maxLength:80},amountMinor:proposal.amountMinor,currency:proposal.currency,date:{type:"string",maxLength:80}}};
-const descriptions={promises:'Прочитать план-поступления, плательщиков, сроки и статусы из банка.',incomeForecast:'Прогноз поступлений на календарные неделю и месяц. Банк считает фактические и план-поступления по каждому открытому счёту. Каждое план-поступление включено в прогноз своего счёта.',registerPromise:'Только по сообщению о конкретном план-поступлении: подготовить карточку для проверки человеком. Запись план-поступления этим инструментом невозможна. Если не хватает имени, даты или суммы с валютой, спроси. Передай дату так, как её написал пользователь; сумму — в сотых долях.',transactionReference:'Проверить исходящую операцию по ID из истории и доступные средства. inspect сохраняет ссылку, repeat перепроверяет условия для явно запрошенного повторения.',collect:'Проверить поля текущего поручения по словам пользователя. start начинает новое поручение, update дополняет активное. Не создаёт черновик.',accounts:'Прочитать счета, валюты и остатки.',transactions:'Найти операции в банковской выписке. Передай имя контрагента из вопроса дословно в payeeName, даже если его нет в справочнике. Учитывай указанный период (from/to включительно), счёт и направление. Для самых ранних операций укажи order=oldest.',payees:'Прочитать справочник доступных получателей.',status:'Проверить фактическое состояние указанного черновика.',propose:'Только по просьбе подготовить новый перевод. Указать проверяемые условия и сумму в сотых долях валюты. Создаёт черновик для проверки человеком.'};
-const tools = Object.entries(specs).map(([name,properties])=>({type:'function',function:{name,description:descriptions[name],parameters:{type:'object',properties,required:['transactions','payees'].includes(name)?[]:Object.keys(properties).filter(k=>name!=='registerPromise'||k!=='accountId'),additionalProperties:false}}}));
-tools.push(batchTool(proposal),...workspaceReadTools,...proposalTools);
 function check(ok){if(!ok)throw Error('invalid')}
 function validate(name,args,partial=false){
  if(isWorkspaceRead(name))return validateWorkspaceRead(name,args);
@@ -537,7 +531,7 @@ export function makeHandler(config=process.env, request=fetch){
  if(card)check(card.sid===sid);
  const base=new URL(env.BANK_URL);check(base.protocol==='https:'||(base.protocol==='http:'&&base.hostname==='127.0.0.1'));
  const protectedModel=isContour(env);
- const key=protectedModel?undefined:env.OPENROUTER_API_KEY?.trim() || env.OPEN_ROUTER_API_KEY?.trim();
+ const key=env.OPENROUTER_API_KEY?.trim() || env.OPEN_ROUTER_API_KEY?.trim();
  let complete;
  if(isChat){
    if(protectedModel){
@@ -545,10 +539,7 @@ export function makeHandler(config=process.env, request=fetch){
      catch{return send(503,{code:'model_config_missing',error:'Помощник временно недоступен. Обратитесь к администратору.'})}
    }else{
      if(!key)return send(503,{code:'model_key_missing',error:'Модель отключена. Настройте серверный ключ OpenRouter.'});
-     complete=(body,signal)=>requestCompletion(request,key,{
-       model:'deepseek/deepseek-v4-flash-0731',reasoning:{effort:'low'},service_tier:'default',...body,
-       provider:{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}},
-     },signal);
+     complete=(body,signal)=>requestCompletion(request,key,body,signal);
    }
  }
  const bankKeyMissing={code:'bank_key_missing',error:'Сервис банка отключён. Настройте серверный ключ доступа к банку.'};
@@ -969,7 +960,8 @@ export function makeHandler(config=process.env, request=fetch){
      if(extendsPayment && !active)active={...verified,key:savedTransfer.operation};
    }
  }
- const messages=[{role:'system',content:'Ты помощник учебного банка. Отвечай по-русски своими словами. Название ожидаемой оплаты — план-поступление, раздел — «План-поступления». Пользователь может описать ту же оплату словами «мне обещали». Имена контрагентов и цитаты сохраняй дословно. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. При просьбе об оплате без получателя вызови payees с offerSelection:true и попроси выбрать из показанного справочника. После выбора используй точный ID. Используй только справочник и не запрашивай реквизиты. Для одного платежа с полными условиями используй propose. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики. Для списка план-поступлений вызови promises. Для прогноза поступлений за неделю или месяц вызови incomeForecast. По заявлению о план-поступлении уточни отсутствующие сведения, после чего вызови registerPromise для подготовки карточки. План-поступление регистрирует только человек отдельным нажатием «Записать план-поступление». Даже после слова «да» в чате не заявляй о регистрации и не записывай план-поступление. Дата регистрации берётся из слов пользователя. При вопросах о данных не изменяй их. Формулируй итог по фактическим результатам своими словами. Коды validation и статусы объясняй по-русски. draft_status_unknown означает, что результат не удалось проверить; not_submitted означает, что запрос не отправлялся.'},...conversation,{role:'system',content:JSON.stringify({selectedPayee:selectedPayee?{id:selectedPayee.id,name:selectedPayee.name}:undefined,ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
+ const messages=[systemPrompt('Ты помощник учебного банка. Отвечай по-русски своими словами. Название ожидаемой оплаты — план-поступление, раздел — «План-поступления». Пользователь может описать ту же оплату словами «мне обещали». Имена контрагентов и цитаты сохраняй дословно. Используй историю этого чата для понимания фрагментов и исправлений. Для банковских фактов вызывай инструменты. При новом поручении или уточнении вызывай collect с режимом start или update, чтобы проверить текущие поля. Валюта открытого счёта из verifiedTerms уже проверена. Не спрашивай её повторно; при полных проверенных условиях вызови propose. Если условий недостаточно, спроси только о недостающем. При просьбе об оплате без получателя вызови payees с offerSelection:true и попроси выбрать из показанного справочника. После выбора используй точный ID. Используй только справочник и не запрашивай реквизиты. Для одного платежа с полными условиями используй propose. Предложение и подтверждение различны: только человек может подтвердить в интерфейсе. Ранее показанные карточки редактируются в интерфейсе. История сама по себе не разрешает создавать черновики. Для списка план-поступлений вызови promises. Для прогноза поступлений за неделю или месяц вызови incomeForecast. По заявлению о план-поступлении уточни отсутствующие сведения, после чего вызови registerPromise для подготовки карточки. План-поступление регистрирует только человек отдельным нажатием «Записать план-поступление». Даже после слова «да» в чате не заявляй о регистрации и не записывай план-поступление. Дата регистрации берётся из слов пользователя. При вопросах о данных не изменяй их. Формулируй итог по фактическим результатам своими словами. Коды validation и статусы объясняй по-русски. draft_status_unknown означает, что результат не удалось проверить; not_submitted означает, что запрос не отправлялся.', workspaceInstructions, proposalInstructions,
+   'Для нескольких отдельных платежей используй proposeBatch одним вызовом со всеми строками. Для каждой укажи quote из requestedRows или её дословный фрагмент с суммой. Общие реквизиты могут быть названы один раз. Сверь ID по справочнику. Сумма после «по» относится ко всем только при явном общем условии. При неизвестных полях опусти их и вызови proposeBatch со всеми строками. По результату проверки уточни номер строки и недостающие сведения. Для короткого уточнения по batchAwaitingDetails повтори все исходные quote и добавь к аргументам строки уточнённые поля. Каждый черновик подтверждается отдельно.'),...conversation,{role:'system',content:JSON.stringify({selectedPayee:selectedPayee?{id:selectedPayee.id,name:selectedPayee.name}:undefined,ordinalRecipient:target,transactionReference:reference?.binding===binding?{accountId:reference.accountId,id:reference.id}:undefined,verifiedTerms:active?Object.fromEntries(Object.keys(proposal).filter(k=>active[k]!==undefined).map(k=>[k,active[k]])):verified})},{role:'user',content:body.message}];
  if(declinedRepeat)messages.splice(-1,0,{role:'system',content:JSON.stringify({repeatDeclined:true,newDrafts:0,existingPaymentsChanged:false,
    instruction:'Пользователь отказался повторять перевод. Коротко подтверди, что повтор пропущен. Пользователь не просил оформить другой платёж или отменить уже существующие переводы.'})});
  const unresolvedBatch=session.batchEvidence;
@@ -1007,7 +999,7 @@ export function makeHandler(config=process.env, request=fetch){
  const negativeFloor=reviewRoute?.name==='prepareBalanceFloor' && invalidFloorAmount(body.message);
  if(negativeFloor){
    reviewRoute=undefined;
-   messages.splice(-1,0,{role:'system',content:'Пользователь указал отрицательный порог. Порог допускает только ноль или положительную сумму. Объясни это, предложи уточнить сумму; действий в банке нет.'});
+   messages.splice(-1,0,systemPrompt('Пользователь указал отрицательный порог. Порог допускает только ноль или положительную сумму. Объясни это, предложи уточнить сумму; действий в банке нет.'));
  }
  if(reviewRoute?.name==='registerPromise')reviewRoute=undefined;
  if(reviewRoute)collection=null;
@@ -1036,7 +1028,6 @@ export function makeHandler(config=process.env, request=fetch){
    instruction:'Пользователь явно запросил действие. Вызови указанный инструмент для проверки по данным банка. Описывай карточку только после её подготовки.'
  })});
  let keepBatchEvidence=false;
- messages[0].content+=' '+workspaceInstructions+' '+proposalInstructions;
  const documentsRead=new Map();
  let lastDocumentMissing=false;
  const readWorkspace=workspaceReads(actions,async path=>{
@@ -1045,8 +1036,7 @@ export function makeHandler(config=process.env, request=fetch){
      documentsRead.set(result.id,result.revision);
    return result;
  },body.message);
- messages[0].content+=' Для нескольких отдельных платежей используй proposeBatch одним вызовом со всеми строками. Для каждой укажи quote из requestedRows или её дословный фрагмент с суммой. Общие реквизиты могут быть названы один раз. Сверь ID по справочнику. Сумма после «по» относится ко всем только при явном общем условии. При неизвестных полях опусти их и вызови proposeBatch со всеми строками. По результату проверки уточни номер строки и недостающие сведения. Для короткого уточнения по batchAwaitingDetails повтори все исходные quote и добавь к аргументам строки уточнённые поля. Каждый черновик подтверждается отдельно.';
- if(repeating)messages.splice(-1,0,{role:'system',content:'Пользователь повторяет проведённый исходящий платёж. Вызови transactions без фильтра. Для selected вызови transactionReference в режиме repeat с указанными ID, затем при sufficient вызови propose с точными verifiedTerms. При clarify_once задай один вопрос и перечисли варианты по порядку с номерами и ID. При unresolved, no_matching_payment, history_changed или недоступных условиях объясни результат без нового вопроса. Сообщай о черновике только после pending_human_review. Формулируй ответ своими словами.'});
+ if(repeating)messages.splice(-1,0,systemPrompt('Пользователь повторяет проведённый исходящий платёж. Вызови transactions без фильтра. Для selected вызови transactionReference в режиме repeat с указанными ID, затем при sufficient вызови propose с точными verifiedTerms. При clarify_once задай один вопрос и перечисли варианты по порядку с номерами и ID. При unresolved, no_matching_payment, history_changed или недоступных условиях объясни результат без нового вопроса. Сообщай о черновике только после pending_human_review. Формулируй ответ своими словами.'));
  const selectedReady=selectedMissing?.length===0;
  let readyToPropose=selectedReady || Boolean(writtenTerms),serverDraftResult;
  let collectedThisTurn=Boolean(writtenTerms) || selectedReady, cards=[], sealed=negativeFloor || batchOverLimit || Boolean(collection && !collection.complete), checkedRecipient, accountRows;
@@ -1405,13 +1395,20 @@ export function makeHandler(config=process.env, request=fetch){
  let finishModel;
  try{
    const finalContext=toolChoice==='none' && cards.length?draftSummaryMessages(messages,cards,serverDraftResult):messages;
-   const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать соответствующее имя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')}:m):messages;
+   const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?systemPrompt('Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать соответствующее имя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')):m):messages;
    const rules=decision?.kind==='workspaceDecision'?proposalInstructions:narrationRules(facts);
    const hint=jev.status==='ok'?'Предполагаемая тема по классификатору JeV: '+jev.intent+'. Проверенные поля и фактические результаты инструментов имеют приоритет.':null;
-   const verifiedOrder=readyToPropose && requestedTool==='propose'
-     ? 'Передай проверенные реквизиты перевода в propose: '+JSON.stringify(Object.fromEntries(Object.keys(proposal).map(key=>[key,active[key]]))) : '';
-   const instructions=[hint,verifiedOrder,facts && rules+' '+JSON.stringify(facts),(paymentIssue || rejectedPaymentNarration) && issueRules+' '+JSON.stringify(paymentIssue || rejectedPaymentNarration),rejectedPaymentNarration && 'Дай клиенту краткий итог по этим фактам. Если остались незаполненные поля, задай вопрос только о них. Не комментируй предыдущие формулировки.'].filter(Boolean);
-   const grounded=instructions.length?requestMessages.map((m,i)=>i===0?{...m,content:m.content+' '+instructions.join(' ')}:m):requestMessages;
+   const instructions=[];
+   if(protectedModel)instructions.push('Имена и идентификаторы могут быть заменены временными ссылками. Копируй ссылку дословно из проверенных данных или enum инструмента. Она обозначает того же контрагента, счёт или документ в пределах этого запроса.');
+   if(hint)instructions.push(hint);
+   if(readyToPropose && requestedTool==='propose'){
+     const terms=Object.fromEntries(Object.keys(proposal).map(key=>[key,active[key]]));
+     instructions.push('Передай проверенные реквизиты перевода в propose:',{data:terms});
+   }
+   if(facts)instructions.push(rules,{data:facts});
+   if(paymentIssue || rejectedPaymentNarration)instructions.push(issueRules,{data:paymentIssue || rejectedPaymentNarration});
+   if(rejectedPaymentNarration)instructions.push('Дай клиенту краткий итог по этим фактам. Если остались незаполненные поля, задай вопрос только о них. Не комментируй предыдущие формулировки.');
+   const grounded=instructions.length?requestMessages.map((m,i)=>i===0?systemPrompt(m,...instructions):m):requestMessages;
    const availableTools=(repeating && requestedTool===repeatStep || readyToPropose && requestedTool==='propose')?
      [boundPaymentTool(tools.find(t=>t.function.name===requestedTool),selected,active)]:
      (collecting && requestedTool==='collect' || numberedPlan && requestedTool==='proposeBatch')?tools.filter(t=>t.function.name===requestedTool):
@@ -1534,14 +1531,14 @@ export function makeHandler(config=process.env, request=fetch){
  }
  if(declinedRepeat && (m.tool_calls?.length || !m.content?.trim() || misstatesRepeatRefusal(m.content))){
    if(round>=1)return send(200,{source:'system',code:'repeat_declined',error:'Повтор пропущен. Новый черновик не создавался.'});
-   messages.push({role:'system',content:'Ответь только о снятом запросе на повтор. Запрос не менял черновики в банке. Дополнительные поля не нужны.'});
+   messages.push(systemPrompt('Ответь только о снятом запросе на повтор. Запрос не менял черновики в банке. Дополнительные поля не нужны.'));
    continue;
  }
  if(!m.tool_calls?.length && (collection?.complete || decision?.kind==='promiseDecision') &&
     (claimsPromiseSaved(m.content) || collection?.complete && !promiseReview && claimsPromiseCard(m.content))){
    if(retriedPromise || round>=4)return sendPromiseStatus();
    retriedPromise=true;
-   messages.push({role:'system',content:'Запись в банке ещё не выполнена. Сообщи только фактическое состояние карточки и доступное действие пользователя.'});
+   messages.push(systemPrompt('Запись в банке ещё не выполнена. Сообщи только фактическое состояние карточки и доступное действие пользователя.'));
    continue;
  }
  // DeepSeek may emit its internal tool format in visible content. Never replay or dispatch it.
@@ -1549,13 +1546,13 @@ export function makeHandler(config=process.env, request=fetch){
  if(invalidModelFormat && !counterparty){
    if(retriedToolFormat || round>=4)return providerFailure('model_malformed',completionErrors.malformed);
    retriedToolFormat=true;
-   messages.push({role:'system',content:'Предыдущий ответ нарушил формат API. Ответь обычным текстом либо вызови доступный инструмент только через структурированное поле tool_calls.'});
+   messages.push(systemPrompt('Предыдущий ответ нарушил формат API. Ответь обычным текстом либо вызови доступный инструмент только через структурированное поле tool_calls.'));
    continue;
  }
  if(counterparty){
    const unverified=invalidModelFormat || m.tool_calls?.length || !m.content?.trim() || ungroundedCounterparty(m.content,counterpartyForm);
    if(unverified && round===0){
-     messages.push({role:'system',content:'Исправь ответ. Опиши только реально доступное поле, кнопку и результат этой реплики: '+JSON.stringify(counterpartyPrompt(counterpartyForm))});
+     messages.push(systemPrompt('Исправь ответ. Опиши только реально доступное поле, кнопку и результат этой реплики:',{data:counterpartyPrompt(counterpartyForm)}));
      continue;
    }
    const narrative=unverified?{source:'system',code:'counterparty_form_status',error:counterpartyStatus(counterpartyForm)}:{source:'model',message:m.content.trim().slice(0,2400)};
@@ -1579,7 +1576,7 @@ export function makeHandler(config=process.env, request=fetch){
        return sendPaymentResult({...cardData(),source:'bank',message});
      }
      rejectedPaymentNarration=draftFacts;sealed=true;
-     if(!cards.length)messages.push({role:'system',content:'Сформулируй краткий ответ из проверенных полей и результатов по строкам.'});
+     if(!cards.length)messages.push(systemPrompt('Сформулируй краткий ответ из проверенных полей и результатов по строкам.'));
      continue;
    }
    if(asksAmountAndPayee && paymentIssue?.missingFields?.includes('получатель') && paymentIssue.missingFields.includes('сумма') &&
@@ -1603,18 +1600,18 @@ export function makeHandler(config=process.env, request=fetch){
    if(conflatesReviewButtons(m.content,presentation) || claimsWorkspaceExecution(m.content,workspaceReview?.preview || (decision?.kind==='workspaceDecision'?{kind:decision.reviewKind}:null))){
      if(retriedNarration || round>=4)return providerFailure('model_malformed',completionErrors.malformed);
      retriedNarration=true;sealed=true;
-     messages.push({role:'system',content:'Опиши кнопки по отдельности. Первая открывает форму. Изменение требует отдельного действия внутри формы. Перенеси подписи из этих фактов: '+JSON.stringify(presentation)});
+     messages.push(systemPrompt('Опиши кнопки по отдельности. Первая открывает форму. Изменение требует отдельного действия внутри формы. Перенеси подписи из этих фактов:',{data:presentation}));
      continue;
    }
    if(unsupportedActionClaim(m.content,facts)){
      if(retriedNarration || round>=4)return providerFailure('model_malformed',completionErrors.malformed);
      retriedNarration=true;sealed=true;
-     messages.push({role:'system',content:'Исправь описание следующего шага: опиши только действия доступных кнопок и проверенные поля. '+JSON.stringify(facts)});
+     messages.push(systemPrompt('Исправь описание следующего шага: опиши только действия доступных кнопок и проверенные поля.',{data:facts}));
      continue;
    }
    if(/(?:пришлите|сообщите|укажите|предоставьте|отправьте).{0,50}реквизит/iu.test(m.content)){
      if(round>=3)return providerFailure('model_malformed',completionErrors.malformed);
-     messages.push({role:'assistant',content:m.content},{role:'system',content:'Сторонние реквизиты не принимаются. Ответь пользователю в рамках возможностей справочника.'});continue
+     messages.push({role:'assistant',content:m.content},systemPrompt('Сторонние реквизиты не принимаются. Ответь пользователю в рамках возможностей справочника.'));continue
    }
    if(expectedTool || needsDirectory){
      if(round>=3)return providerFailure('model_malformed',completionErrors.malformed);

@@ -2,8 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {contourEnv} from './contour.js';
 import {previewCompletion} from './contour-completion.js';
+import {tools as bankTools} from './bank-tool-contracts.js';
 import {contourUnavailable} from './contour-unavailable.js';
 import {bankRuntime} from '../fresh-synthetic-bank/bank-runtime.mjs';
+import {sessionStore} from './sessions.js';
+import {chatMemory} from './chat-memory.js';
+import {chatHistory} from './chat-history.js';
+import {pendingPromiseVersion} from './promise-card-versions.js';
+import {workspaceProposals} from './workspace-proposals.js';
 
 const preview = {
   VERCEL_ENV:'preview', VERCEL_GIT_COMMIT_REF:'preview/protected-contour',
@@ -30,9 +36,61 @@ test('uses the ordinary configuration on main and filters inherited credentials 
   assert.equal(isolated.JEV_ENABLED,'false');
   for(const key of ['OPENROUTER_API_KEY','BLOB_READ_WRITE_TOKEN','UPSTASH_REDIS_REST_TOKEN'])assert.equal(Object.hasOwn(isolated,key),false);
   for(const change of [
-    {VERCEL_ENV:'production'}, {CONTOUR_BANK_URL:preview.BANK_URL}, {CONTOUR_REDIS_URL:preview.SESSION_REDIS_URL},
-    {CONTOUR_REDIS_TOKEN:preview.SESSION_REDIS_TOKEN}, {CONTOUR_BANK_SERVICE_KEY:preview.CONTOUR_BANK_APPROVAL_KEY},
+    {VERCEL_ENV:'production'}, {CONTOUR_BANK_URL:preview.BANK_URL}, {CONTOUR_REDIS_URL:undefined},
+    {CONTOUR_REDIS_TOKEN:undefined}, {CONTOUR_BANK_SERVICE_KEY:preview.CONTOUR_BANK_APPROVAL_KEY},
   ])assert.throws(()=>contourEnv({...preview,...change}));
+});
+
+test('Preview can reuse a complete Redis pair without sharing sessions, archives or review keys',async t=>{
+  const base={...preview,CONTOUR_REDIS_URL:undefined,CONTOUR_REDIS_TOKEN:undefined,
+    SESSION_REDIS_URL:undefined,SESSION_REDIS_TOKEN:undefined,UPSTASH_REDIS_REST_TOKEN:undefined,
+    REDIS_NAMESPACE:'vadarod-contour-preview'};
+  const url='https://shared.invalid',token='shared-token';
+  for(const [urlKey,tokenKey] of [['SESSION_REDIS_URL','SESSION_REDIS_TOKEN'],
+    ['UPSTASH_REDIS_REST_URL','UPSTASH_REDIS_REST_TOKEN'],['KV_REST_API_URL','KV_REST_API_TOKEN']]){
+    const config=contourEnv({...base,[urlKey]:url,[tokenKey]:token});
+    assert.equal(config.SESSION_REDIS_URL,url);
+    assert.equal(config.SESSION_REDIS_TOKEN,token);
+    assert.notEqual(config.REDIS_NAMESPACE,base.REDIS_NAMESPACE);
+  }
+  assert.throws(()=>contourEnv({...base,UPSTASH_REDIS_REST_URL:url,KV_REST_API_TOKEN:token}));
+
+  const ordinary={...base,VERCEL:'1',VERCEL_ENV:'production',KV_REST_API_URL:url,KV_REST_API_TOKEN:token};
+  const isolated=contourEnv({...ordinary,VERCEL_ENV:'preview'});
+  const keys=[],rows=new Map();
+  const redis=async(target,options)=>{
+    assert.equal(new URL(target).origin,url);
+    assert.equal(options.headers.Authorization,'Bearer '+token);
+    const [op,...args]=JSON.parse(options.body);
+    if(op==='EVAL'){
+      keys.push(...args.slice(2,2+Number(args[1])));
+      return Response.json({result:1});
+    }
+    const [key,value]=args;
+    keys.push(key);
+    if(op==='SET'){rows.set(key,value);return Response.json({result:'OK'})}
+    assert.equal(op,'GET');
+    return Response.json({result:rows.get(key)??null});
+  };
+  t.mock.method(globalThis,'fetch',redis);
+  const mainSessions=await sessionStore(ordinary);
+  await mainSessions.put('owner',{bank:'production'});
+  const sessions=await sessionStore(isolated);
+  assert.equal(await sessions.get('owner'),null);
+  await sessions.put('owner',{bank:'preview'});
+  await sessions.remember('owner',{bank:'preview'},'');
+  assert.deepEqual(await sessions.get('owner'),{bank:'preview'});
+  const saveMemory=await chatMemory(isolated,redis,'owner',{});
+  await saveMemory({});
+  const history=chatHistory(isolated,redis,'owner');
+  const chat=await history.create();
+  await history.accept(chat.id,'request','запрос');
+  await pendingPromiseVersion(isolated,redis,{sid:'owner',key:'plan',version:1});
+  const proposals=workspaceProposals(isolated,redis,'owner',chat.id,'bank',Date.now()+60000,()=>assert.fail());
+  await assert.rejects(proposals.open('pending'));
+  const scoped=isolated.REDIS_NAMESPACE+':';
+  for(const key of keys.slice(1))assert.ok(key.startsWith(scoped)||key.startsWith('{'+scoped),key);
+  assert.deepEqual(await mainSessions.get('owner'),{bank:'production'});
 });
 
 test('sends structured tool requests to a single configured gateway', async () => {
@@ -48,7 +106,12 @@ test('sends structured tool requests to a single configured gateway', async () =
   assert.equal(url.href,'https://inference.invalid/v1/chat/completions');
   assert.equal(options.headers.Authorization,'Bearer '+preview.CONTOUR_MODEL_TOKEN);
   assert.equal(options.redirect,'error');
-  assert.deepEqual(JSON.parse(options.body),{model:preview.CONTOUR_MODEL_ID,messages,tools,tool_choice});
+  const wire=JSON.parse(options.body);
+  assert.equal(wire.model,preview.CONTOUR_MODEL_ID);
+  assert.deepEqual(wire.tools,[bankTools.find(tool=>tool.function.name==='accounts')]);
+  assert.deepEqual(wire.tool_choice,tool_choice);
+  assert.ok(wire.messages.some(message=>message.role==='user'));
+  assert.equal(wire.provider,undefined);
   for(const change of [{VERCEL_ENV:'production'},{CONTOUR_MODEL_ORIGIN:'https://openrouter.ai'},{CONTOUR_MODEL_TOKEN:''}])
     assert.throws(()=>previewCompletion({...preview,...change},()=>assert.fail('unexpected request')));
 });

@@ -1,0 +1,99 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {randomUUID} from 'node:crypto';
+import {app} from './server.js';
+import {makeHandler} from './api/chat.js';
+import {makeActivity} from './api/activity.js';
+import {handler as bankHandler} from '../fresh-synthetic-bank/core.mjs';
+import {sqliteStore} from '../fresh-synthetic-bank/sqlite-store.mjs';
+import {fixtureRedis} from '../../scripts/fixture-redis.mjs';
+
+test('protected chat creates one real SQLite draft while the gateway sees only encoded recipient data', async t => {
+  const redis = fixtureRedis();
+  const config = {
+    VERCEL_ENV:'preview', VERCEL_GIT_COMMIT_REF:'preview/protected-contour',
+    CONTOUR_APP_ORIGIN:'https://chat.invalid', CONTOUR_BANK_URL:'https://bank.invalid',
+    CONTOUR_MODEL_ORIGIN:'https://inference.invalid', CONTOUR_MODEL_ID:'test-model', CONTOUR_MODEL_TOKEN:'model-fixture',
+    CONTOUR_REDIS_URL:redis.url, CONTOUR_REDIS_TOKEN:'redis-fixture', CONTOUR_SESSION_SECRET:'s'.repeat(40),
+    CONTOUR_BANK_SERVICE_KEY:'b'.repeat(40), CONTOUR_BANK_APPROVAL_KEY:'a'.repeat(40),
+  };
+  const db = sqliteStore(':memory:');
+  const bank = bankHandler({store:db, serviceKey:config.CONTOUR_BANK_SERVICE_KEY, approvalKey:config.CONTOUR_BANK_APPROVAL_KEY, seed:()=>42});
+  t.after(()=>db.close());
+  t.after(()=>redis.expire());
+  const outbound = [];
+  const sessions = new Map();
+  const clientFetch = globalThis.fetch;
+  // The hosted session store uses global fetch. Keep its synthetic session across real browser requests.
+  t.mock.method(globalThis, 'fetch', async (target, options) => {
+    assert.equal(new URL(target).origin, redis.url);
+    const [op,key,value] = JSON.parse(options.body);
+    if(op==='GET')return Response.json({result:sessions.get(key)??null});
+    assert.equal(op,'SET');
+    sessions.set(key,value);
+    return Response.json({result:'OK'});
+  });
+  async function transport(target, options) {
+    const url = new URL(target);
+    if(url.origin===redis.url)return redis.request(options);
+    if(url.origin===config.CONTOUR_BANK_URL){
+      assert.equal(options.headers['x-vercel-trusted-oidc-idp-token'],'workload-fixture');
+      return bank({url:url.href,method:options.method,headers:new Headers(options.headers),
+        body:options.body ? [Buffer.from(options.body)] : []});
+    }
+    assert.equal(url.href,config.CONTOUR_MODEL_ORIGIN+'/v1/chat/completions');
+    const payload = JSON.parse(options.body);
+    outbound.push(payload);
+    let message = {role:'assistant',content:'Проверьте карточку перевода.'};
+    if(payload.tool_choice?.function?.name==='propose'){
+      const properties = payload.tools[0].function.parameters.properties;
+      const args = Object.fromEntries(Object.entries(properties).map(([key,field])=>[key,field.enum[0]]));
+      message = {role:'assistant',content:null,tool_calls:[{id:'draft-tool',type:'function',function:{name:'propose',arguments:JSON.stringify(args)}}]};
+    }
+    return Response.json({choices:[{message}]});
+  }
+  const server = app(makeHandler(config,transport),makeActivity(config,transport));
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>new Promise(done=>server.close(done)));
+  const cookies = new Map();
+  async function request(path, body){
+    const response = await clientFetch('http://127.0.0.1:'+server.address().port+path,{
+      method:body?'POST':'GET', headers:{origin:config.CONTOUR_APP_ORIGIN,'content-type':'application/json',
+        'x-vercel-oidc-token':'workload-fixture', cookie:[...cookies.values()].join('; ')},body:JSON.stringify(body),
+    });
+    for(const header of response.headers.getSetCookie()){
+      const pair=header.split(';')[0];
+      cookies.set(pair.split('=')[0],pair);
+    }
+    const result=await response.json();
+    assert.equal(response.status,200,JSON.stringify(result));
+    return result;
+  }
+  const post=body=>request('/api/chat',body);
+  const activity=view=>request('/api/activity?view='+view);
+  const before=await post({action:'getOverview'});
+  const {transactions}=await activity('transactions');
+  const {pending}=await activity('pending');
+  const recipient='Кружок «Оттиск»';
+  const reply=await post({action:'chat',requestId:randomUUID(),message:'Переведи 38 BYN с основного счёта получателю '+recipient});
+  assert.ok(reply.ticket && reply.draft,JSON.stringify(reply));
+  assert.equal(reply.actionLog.filter(action=>action==='draft_created').length,1);
+  const {draft}=await activity('draft&id='+reply.draft.id);
+  for(const actual of [reply.draft,draft]){
+    assert.deepEqual([actual.payeeId,actual.payeeName,actual.accountId,actual.amountMinor,actual.currency,actual.status],
+      ['p21',recipient,'main',3800,'BYN','pending']);
+  }
+  assert.deepEqual(new Set((await activity('pending')).pending.map(row=>row.id)),new Set([...pending.map(row=>row.id),draft.id]));
+  assert.deepEqual((await activity('transactions')).transactions,transactions);
+  assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
+  assert.deepEqual(outbound.map(r=>r.tool_choice?.function?.name??r.tool_choice),['propose','none']);
+  for(const packet of outbound){
+    assert.doesNotMatch(JSON.stringify(packet),/Оттиск|\bp21\b/iu,'Raw recipient sent to the private inference endpoint');
+  }
+  const toolReply=outbound[1].messages.find(m=>m.role==='tool');
+  const assistantCall=outbound[1].messages.find(m=>m.role==='assistant' && m.tool_calls?.length)?.tool_calls[0];
+  assert.ok(toolReply && assistantCall,'The encoded arguments must decode to the bank values and retain the successful tool exchange');
+  assert.equal(toolReply.tool_call_id,assistantCall.id);
+});
