@@ -1,4 +1,5 @@
 import {installVoice} from './voice.js';
+import {directoryDialog} from './directory-dialog.js';
 import {samePayer,payerLabel} from './counterparty-identity.js';
 import {openCounterpartyEditor,payerPicker} from './payer-directory.js';
 import {decisionLabels} from './workspace-review-labels.js';
@@ -335,6 +336,7 @@ historyUI=installHistory({
  post,
  blocked(value){navigating=value;log.inert=value;updateComposer()},
  activate(messages,error,background,nodes){
+   for(const dialog of log.querySelectorAll('.counterparty-dialog[open]'))dialog.close();
    payerUI.clear();
    voice.reset();input.setCustomValidity('');
    log.replaceChildren(...(nodes||[]));input.value='';
@@ -346,7 +348,7 @@ historyUI=installHistory({
      else {row.textContent=message.text;row.classList.add('mine')}
      if(message.role!=='user'){renderFunds(row,message);documentFormLink(row,message.documentForm)}
      if(message===messages.at(-1) && message.role!=='user' && message.payerDirectoryAvailable===true)payerUI.show(row,null,historyUI.id);
-     if(message===messages.at(-1) && message.payeeQuestionId)archivedPayeeDirectory(row,historyUI.id,message.payeeQuestionId);
+     if(message===messages.at(-1) && message.payeeQuestionId)renderPayeeDirectory(row,null,historyUI.id,message.payeeQuestionId);
      if(message===lastDraftAnswer)archivedPending(row,historyUI.id);
    }
    if(error)notifyError(error);
@@ -373,15 +375,14 @@ const workspaceUI={
      case 'reviewPromise':return openSection('promises',preview);
      case 'cashflow':return openSection('overview',preview);
      case 'receipt':{
-       const incoming=preview.receipt?.direction==='incoming';
-       const view=incoming?'transactions':'receipts';
+       const view=preview.receipt?.transactionId===preview.id?'transactions':'receipts';
        const res=await fetch('/api/activity?view='+view,{cache:'no-store'});
        if(!res.ok)throw Error('Не удалось перечитать квитанцию.');
        const data=await res.json();
        const receipt=data[view].find(item=>item.id===preview.id);
-       if(!receipt || (incoming && (receipt.direction!=='incoming' || !receipt.eventKey)))throw Error('Квитанция больше недоступна.');
+       if(!receipt)throw Error('Квитанция больше недоступна.');
        const tx=receipt.transaction||receipt;
-       if(active())openReceipt(receipt,{id:receipt.draftId,payeeId:tx.payeeId,payeeName:receipt.payeeName},trigger);
+       if(active())openReceipt(receipt,{id:receipt.draftId,payeeId:tx.payeeId,payeeName:receipt.payeeName||tx.payeeName},trigger);
        return;
      }
    }
@@ -417,40 +418,40 @@ function renderPromiseReview(line,review,chatId){
    };
  }
 }
-function archivedPayeeDirectory(row,chatId,questionId){
- const section=add(row,'section','');section.className='payee-directory';
- const open=add(section,'button','Выбрать получателя');open.type='button';
- const status=add(section,'span','');status.setAttribute('role','status');
- open.onclick=async()=>{
-   if(sending.has(historyUI.thread) || navigating || historyUI.id!==chatId)return;
-   open.disabled=true;status.textContent='';
-   try{
-     const {payeeDirectory}=await post({action:'refreshPayeeDirectory',chatId,questionId});
-     if(section.isConnected && historyUI.id===chatId){section.remove();renderPayeeDirectory(row,payeeDirectory,chatId)}
-   }catch(error){if(section.isConnected){status.textContent=error.message;open.disabled=error.status===409}}
- };
-}
-function renderPayeeDirectory(line,directory,chatId){
- const section=add(line,'section','');section.className='payee-directory';
- const results=add(section,'div','');
+function renderPayeeDirectory(line,directory,chatId,questionId=directory?.questionId){
+ const {section,trigger,dialog,body,open}=directoryDialog(line,'payee-directory','Выбор получателя');
+ const results=add(body,'div','');
  const label=add(results,'label','Поиск получателя');
  const search=add(label,'input','');search.type='search';search.placeholder='УНП или наименование контрагента';search.maxLength=80;search.autocomplete='off';
+ const create=add(results,'button','Создать контрагента');create.type='button';
  const list=add(results,'ul','');
  const empty=add(results,'p','');empty.setAttribute('role','status');
- const create=add(results,'button','Создать контрагента');create.type='button';
  const current=()=>historyUI.id===chatId && section.isConnected && !sending.has(historyUI.thread) && !navigating;
- let selecting=false;
+ let selecting=false,refresh;
  async function renew(){
-   if(!directory.questionId || directory.expiresAt>Date.now()+3000)return;
-   const data=await post({action:'refreshPayeeDirectory',chatId,questionId:directory.questionId});
-   directory=data.payeeDirectory;filter();
+   if(directory && (!questionId || directory.expiresAt>Date.now()+3000))return;
+   refresh??=post({action:'refreshPayeeDirectory',chatId,questionId}).then(data=>{
+     directory=data.payeeDirectory;
+     filter();
+   }).finally(()=>{refresh=undefined});
+   await refresh;
  }
+ function launch(){
+   open();
+   renew().catch(error=>{if(section.isConnected)empty.textContent=error.message});
+ }
+ trigger.onclick=()=>{if(current())launch()};
  async function select(payee){
    if(!current() || selecting)return;
    selecting=true;
    try{
      await renew();
-     if(!current())return;
+     if(!current() || !dialog.open)return;
+     if(!directory.payees.some(row=>row.id===payee.id)){
+       empty.textContent='Справочник изменился. Выберите получателя из актуального списка.';
+       return;
+     }
+     dialog.close();
      const message='Выбираю получателя: '+payee.name+' ('+payee.id+')';
      await submitChat(message,{listId:directory.listId,id:payee.id},chatId);
    }catch(error){if(current())empty.textContent=error.message}
@@ -459,30 +460,36 @@ function renderPayeeDirectory(line,directory,chatId){
  function filter(){
    const value=search.value.trim(),query=value.toLocaleLowerCase('ru');
    list.replaceChildren();
-   for(const payee of directory.payees){
+   for(const payee of directory?.payees||[]){
      if(!(payerLabel(payee)+' '+payee.id).toLocaleLowerCase('ru').includes(query))continue;
      const button=add(add(list,'li',''),'button',payerLabel(payee)+' · '+payee.id);button.type='button';
      button.onclick=()=>select(payee);
    }
-   create.hidden=directory.payees.some(payee=>samePayer(value,payee) || payee.id===value);
-   empty.textContent=list.childElementCount?'':query?'Совпадений нет.':'В справочнике пока нет получателей.';
+   create.disabled=!directory;
+   create.hidden=directory?.payees.some(payee=>samePayer(value,payee) || payee.id===value);
+   empty.textContent=!directory?'Загружаем справочник…':list.childElementCount?'':query?'Совпадений нет.':'В справочнике пока нет получателей.';
  }
  create.onclick=()=>{
    if(!current())return;
    results.hidden=true;
-   openCounterpartyEditor(section,{value:search.value.trim(),current,saveLabel:'Сохранить и выбрать',
+   openCounterpartyEditor(body,{value:search.value.trim(),current,saveLabel:'Сохранить и выбрать',
      save:async(name,requestId)=>{
        await renew();
        if(!current())throw Error('Чат уже изменился.');
        return post({action:'createCounterparty',purpose:'payee',listId:directory.listId,chatId,name,requestId,confirmed:true});
      },
-     onSaved:({payee})=>select(payee),
+     onSaved:({payee})=>{
+       if(!directory.payees.some(row=>row.id===payee.id))directory.payees.push(payee);
+       if(dialog.open)return select(payee);
+       body.querySelector('.payer-editor')?.remove();results.hidden=false;search.value=payee.name;filter();
+     },
      onCancel:()=>{results.hidden=false;search.focus()}
    });
  };
  search.oninput=filter;
  search.onkeydown=event=>{if(event.key==='ArrowDown'){event.preventDefault();list.querySelector('button')?.focus()}};
  filter();
+ if(directory)launch();
 }
 form.onsubmit=event=>{event.preventDefault();return submitChat(input.value.trim())};
 async function submitChat(message,selection,sourceChat,payerQuestionId){
@@ -508,7 +515,7 @@ async function submitChat(message,selection,sourceChat,payerQuestionId){
      followReply=nearChatEnd();
      if(d.source==='system')serviceNotice(line,d.error,d.actionLog,d.workspaceReview);
      else{renderAssistantAnswer(line,d.message,d.actionLog,d.workspaceReview);line.className='answer'}
-     log.querySelectorAll('.payee-directory').forEach(el=>el.remove());
+     log.querySelectorAll('[data-directory="payee-directory"]').forEach(el=>el.remove());
      renderFunds(line,d);
      if(d.payeeDirectory)renderPayeeDirectory(line,d.payeeDirectory,chatId);
      if(d.payerDirectory || d.counterpartyForm)payerUI.show(line,d.payerDirectory,chatId,d.counterpartyForm);

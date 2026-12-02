@@ -1,3 +1,4 @@
+import {directoryDialog} from './directory-dialog.js';
 import {identityLabel,invalidUnp,payerLabel,samePayer,unpError} from './counterparty-identity.js';
 const fold=value=>value.trim().toLocaleLowerCase('ru').replace(/ё/gu,'е');
 function append(parent,tag,text){
@@ -43,19 +44,15 @@ function directoryChoices(container,directory,button,selectName,writeName,create
     ? directory.payers.filter(payer=>typeof payer?.name==='string' && payer.name.trim()):[];
   const label=append(container,'label',identityLabel);
   const search=append(label,'input');search.type='search';search.placeholder=identityLabel;search.autocomplete='off';search.maxLength=80;
-  const list=append(container,'ul');
   const status=append(container,'p');status.setAttribute('role','status');
-  let expanded=directory.requested===true;
-  const more=button(container,'Показать всех плательщиков ('+payers.length+')',()=>{expanded=true;filter();search.focus()});
   const newPayer=button(container,'Новый контрагент',()=>create(search.value.trim()));
   button(container,'Ввести вручную',writeName);
+  const list=append(container,'ul');
   function filter(){
     const query=fold(search.value);
     const matches=payers.filter(payer=>fold(payerLabel(payer)).includes(query));
-    const visible=query||expanded?matches:matches.slice(0,3);
     list.replaceChildren();
-    for(const payer of visible)button(append(list,'li'),payerLabel(payer),()=>selectName(payer.name));
-    more.hidden=visible.length===matches.length;
+    for(const payer of matches)button(append(list,'li'),payerLabel(payer),()=>selectName(payer.name));
     newPayer.textContent=query?'Создать контрагента':'Новый контрагент';
     newPayer.hidden=Boolean(query && payers.some(payer=>samePayer(search.value,payer)));
     status.textContent=directory.source!=='bank'?'Не удалось загрузить список плательщиков.':
@@ -85,12 +82,11 @@ export function payerPicker({currentChat,busy,send,writeName,post}){
     if(!chatId)return;
     invalidate(chatId);channel?.postMessage(chatId);
   }
-  function show(row,directory,chatId,form){
+  function show(row,directory,chatId,form,autoOpen=true){
     clear();
-    const section=append(row,'section');
     const standalone=form?.mode==='standalone';
     const formOpen=standalone || (form?.mode==='promise' && directory?.questionId && form.questionId===directory.questionId);
-    section.className='payer-directory';section.setAttribute('aria-label',standalone?'Новый контрагент':'Выбор плательщика');
+    const {section,body,dialog,trigger,open}=directoryDialog(row,'payer-directory',standalone?'Новый контрагент':'Выбор плательщика');
     active={chatId,section};
     const current=()=>active?.section===section && section.isConnected && currentChat()===chatId && !busy();
     function button(container,label,click){
@@ -104,22 +100,26 @@ export function payerPicker({currentChat,busy,send,writeName,post}){
     // Archived questions have a fresh, session-checked availability flag. The
     // names themselves are fetched only if the user requests the list again.
     if(!directory && !standalone){
-      button(section,'Показать список плательщиков',()=>send('Покажи список',chatId));
+      trigger.onclick=()=>{if(current())send('Покажи список',chatId)};
       return;
     }
-    const selectName=name=>send('Плательщик: '+name,chatId,directory.questionId);
-    const choices=append(section,'div');
+    const selectName=name=>{dialog.close();return send('Плательщик: '+name,chatId,directory.questionId)};
+    const choices=append(body,'div');
     let search,addButton;
     function create(value,focus=true){
       choices.hidden=true;
-      openCounterpartyEditor(section,{value,focus,current,
+      openCounterpartyEditor(body,{value,focus,current,
         saveLabel:standalone?'Сохранить контрагента':'Сохранить и выбрать',
         save:(name,requestId)=>post({action:'createCounterparty',name,requestId,confirmed:true}),
         onSaved(data,notice){
           const canonical=data.counterparty?.name;
           if(typeof canonical!=='string' || !canonical.trim())throw Error('Не удалось получить имя сохранённого контрагента.');
-          if(!standalone){selectName(canonical);return}
-          section.replaceChildren(notice);active=undefined;
+          if(!standalone && dialog.open){selectName(canonical);return}
+          if(!standalone){
+            if(!directory.payers.some(p=>samePayer(canonical,p)))directory.payers.push(data.counterparty);
+            show(row,directory,chatId,undefined,false);return;
+          }
+          dialog.close();section.replaceChildren(notice);active=undefined;
           notice.textContent='Контрагент '+canonical+' сохранён в справочнике.';
           notice.tabIndex=-1;notice.focus({preventScroll:true});
         },
@@ -127,8 +127,9 @@ export function payerPicker({currentChat,busy,send,writeName,post}){
       });
     }
     if(standalone)addButton=button(choices,'Добавить контрагента',()=>create(form.name||''));
-    else search=directoryChoices(choices,directory,button,selectName,writeName,create);
+    else search=directoryChoices(choices,directory,button,selectName,()=>{dialog.close();writeName()},create);
     if(formOpen)create(form.name||'',false);
+    if(autoOpen)open();
   }
   return {show,clear,submitted};
 }

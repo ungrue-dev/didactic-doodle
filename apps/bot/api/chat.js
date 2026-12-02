@@ -1,6 +1,6 @@
 import {emptyTransactions,unavailableBank,validStatementPeriod} from '../public/transaction-search.js';
 import {retryBankRead} from '../bank-read.js';
-import {invalidUnp,unpError} from '../public/counterparty-identity.js';
+import {identityUnp,invalidUnp,unpError} from '../public/counterparty-identity.js';
 import {localPaymentIssue,draftIssue,failedDraftState,issueSummary,issueRules,ungroundedPaymentError} from '../payment-issues.js';
 import {verifiedFunds,fundsDescription,groupShortfall} from '../payment-funds.js';
 import {chatTiming} from '../chat-timing.js';
@@ -184,7 +184,7 @@ function explicitAmountMinor(clause,currency,payee){
     amount<proposal.amountMinor.minimum || amount>proposal.amountMinor.maximum)return undefined;
  return amount;
 }
-const paymentOrder=/^(?:(?:плат[её]ж|перевод)\s+(?:надо|нужен)[.,…\s]+(?:ну[,\s]+)?)?(?:(?:подготовь(?:те)?|создай(?:те)?|оформи(?:те)?)\s+(?:один\s+)?(?:плат[её]ж(?:ное\s+поручение)?|перевод|черновик(?:\s+(?:перевода|плат[её]жа))?)|(?:мне\s+)?(?:надо|нужно|хочу)\s+(?:оплатить|перевести|отправить)|оплати(?:те)?|переведи(?:те)?|отправь(?:те)?)(?=[\s,])/iu;
+const paymentOrder=/^(?:(?:плат[её]ж|перевод)\s+(?:надо|нужен)[.,…\s]+(?:ну[,\s]+)?)?(?:(?:подготовь(?:те)?|создай(?:те)?|оформи(?:те)?)\s+(?:один\s+)?(?:плат[её]ж(?:ное\s+поручение)?|перевод|черновик(?:\s+(?:перевода|плат[её]жа))?)|(?:мне\s+)?нужна\s+плат[её]жка|(?:мне\s+)?(?:надо|нужно|хочу)\s+(?:оплатить|перевести|отправить)|оплати(?:те)?|переведи(?:те)?|отправь(?:те)?)(?=[\s,])/iu;
 // Retain the other explicit fields while the user corrects an invalid amount.
 // The entire remainder must still pass paymentSlots, and no amount may survive.
 function unresolvedPaymentAmount(text,accounts,payees){
@@ -203,7 +203,7 @@ function unresolvedPaymentAmount(text,accounts,payees){
 function writtenPaymentFields(message,accounts,payees){
  const normalized=value=>value.normalize('NFKC').toLowerCase().replace(/ё/gu,'е').replace(/[«»„“”"]/gu,'"').replace(/\s+/gu,' ').trim();
  const body=normalized(message).replace(paymentOrder,'').replace(/^[\s,]*(?:пожалуйста[,\s]+)?/u,'')
-   .replace(/[.!]\s*только (?:подготовь(?:те)?|черновик)[.!]?$/u,'');
+   .replace(/[.!]\s*только (?:подготовь(?:те)?|черновик|на проверку)[.!]?$/u,'');
  // Consume exactly one full directory name and the entire order. Remaining
  // conditions, negatives, another name or an unrecognised amount block this path.
  const tokens=new Set(body.split(/[\s,.!]+/u));
@@ -247,6 +247,7 @@ function paymentSlots(text,accounts,payees){
  rest=rest.replace(/(?<!\p{L})(?:(?:рублей|рубля|рубль)\s+)?в\s+белорусских\s+рублях(?!\p{L})|(?<!\p{L})белорусск(?:их\s+рублей|ий\s+рубль|их\s+рубля)(?!\p{L})/giu,'BYN');
  rest=rest.replace(/(?<![\p{L}\d.,+−-])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d{1,8})\s+руб(?:ль|ля|лей|\.?)\s+(\d{1,2})\s+коп(?:ейка|ейки|еек|\.?)(?!\p{L})/iu,
    (_,whole,minor)=>whole+','+minor.padStart(2,'0')+' BYN');
+ rest=rest.replace(/(?<!\p{L})в\s+(?:долларах|баксах)(?!\p{L})/giu,'USD');
  rest=rest.replace(/(?<!\p{L})руб\.?(?!\p{L})/giu,'BYN');
  rest=rest.replace(/(?<!\p{L})сумма\s*:?\s+(?=\d)/iu,'');
  rest=rest.replace(/(?<!\p{L})сч[её]т(?:\s+списания)?\s*[:—]?\s+(основной|резервный|валютный)(?!\p{L})/iu,
@@ -286,13 +287,21 @@ function continuationSlots(text,accounts,payees){
  if(payees.length && !text.includes('?')){
    const selection=text.trim().replace(/^(?:поправка|точнее|нет[, ]+лучше)[:,\s]+/iu,'');
    const recipient=words(selection.replace(/^получател[ью]\s*[:—-]?\s+/iu,''));
-   const matches=payees.filter(p=>words(p.name)===recipient || p.id===recipient);
+   const unp=identityUnp(selection.replace(/^получател[ью]\s*[:—-]?\s+/iu,''));
+   const matches=payees.filter(p=>words(p.name)===recipient || p.id===recipient || (unp && p.unp===unp));
    if(matches.length===1)return {payeeId:matches[0].id};
    const terms=writtenPaymentFields(selection,accounts,payees);
    if(terms?.payeeId)return terms;
  }
- const reply=text.trim().replace(/^(?:тогда[,\s]+|нет,\s*(?=\d))/iu,'').replace(/^(?:поменяй|измени|исправь)(?:\s+сумму)?\s+на\s+(?=\d)/iu,'');
+ const changeSource=/^(?:(?:нет|точнее|поправка)[,:]?\s+(?:не\s+)?(?:со?\s+|сч[её]т|основн|резервн|валютн)|не\s+(?:со?\s+|основн|резервн|валютн)|со?\s+другого(?:\s+сч[её]та)?|(?:измени|поменяй)\s+сч[её]т)/iu.test(text.trim());
+ const reply=text.trim()
+   .replace(/^(?:тогда[,\s]+|да,\s*|нет,\s*)/iu,'')
+   .replace(/^не\s+(?:основной|резервный|валютный)(?:\s+сч[её]т)?[,\s]+а\s+(?=(?:основной|резервный|валютный))/iu,'')
+   .replace(/^не\s+со?\s+(?:основного|основы|резервного|валютного)(?:\s+сч[её]та)?[,\s]+а\s+(?=со?\s+)/iu,'')
+   .replace(/;\s*(?=сумма\s*:?\s+\d)/iu,' ')
+   .replace(/^(?:поменяй|измени|исправь)(?:\s+сумму)?\s+на\s+(?=\d)/iu,'');
  const fields=paymentSlots(reply,accounts,payees);
+ if(!fields && changeSource && !text.includes('?'))return {requiresAccount:true};
  // An unresolved explicit correction revokes the old field; later answers must not revive it.
  if(!fields && !text.includes('?') && /^(?:(?:поправка|точнее|нет[, ]+лучше)[:,\s]+)?получатель\s*[:—]\s*\S/iu.test(text.trim()))return {recipientHint:[]};
  if(!fields && /^(?:нет[, ]+(?:пусть будет|лучше)|поправка|исправь сумму|точнее|сумма вместо прежней)[,:\s]+/iu.test(text.trim()) &&
@@ -833,7 +842,7 @@ export function makeHandler(env=process.env, request=fetch){
  const resumeRequested=/^продолж(?:и|им)(?: этот)? перевод[.!]?$/iu.test(body.message.trim());
  const continuePayment=!transferInterrupted || resumeRequested;
  let active=continuePayment && session.collection?.until>Date.now()?session.collection:null;
- const verified=continuePayment && savedTransfer?.binding===binding?savedTransfer.terms:null;
+ const verified=continuePayment && savedTransfer?.binding===binding?{...savedTransfer.terms,...(savedTransfer.requiresAccount && {requiresAccount:true})}:null;
  const outstanding=active || (awaitingTransfer?verified:null);
  let fragment=continuationSlots(body.message,null,[]);
  if(!fragment && outstanding && (!outstanding.payeeId || /^(?:получател[ью]|поправка|точнее|нет[, ]+лучше)(?:[,:—\s]|$)/iu.test(body.message.trim())) && !body.selection && !body.message.includes('?')){
@@ -867,7 +876,7 @@ export function makeHandler(env=process.env, request=fetch){
    // The click is verified user input even when the subsequent model summary fails.
    await remember({...session,collection:active,payeeOffer:undefined});
    const terms=Object.fromEntries(Object.keys(proposal).filter(key=>active[key]!==undefined).map(key=>[key,active[key]]));
-   transferUpdate={binding,operation:active.key,terms};
+   transferUpdate={binding,operation:active.key,terms,...(active.requiresAccount && {requiresAccount:true})};
    actions.events.push('terms_incomplete');
  }
  // The archive identifies the immediately preceding card. Its short-lived bank context
@@ -1001,7 +1010,7 @@ export function makeHandler(env=process.env, request=fetch){
  }
 
  if(newDocument)messages.splice(-1,0,{role:'system',content:JSON.stringify({documentForm:{mode:'create'},saved:false,signed:false,
-   instruction:'Предложи нажать «Открыть форму документа» и заполнить её. Сохранение и подпись требуют отдельных действий пользователя.'})});
+   instruction:'Предложи нажать «Открыть форму документа». В ней вводятся название, дата и текст или прикрепляется PDF. Тип документа выбирать не требуется. Сохранение и подпись требуют отдельных действий пользователя.'})});
  if(counterparty)messages.splice(-1,0,{role:'system',content:JSON.stringify(counterpartyPrompt(counterpartyForm))});
  if(reviewRoute && reviewRoute.name!=='registerPromise')messages.splice(-1,0,{role:'system',content:JSON.stringify({
    requestedTool:reviewRoute.name,kind:reviewRoute.kind,offeredChoice:destinationChoice,...(chartReference?{previouslySelectedAccount:chartReference}:{}),
@@ -1120,6 +1129,11 @@ export function makeHandler(env=process.env, request=fetch){
  );
  const requestedStatement=!collecting && !needsBatch && !collection && !repeating && !reviewRoute && statementSearch(body.message);
  let expectedTool=reviewRoute?.name || (requestedStatement?'transactions':undefined) || (needsBatch && !batchOverLimit?'proposeBatch':writtenTerms || selectedReady?'propose':collecting?'collect':undefined);
+ // A free-form search can span several accounts or periods. Wait for the
+ // model to finish its reads before reporting that all of them were empty.
+ const onlyEmptyStatement=()=>!collecting && !needsBatch && !decision && !cards.length && !repeating &&
+   !collection && !workspaceReview && !reviewRoute && actions.events.length>0 &&
+   actions.events.every(event=>event==='transactions_empty');
  let correctedDraftAmounts=false, rejectedPaymentNarration;
  let needsDirectory=Boolean(!collection && barePayment && body.chatId);
  let decision, retriedNarration=false, retriedPromise=false;
@@ -1152,25 +1166,21 @@ export function makeHandler(env=process.env, request=fetch){
    sealed=true;
  }
  if(declinedRepeat)sealed=true;
- async function collectPayment(requestedMode){
-   const finish=actions.begin('terms_unknown');
-   const mode=resumesPayment?'resume':needsDirectory || (writtenFields && !extendsPayment) || asksAmountAndPayee?'start':expectedTool==='collect'?(active?'update':'start'):requestedMode;
-   expectedTool=undefined;
-   if(mode==='clear'){
-     const {collection,amountChoice,...rest}=session;await remember(rest);active=null;transferUpdate=null;
-     finish('terms_cleared');sealed=true;return {cleared:true};
-   }
+ function collectionMode(requestedMode){
+   return resumesPayment?'resume':needsDirectory || (writtenFields && !extendsPayment) || asksAmountAndPayee?'start':expectedTool==='collect'?(active?'update':'start'):requestedMode;
+ }
+ async function resolvePayment(mode){
    const [{accounts},{payees}]=await paymentDirectory();
    const resume=mode==='resume' && resumeRequested;
    const yes=mode==='update' && acceptsPayee;
    const options=amountChoices(accounts,payees);
-   if(options && !writtenFields?.amountUnspecified){await remember({...session,collection:undefined,amountChoice:options});active=null;sealed=true;finish('terms_incomplete');return {currency:options.currency,choices:options.choices};}
+   if(options && !writtenFields?.amountUnspecified)return {amountOptions:options,saveOptions:true};
    const choicePayee=choiceReply && payees.find(p=>p.id===amountChoice.payeeId);
    const chosen=choicePayee && explicitAmountMinor(choiceReply[1]+' '+(choiceReply[2]||amountChoice.currency),amountChoice.currency,choicePayee);
    let fresh=writtenFields?writtenFields:resume?{}:yes?{confirmPayee:false}:collecting?continuationSlots(body.message,accounts,payees):paymentSlots(body.message,accounts,payees);
    if(choiceReply){
      if(!amountChoice.choices.includes(chosen)){
-       sealed=true;finish('terms_incomplete');return {currency:amountChoice.currency,choices:amountChoice.choices};
+       return {amountOptions:amountChoice};
      }
      fresh={accountId:amountChoice.accountId,payeeId:amountChoice.payeeId,currency:amountChoice.currency,amountMinor:chosen};
    }
@@ -1195,7 +1205,7 @@ export function makeHandler(env=process.env, request=fetch){
      }
    }
    const prior=(mode==='update'||resume)?(active||verified||{}):{};
-   if(mode==='update' && !fresh){sealed=true;finish('terms_incomplete');return {validation:'no_verified_update',selectionRequired:Boolean(active?.recipientHint?.length),amountMinor:active?.amountMinor,currency:active?.currency};}
+   if(mode==='update' && !fresh)return {noUpdate:true};
    let restoredFields={};
    if(mode==='update' && collecting && active && savedTransfer?.binding===binding && savedTransfer.operation===active.key && paymentTrail.length){
      // The first user turn produced the checkpoint. Revalidate a standalone
@@ -1213,6 +1223,8 @@ export function makeHandler(env=process.env, request=fetch){
      }
    }
    const state={...prior,...restoredFields,...fresh,key:prior.key||body.requestId||randomUUID(),until:Date.now()+120000};
+   if(fresh?.accountId)delete state.requiresAccount;
+   if(state.requiresAccount)delete state.accountId;
    if(state.amountUnspecified){delete state.amountProblem;delete state.amountUnspecified;delete state.amountMinor}
    if(restoredFields.payeeId)delete state.recipientHint;
    if(prior.confirmPayee && Object.keys(proposal).some(k=>prior[k]===undefined && fresh?.[k]!==undefined))delete state.confirmPayee;
@@ -1220,13 +1232,52 @@ export function makeHandler(env=process.env, request=fetch){
    if(fresh?.payeeId)delete state.recipientHint;
    if(state.accountId && !state.currency)state.currency=accounts.find(a=>a.id===state.accountId && a.status==='open')?.currency;
    const eligible=accounts.filter(a=>a.status==='open' && a.currency===state.currency);
-   if(!state.accountId && eligible.length===1)state.accountId=eligible[0].id;
-   checkedRecipient=payees.find(p=>p.id===state.payeeId);
-   const terms=Object.fromEntries(Object.keys(proposal).filter(k=>state[k]!==undefined).map(k=>[k,state[k]]));
-   await remember({...session,...(choiceReply || mode==='start'?{amountChoice:undefined}:{}),collection:state}); const restoring=!active && Boolean(verified) && mode==='update';
-   active=state;collectedThisTurn=Boolean(fresh) && !restoring;
-   transferUpdate={binding,terms,operation:state.key};
+   if(!state.accountId && !state.requiresAccount && eligible.length===1)state.accountId=eligible[0].id;
+   const recipient=payees.find(p=>p.id===state.payeeId);
    const chosenAccount=accounts.find(a=>a.id===state.accountId && a.status==='open');
+   // A previous turn cannot authorize a recipient or account missing from today's bank response.
+   if(state.payeeId && !recipient)delete state.payeeId;
+   if(state.accountId && !chosenAccount){delete state.accountId;state.requiresAccount=true}
+   const terms=Object.fromEntries(Object.keys(proposal).filter(k=>state[k]!==undefined).map(k=>[k,state[k]]));
+   const missingFields=Object.keys(proposal).filter(k=>terms[k]===undefined);
+   const restoring=!active && Boolean(verified) && mode==='update';
+   const ready=collecting && fresh && !restoring && !state.confirmPayee && !missingFields.length &&
+     recipient && chosenAccount && chosenAccount.currency===state.currency;
+   return {mode,state,fresh,accounts,payees,eligible,recipient,chosenAccount,terms,missingFields,restoring,ready};
+ }
+ async function retainPayment({state,mode,terms,fresh,restoring,recipient}){
+   await remember({...session,...(choiceReply || mode==='start'?{amountChoice:undefined}:{}),collection:state});
+   active=state;checkedRecipient=recipient;collectedThisTurn=Boolean(fresh) && !restoring;
+   transferUpdate={binding,terms,operation:state.key,...(state.requiresAccount && {requiresAccount:true})};
+ }
+ // Resolve each slot against the bank before choosing the model's required tool.
+ let resolvedPayment;
+ if(collecting && expectedTool==='collect' && !newDocument && !counterparty && !negativeFloor && !sealed){
+   resolvedPayment=await resolvePayment(collectionMode(active?'update':'start'));
+   if(resolvedPayment.ready){
+     await retainPayment(resolvedPayment);
+     actions.events.push('terms_collected');
+     readyToPropose=true;expectedTool='propose';
+   }
+ }
+ async function collectPayment(requestedMode){
+   const finish=actions.begin('terms_unknown');
+   const mode=collectionMode(requestedMode);
+   expectedTool=undefined;
+   if(mode==='clear'){
+     const {collection,amountChoice,...rest}=session;await remember(rest);active=null;transferUpdate=null;
+     finish('terms_cleared');sealed=true;return {cleared:true};
+   }
+   const result=resolvedPayment || await resolvePayment(mode);
+   resolvedPayment=undefined;
+   if(result.amountOptions){
+     const {amountOptions}=result;
+     if(result.saveOptions){await remember({...session,collection:undefined,amountChoice:amountOptions});active=null;}
+     sealed=true;finish('terms_incomplete');return {currency:amountOptions.currency,choices:amountOptions.choices};
+   }
+   if(result.noUpdate){sealed=true;finish('terms_incomplete');return {validation:'no_verified_update',selectionRequired:Boolean(active?.recipientHint?.length),amountMinor:active?.amountMinor,currency:active?.currency};}
+   const {state,fresh,accounts,payees,eligible,chosenAccount,terms,missingFields,restoring}=result;
+   await retainPayment(result);
    if(chosenAccount && state.currency && chosenAccount.currency!==state.currency){
      finish('terms_incomplete');sealed=true;
      accountChoices=eligible.map(a=>a.name+' ('+a.currency+')');
@@ -1235,7 +1286,6 @@ export function makeHandler(env=process.env, request=fetch){
        next:accountChoices.length?'Для перевода в '+state.currency+' выберите счёт: '+accountChoices.join(', ')+'.':'Укажите другую валюту или счёт списания.'};
      return {validation:'currency_mismatch',verifiedTerms:terms,paymentIssue};
    }
-   const missingFields=Object.keys(proposal).filter(k=>terms[k]===undefined);
    finish(missingFields.length?'terms_incomplete':'terms_collected');
    if(missingFields.length){
      paymentIssue=localPaymentIssue({validation:fresh?.amountProblem,missingFields:missingFields.map(k=>paymentFieldLabels[k])});
@@ -1247,7 +1297,7 @@ export function makeHandler(env=process.env, request=fetch){
        directory=payeeDirectory(payees);needsDirectory=false;
        actions.events.push(payees.length?'payees_read':'payees_empty');
      }
-   }else if(collecting && fresh && !restoring && !state.confirmPayee){
+   }else if(result.ready){
      readyToPropose=true;expectedTool='propose';
    }
    return {verifiedTerms:terms,missingFields:missingFields.map(key=>paymentFieldLabels[key]),...(directory?{payees:directory.payees}:{}),restored:restoring,recipientName:checkedRecipient?.name,possibleRecipients:state.recipientHint};
@@ -1337,7 +1387,9 @@ export function makeHandler(env=process.env, request=fetch){
    const requestMessages=toolChoice==='none'?finalContext.map((m,i)=>i===0?{role:'system',content:'Ответь пользователю по-русски своими словами на основе фактов в истории и проверенных результатов банка ниже. Никаких вызовов инструментов или разметки функций. Сообщай только подтверждённые результаты. Если не хватает полей поручения — задай краткий вопрос; при наличии справочника предложи выбрать соответствующее имя.'+(hasWorkspaceResult?' '+workspaceInstructions:'')+(workspaceReview?' '+proposalInstructions:'')}:m):messages;
    const rules=decision?.kind==='workspaceDecision'?proposalInstructions:narrationRules(facts);
    const hint=jev.status==='ok'?'Предполагаемая тема по классификатору JeV: '+jev.intent+'. Проверенные поля и фактические результаты инструментов имеют приоритет.':null;
-   const instructions=[hint,facts && rules+' '+JSON.stringify(facts),(paymentIssue || rejectedPaymentNarration) && issueRules+' '+JSON.stringify(paymentIssue || rejectedPaymentNarration),rejectedPaymentNarration && 'Дай клиенту краткий итог по этим фактам. Если остались незаполненные поля, задай вопрос только о них. Не комментируй предыдущие формулировки.'].filter(Boolean);
+   const verifiedOrder=readyToPropose && requestedTool==='propose'
+     ? 'Передай проверенные реквизиты перевода в propose: '+JSON.stringify(Object.fromEntries(Object.keys(proposal).map(key=>[key,active[key]]))) : '';
+   const instructions=[hint,verifiedOrder,facts && rules+' '+JSON.stringify(facts),(paymentIssue || rejectedPaymentNarration) && issueRules+' '+JSON.stringify(paymentIssue || rejectedPaymentNarration),rejectedPaymentNarration && 'Дай клиенту краткий итог по этим фактам. Если остались незаполненные поля, задай вопрос только о них. Не комментируй предыдущие формулировки.'].filter(Boolean);
    const grounded=instructions.length?requestMessages.map((m,i)=>i===0?{...m,content:m.content+' '+instructions.join(' ')}:m):requestMessages;
    const availableTools=(repeating && requestedTool===repeatStep || readyToPropose && requestedTool==='propose')?
      [boundPaymentTool(tools.find(t=>t.function.name===requestedTool),selected,active)]:
@@ -1392,9 +1444,9 @@ export function makeHandler(env=process.env, request=fetch){
  if(newDocument){
    const form={documentForm:{mode:'create'}};
    const message=m.content?.trim() || '';
-   if(invalidModelFormat || m.tool_calls?.length || !message || !/форм[уаеы]/iu.test(message) ||
+   if(invalidModelFormat || m.tool_calls?.length || !message || !/форм[уаеы]/iu.test(message) || /справочник|тип документа|уточнит[ье]/iu.test(message) ||
       /(?:сохранил|сохран[её]н|созда[нл]|подписа[нл]|загрузил|загружен|добав(?:ил|лен)|открыл|открыта)/iu.test(message)){
-     return send(200,{source:'system',code:'document_form',error:'Нажмите «Открыть форму документа», заполните реквизиты и сохраните документ.',...form});
+     return send(200,{source:'bank',message:'Нажмите «Открыть форму документа», заполните реквизиты и сохраните документ.',...form});
    }
    return send(200,{source:'model',message:message.slice(0,2400),...form});
  }
@@ -1489,6 +1541,9 @@ export function makeHandler(env=process.env, request=fetch){
    return sendCounterpartyResult(narrative);
  }
  if(!m.tool_calls?.length){
+   if(onlyEmptyStatement() && (jev.intent==='transactions' || /(?:выписк|операци|транзакци)/iu.test(body.message))){
+     return send(200,{source:'bank',message:emptyTransactions});
+   }
    if(numberedPlan?.checkpoint && paymentIssue && (!/(?:сумм|сколько)/iu.test(m.content||'') ||
       /(?:подтвер[а-яё]*|выбер[а-яё]*|уточн[а-яё]*|назов[а-яё]*|укаж[а-яё]*)[^.!?\n]{0,40}(?:получател|контрагент)/iu.test(m.content||''))){
      return sendPaymentResult({source:'bank',message:paymentIssue.next});
@@ -1867,8 +1922,7 @@ export function makeHandler(env=process.env, request=fetch){
    return send(200,{source:'system',error:'Проверьте даты поиска. Дата начала должна быть раньше даты окончания или совпадать с ней.'});
  }
  try{result=await readTool(actions,name,searchArgs,bank)}catch{return unavailableRead()}
- if(name==='transactions' && !result.transactions.length && calls.length===1 && !collecting && !needsBatch && !decision &&
-    !cards.length && !repeating && !collection && !workspaceReview && !reviewRoute && requestedStatement){
+ if(name==='transactions' && requestedStatement && calls.length===1 && onlyEmptyStatement()){
    return send(200,{source:'bank',message:emptyTransactions});
  }
  if(name==='accounts')accountRows=result.accounts;

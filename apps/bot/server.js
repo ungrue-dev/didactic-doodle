@@ -29,6 +29,7 @@ export function app(api=handler,readActivity=activity,speech=voice){return http.
    '/action-log.js':['action-log.js','text/javascript'],'/action-log.css':['action-log.css','text/css'],
    '/dialog.js':['dialog.js','text/javascript'], '/documents.js':['documents.js','text/javascript'],
    '/counterparty-identity.js':['counterparty-identity.js','text/javascript'],
+   '/directory-dialog.js':['directory-dialog.js','text/javascript'],
    '/payer-directory.js':['payer-directory.js','text/javascript'],
    '/transaction-search.js':['transaction-search.js','text/javascript'],
    '/balance-floor.js':['balance-floor.js','text/javascript'],

@@ -461,7 +461,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   assert.equal(await evaluate('Boolean(responses['+missing+'].data.draft)'),false)
   assert.match(await evaluate('responses['+missing+'].data.message'),/Уточните получателя/)
   const offer=await chat('Оплати');
-  await waitFor('document.querySelector(".payee-directory input")');
+  await waitFor('document.querySelector("dialog.payee-directory:modal input")');
   const rows=await evaluate('responses['+offer+'].data.payeeDirectory.payees');
   assert.equal(rows.length,27);
   await evaluate(`const search=document.querySelector('.payee-directory input');search.focus();search.value='Неизвестный';search.dispatchEvent(new Event('input'))`);
@@ -472,7 +472,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await key('ArrowDown','ArrowDown');
   assert.equal(await evaluate('document.activeElement.textContent'),rows[1].name+' · '+rows[1].id);
   await key('Enter','Enter');
-  await waitFor('!document.querySelector(".payee-directory") && responses.at(-1)?.body.selection');
+  await waitFor('!document.querySelector("dialog.payee-directory[open]") && responses.at(-1)?.body.selection');
   assert.equal(await evaluate('responses.at(-1).body.selection.id'),rows[1].id);
   assert.equal(await evaluate('responses.at(-1).data.draft'),undefined);
   await evaluate("document.querySelector('#balance-floor').open=true");
@@ -957,7 +957,7 @@ for (const [kind,width,height,motion] of [['desktop',1440,900,'no-preference'],[
   await t.test('assistant review actions require the user to open and confirm verified bank data',
     ()=>checkAssistantActions({evaluate,waitFor,view,press,api,key,command,capture}));
   await t.test('a newly created outgoing recipient can be selected and drafted after a lost response',
-    ()=>checkNewPayee({evaluate,waitFor,view,press,api}));
+    ()=>checkNewPayee({evaluate,waitFor,view,press,api,command,key,capture}));
   await t.test('independent drafts for the same recipient remain unexecuted',
     ()=>samePayee.check({evaluate,waitFor,view,press,api}));
   await t.test('unavailable funds remain visible in history and draft edits can be corrected',

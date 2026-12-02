@@ -1,5 +1,5 @@
 import {isDocumentSelector,sameDocumentSelector,requestedDocumentNumbers} from './document-selectors.js';
-import {readRecordsTool} from './records-read-tools.js';
+import {readRecordsTool,isReceiptId} from './records-read-tools.js';
 
 const kinds=['document','receipt','draft','incoming','cashflow'];
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -19,7 +19,7 @@ export function validateDestinationTool(name,args){
   if(name!=='reviewDestination' || !args || typeof args!=='object' || Array.isArray(args) ||
       !kinds.includes(args.kind) || Object.keys(args).some(k=>!Object.hasOwn(props,k)))throw Error('invalid_destination');
   const {kind,id,date,currency,accountId}=args;
-  if(id!==undefined && (typeof id!=='string' || (kind==='document'?!isDocumentSelector(id):!['receipt','draft'].includes(kind)||!uuid.test(id))))throw Error('invalid_destination_id');
+  if(id!==undefined && (typeof id!=='string' || (kind==='document'?!isDocumentSelector(id):kind==='receipt'?!isReceiptId(id):kind!=='draft'||!uuid.test(id))))throw Error('invalid_destination_id');
   if((date!==undefined || currency!==undefined || accountId!==undefined) && kind!=='cashflow')throw Error('invalid_chart_fields');
   if(accountId!==undefined && (typeof accountId!=='string' || !/^[a-z][a-z0-9_-]{0,40}$/u.test(accountId)))throw Error('invalid_chart_account');
   if(currency!==undefined && !props.currency.enum.includes(currency))throw Error('invalid_currency');
@@ -165,12 +165,15 @@ async function resolveChoice(args,text,bankGet,prior){
 async function recordDestination(kind,args,raw,bankGet){
   const text=normalize(raw.replace(/[‐‑–—]/gu,'-'));
   const listName={document:'documents',receipt:'receipts',draft:'pendingDrafts'}[kind];
-  const explicitUUIDs=text.match(/(?:doc-)?[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/gu)||[];
-  if(explicitUUIDs.length>1 || (args.id && explicitUUIDs.length && !explicitUUIDs.includes(args.id)))
+  const explicitIds=text.match(/(?:doc-)?[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/gu)||[];
+  if(kind==='receipt')explicitIds.push(...text.split(' ').filter(id=>/^t\d{1,9}$/u.test(id)));
+  if(explicitIds.length>1 || (args.id && explicitIds.length && !explicitIds.includes(args.id)))
     return generic('clarify','specify_one_record');
   let selected;
-  const id=explicitUUIDs[0]||args.id;
+  const id=explicitIds[0]||args.id;
   const exactId=id && tokens(text).includes(tokens(id));
+  const genericText=kind==='receipt'?text.split(' ').filter(word=>
+    !/^(?:по|из|моей|истории|чтобы|я|мог|могла|операци[а-я]*|проведенн[а-я]*)$/u.test(word)).join(' '):text;
   if(kind==='receipt' && exactId){
     const result=await readRecordsTool('receiptDetail',{id},bankGet);
     if(!result.found)return generic('not_found','receipt_unavailable');
@@ -202,11 +205,11 @@ async function recordDestination(kind,args,raw,bankGet){
       }
     }else if(matches.length===1 && (total===rows.length || exactId))selected=matches[0];
     else if(!matches.length && genericReference(text) && total===1 && (!id || id===rows[0].id))selected=rows[0];
-    else if(!matches.length && genericReference(text) && /последн[а-я]*/u.test(text) && kind!=='document')selected=rows[0];
+    else if(!matches.length && genericReference(genericText) && /последн[а-я]*/u.test(text) && kind!=='document')selected=rows[0];
     if(!selected && id && !rows.some(r=>r.id===id) && (exactId||kind==='document'))return generic('not_found','record_unavailable');
     if(!selected && total)return generic('clarify','choose_record_by_name_or_id',(matches.length?matches:rows).slice(0,8).map(choice));
     if(!selected)return generic('not_found','record_unavailable');
-    if(args.id && !(kind==='document'?sameDocumentSelector(selected,args.id):args.id===selected.id)){
+    if(args.id && !(kind==='document'?sameDocumentSelector(selected,args.id):args.id===selected.id || (kind==='receipt' && args.id===selected.transactionId))){
       // An unknown model-supplied alias cannot override an exact public number/title in the user's request.
       const userNamed=kind==='document' && (requestedDocumentNumbers(raw).length || tokens(text).includes(tokens(selected.title)));
       if(!userNamed || rows.some(row=>sameDocumentSelector(row,args.id)))return generic('clarify','selected_record_conflicts_with_request');

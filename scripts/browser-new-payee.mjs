@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import {checkDirectoryBackdrop,dismissDirectory,pickerTrigger} from './browser-directory-dialog.mjs';
 
-export async function checkNewPayee({evaluate,waitFor,view,press,api}){
-  const picker='#log .payee-directory',name='ООО «Морская карта»';
+export async function checkNewPayee({evaluate,waitFor,view,press,api,command,key,capture}){
+  const picker='dialog.counterparty-dialog.payee-directory[open]',name='ООО «Морская карта»';
   const node=selector=>'document.querySelector('+JSON.stringify(selector)+')';
   const button=text=>'[...'+node(picker)+'.querySelectorAll("button")].find(b=>b.textContent==='+JSON.stringify(text)+')';
   const search=node(picker+' input[type=search]'),edit=node(picker+' .payer-editor input');
@@ -33,11 +34,26 @@ export async function checkNewPayee({evaluate,waitFor,view,press,api}){
     await send('Оплати');await waitFor(search+' && '+ready);
     const offer=await evaluate('window.payeeResults.at(-1)');
     assert.ok(offer.data.payeeDirectory.listId);assert(!offer.data.payeeDirectory.payees.some(p=>p.name===name));
+    await evaluate('Promise.all('+node(picker)+'.getAnimations().map(animation=>animation.finished)).then(()=>true)');
+    await capture('recipient-directory');
+    await evaluate(search+'.value="Демо";'+search+'.dispatchEvent(new Event("input"))');
+    await checkDirectoryBackdrop({evaluate,waitFor,command});
+    assert.ok(await evaluate(node(pickerTrigger)+'.checkVisibility()'));
+    assert.equal(await evaluate('window.payeeResults.length'),1);
+    await press(node(pickerTrigger));await waitFor(search+' && '+ready);
+    assert.equal(await evaluate(search+'.value'),'Демо');
+    await dismissDirectory({press,waitFor,key},'escape');
+    await evaluate(node(pickerTrigger)+'.focus()');await key('Enter','Enter');
+    await waitFor(search+' && '+ready);
+    await dismissDirectory({press,waitFor,key});
+    assert.equal(await evaluate('window.payeeResults.length'),1);
+    assert.deepEqual(await activity('pending'),baseline[3]);
     await view('chats');
     const opened='[...document.querySelectorAll(".archive-entry")].find(b=>b.querySelector("strong")?.textContent==="Оплати")';
     await waitFor(opened);await press(opened);
-    await waitFor(node(picker+' button')+'?.textContent==="Выбрать получателя"');
-    await press(button('Выбрать получателя'));await waitFor(search+' && '+ready);
+    await waitFor(node(pickerTrigger));
+    await press(node(pickerTrigger));await waitFor(search+' && '+ready);
+    await waitFor('Boolean(window.renewedPayeeDirectory)');
     const renewed=await evaluate('window.renewedPayeeDirectory');
     assert.notEqual(renewed.listId,offer.data.payeeDirectory.listId);
     assert.equal(renewed.questionId,offer.data.payeeDirectory.questionId);
@@ -85,7 +101,39 @@ export async function checkNewPayee({evaluate,waitFor,view,press,api}){
     const draft=(await evaluate('window.payeeResults.at(-1)')).data.draft;
     assert.deepEqual([draft.payeeId,draft.payeeName,draft.accountId,draft.amountMinor,draft.status],[payee.id,name,'main',3700,'pending']);
     assert.equal((await activity('pending')).filter(d=>!baseline[3].some(old=>old.id===d.id)).length,1);
+    // If only the recipient is missing, choosing from the reopened dialog completes
+    // the same transfer. Browsing and closing the catalog must not create another one.
+    await view('chats');await press(node('.archive-new'));
+    const previousIds=new Set((await activity('pending')).map(row=>row.id));
+    await send('Подготовь перевод 39 BYN с резервного счёта');
+    await waitFor(search+' && '+ready);
+    await dismissDirectory({press,waitFor,key},'escape');
+    assert.deepEqual(new Set((await activity('pending')).map(row=>row.id)),previousIds);
+    await press(node(pickerTrigger));await waitFor(search+' && '+ready);
+    await evaluate(search+'.value='+JSON.stringify(name)+';'+search+'.dispatchEvent(new Event("input"))');
+    assert.equal(await evaluate('document.activeElement==='+search),true);
+    for(const type of ['keyDown','keyUp']){
+      await command('Input.dispatchKeyEvent',{type,key:'ArrowDown',code:'ArrowDown',windowsVirtualKeyCode:40});
+    }
+    assert.equal(await evaluate('document.activeElement==='+node(picker+' li button')),true);
+    await key('Enter','Enter');
+    await waitFor(node('#log .transfer-card')+' && '+ready);
+    const last=await evaluate('window.payeeResults.at(-1)');
+    assert.deepEqual([last.body.selection.id,last.data.draft?.payeeId,last.data.draft?.accountId,
+      last.data.draft?.amountMinor,last.data.draft?.currency],[payee.id,payee.id,'reserve',3900,'BYN']);
+    assert.equal(last.data.actionLog.filter(event=>event==='draft_created').length,1);
+    assert.deepEqual((await activity('pending')).filter(row=>!previousIds.has(row.id)).map(row=>row.id),[last.data.draft.id]);
+    await view('chats');
+    await press('[...document.querySelectorAll(".archive-entry")].find(b=>b.textContent.includes("Подготовь перевод 39 BYN"))');
+    const review=node('#log button[data-review-draft="'+last.data.draft.id+'"]');
+    await waitFor(review);
+    assert.ok((await evaluate(review+'.textContent')).includes(payee.name));
+    assert.equal(await evaluate('Boolean('+node(pickerTrigger)+')'),false);
+    assert.equal(await evaluate('[...document.querySelectorAll("#log .mine")].some(row=>row.textContent==='+
+      JSON.stringify(last.body.message)+')'),true);
     const unchanged=await Promise.all([balances(),activity('transactions'),activity('receipts')]);
     assert.deepEqual(unchanged,baseline.slice(0,3));
-  }finally{await evaluate('window.fetch=window.payeeOriginalFetch;delete window.payeeOriginalFetch;delete window.payeeResults;delete window.renewedPayeeDirectory;true')}
+  }finally{
+    await evaluate('document.querySelector("dialog.counterparty-dialog[open]")?.close();window.fetch=window.payeeOriginalFetch;delete window.payeeOriginalFetch;delete window.payeeResults;delete window.renewedPayeeDirectory;true');
+  }
 }

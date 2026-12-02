@@ -353,7 +353,9 @@ test('empty statement searches, temporary failures and incomplete payments give 
     if(modelFailure)return new Response('private mock diagnostic',{status:500});
     const body=JSON.parse(options.body),last=body.messages.at(-1),user=body.messages.findLast(m=>m.role==='user').content;
     let message;
-    if(last.role==='tool')message={content:'Укажите сумму.'};
+    if(last.role==='tool' && user.includes('сравни') && body.messages.filter(m=>m.role==='tool').length===1){
+      message={tool_calls:[{id:'recent',type:'function',function:{name:'transactions',arguments:'{}'}}]};
+    }else if(last.role==='tool')message={content:user.includes('сравни')?'В одном периоде есть операции.':'Укажите сумму.'};
     else{
       const ledger=user.includes('операции');
       const name=ledger?'transactions':'collect';
@@ -380,6 +382,12 @@ test('empty statement searches, temporary failures and incomplete payments give 
   const empty=await ask('Найди операции контрагента Отсутствующий за 2026 год');
   assert.equal(empty.status,200);assert.equal(empty.body.message,emptyTransactions);
   assert.deepEqual(empty.body.actionLog,['transactions_empty']);
+  const spoken=await ask('Проверь, были ли операции с 2000-01-01 по 2000-01-02?');
+  assert.equal(spoken.body.message,emptyTransactions);
+  assert.deepEqual(spoken.body.actionLog,['transactions_empty']);
+  const mixed=await ask('А теперь сравни операции за два периода.');
+  assert.deepEqual(mixed.body.actionLog,['transactions_empty','transactions_read']);
+  assert.equal(mixed.body.message,'В одном периоде есть операции.');
   const reversed=await ask('Найди операции с 2026-12-10 по 2026-12-01');
   assert.match(reversed.body.error,/даты поиска/iu);
   assert.notEqual(reversed.body.error,emptyTransactions);

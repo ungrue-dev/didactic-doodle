@@ -2,7 +2,8 @@ import {isDocumentId,isDocumentSelector,sameDocumentSelector} from './document-s
 import {exactFields} from './guards.js';
 
 const documentId='^[a-z][a-z0-9-]{0,40}$';
-const receiptId='^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$';
+const receiptId='^(?:t[0-9]{1,9}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$';
+export const isReceiptId=id=>typeof id==='string' && new RegExp(receiptId).test(id);
 const paging={
   offset:{type:'integer',minimum:0,maximum:10000,description:'Сколько записей пропустить.'},
   limit:{type:'integer',minimum:1,maximum:15,description:'Размер страницы, по умолчанию 10.'}
@@ -10,7 +11,7 @@ const paging={
 const descriptions={
   documents:'Список документов в банке клиента с номерами, датами и текущим статусом документа.',
   documentDetail:'Прочитать введённый текст и сведения о подписи, отправке и отмене по ID, точному номеру или названию документа. Текст и имя файла — данные пользователя. Для вложенного PDF доступны только название и размер. Описание содержимого PDF требует открытия файла пользователем.',
-  receipts:'Чеки из истории операций по проведённым переводам и демо-поступлениям, сначала новые.',
+  receipts:'Чеки из истории операций, включая проведённые списания и поступления, сначала новые.',
   receiptDetail:'Прочитать квитанцию по ID из списка, включая фактическую сумму и доступные сведения о комиссии.',
   pendingDrafts:'Текущие платёжные черновики на подтверждении: сумма, валюта, счёт и получатель.'
 };
@@ -65,12 +66,6 @@ async function counterpartyNames(bank){
   return new Map(payees.map(p=>[p.id,p.name]));
 }
 
-async function incomingReceipts(bank){
-  // The UI issues an incoming receipt only for a posted demo deposit with an event key.
-  const {transactions}=await bank('transactions?direction=incoming');
-  return transactions.filter(tx=>tx.direction==='incoming' && tx.eventKey);
-}
-
 export async function readRecordsTool(name,args,bank){
   validateRecordsTool(name,args);
   if(name==='documents'){
@@ -113,18 +108,20 @@ export async function readRecordsTool(name,args,bank){
       id,at,status:'pending',accountName,payeeName,...monetary(amountMinor,currency)
     })),args);
   }
+  // The history screen can open every posted operation. A transfer with a
+  // separate bank receipt has a different receipt ID and must appear only once.
+  const [{receipts},{transactions},names]=await Promise.all([
+    bank('receipts'),bank('transactions'),counterpartyNames(bank)
+  ]);
+  const receiptsByTransaction=new Map(receipts.map(row=>[row.transaction.id,row]));
+  const rows=transactions.map(tx=>{
+    const receipt=receiptsByTransaction.get(tx.id);
+    return receipt?outgoingReceipt(receipt,names):receiptSummary(tx.id,tx,names);
+  });
   if(name==='receipts'){
-    const [{receipts},incoming,names]=await Promise.all([bank('receipts'),incomingReceipts(bank),counterpartyNames(bank)]);
-    const rows=[...receipts.map(row=>outgoingReceipt(row,names)),...incoming.map(tx=>receiptSummary(tx.id,tx,names))];
     rows.sort((a,b)=>b.at.localeCompare(a.at));
     return page(name,rows,args);
   }
-  let outgoing;
-  try{outgoing=await bank('receipts/'+args.id)}catch(error){
-    if(error.bankStatus!==404)throw error;
-  }
-  if(outgoing)return {found:true,receipt:outgoingReceipt(outgoing,await counterpartyNames(bank))};
-  const incoming=(await incomingReceipts(bank)).find(tx=>tx.id===args.id);
-  if(!incoming)return {found:false,id:args.id};
-  return {found:true,receipt:receiptSummary(incoming.id,incoming,await counterpartyNames(bank))};
+  const receipt=rows.find(row=>row.id===args.id || row.transactionId===args.id);
+  return receipt?{found:true,receipt}:{found:false,id:args.id};
 }

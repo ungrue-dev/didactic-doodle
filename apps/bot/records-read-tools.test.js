@@ -93,7 +93,12 @@ test('session-scoped reads match the SQLite ledger for posted receipts, signatur
   assert.equal((await read('documentDetail',{id:'estimate'},other)).document.status,'pending');
   assert.deepEqual(await read('documentDetail',{id:'unknown'}),{found:false,id:'unknown'});
 
-  assert.equal((await read('receipts')).total,0);
+  const historic=(await bank(session.sessionToken,'transactions')).transactions;
+  assert.equal((await read('receipts')).total,historic.length);
+  const old=historic[0];
+  const oldDetail=await read('receiptDetail',{id:old.id});
+  assert.equal(oldDetail.receipt.amountMinor,old.amountMinor);
+  assert.equal(oldDetail.receipt.transactionId,old.id);
   const draft=await bank(session.proposalToken,'drafts',{accountId:'main',payeeId:'p1',amountMinor:1050,currency:'BYN'},randomUUID());
   const pending=await read('pendingDrafts');
   assert.equal(pending.pendingDrafts[0].id,draft.id);
@@ -102,7 +107,7 @@ test('session-scoped reads match the SQLite ledger for posted receipts, signatur
   const incoming=await human('demo/incoming','incoming');
   assert.equal((await read('pendingDrafts')).total,0);
   const actual=await read('receipts');
-  assert.equal(actual.total,2);
+  assert.equal(actual.total,historic.length+2);
   assert.ok(actual.receipts.every(row=>row.payeeName && row.status==='posted' && !('eventKey' in row)));
   for(const [id,direction,value] of [[posted.id,'outgoing',1050],[incoming.id,'incoming',incoming.amountMinor]]){
     const detail=await read('receiptDetail',{id});
@@ -114,6 +119,7 @@ test('session-scoped reads match the SQLite ledger for posted receipts, signatur
   }
   const credit=actual.receipts.find(r=>r.direction==='incoming');
   assert.equal('feeMinor' in credit,false);
-  assert.equal(actual.receipts.find(r=>r.direction==='outgoing').totalMinor,posted.totalMinor);
-  assert.deepEqual(await read('receipts',{},other),{receipts:[],total:0});
+  assert.equal(actual.receipts.find(r=>r.id===posted.id).totalMinor,posted.totalMinor);
+  assert.deepEqual((await read('receiptDetail',{id:posted.transaction.id})).receipt,(await read('receiptDetail',{id:posted.id})).receipt);
+  assert.equal((await read('receipts',{},other)).total,(await bank(other.sessionToken,'transactions')).transactions.length);
 });
