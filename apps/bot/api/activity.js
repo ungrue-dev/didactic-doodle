@@ -2,8 +2,12 @@ import {retryBankRead} from '../bank-read.js';
 import {boundedJson,codec} from '../guards.js';
 import {chatHistory,threadId} from '../chat-history.js';
 import {sessionStore} from '../sessions.js';
+import {contourEnv} from '../contour.js';
+import {contourUnavailable} from '../contour-unavailable.js';
 
-export function makeActivity(env=process.env, request=fetch) {
+export function makeActivity(config=process.env, request=fetch) {
+  let env;
+  try { env=contourEnv(config) } catch { return contourUnavailable }
   return async (req,res) => {
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Content-Type','application/json; charset=utf-8');

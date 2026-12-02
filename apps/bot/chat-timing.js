@@ -1,4 +1,13 @@
+import {tools} from './bank-tool-contracts.js';
 import {isJevIntent} from './jev-intent.js';
+
+const knownTools = new Set(tools.map(tool => tool.function.name));
+const modelProtocolCodes = new Set([
+  'ok_tool','ok_text','empty_message','provider_http','provider_error','transport_error',
+  'response_json','missing_message','envelope','tool_name','tool_envelope','arguments_missing',
+  'arguments_null','arguments_empty','arguments_type','arguments_json','arguments_schema',
+  'reference_fragment','unknown_reference',
+]);
 
 // Each sample covers a complete upstream operation, including the response body.
 // Sums can exceed wall time when bank or Redis requests run concurrently.
@@ -27,6 +36,17 @@ export function chatTiming(started) {
       }
     };
   }
+  const protocol=[];
+  function recordModelProtocol(label) {
+    if (protocol.length < 12 && modelProtocolCodes.has(label)) protocol.push(label);
+  }
+  let modelTools;
+  function recordModelReply(toolCalls) {
+    modelTools ??= [];
+    for (const call of toolCalls ?? []) {
+      if (knownTools.has(call?.function?.name)) modelTools.push(call.function.name);
+    }
+  }
   function header() {
     const now=performance.now(),duration=c=>(c.end??now)-c.start;
     const metrics=['chat;dur='+(now-started).toFixed(1),jev];
@@ -37,7 +57,9 @@ export function chatTiming(started) {
     for(const [i,sample] of calls.model.entries()){
       metrics.push('model'+(i+1)+';dur='+duration(sample).toFixed(1)+(sample.tokens?';desc="'+sample.tokens+'"':''));
     }
+    if (modelTools) metrics.push('model_tools;desc="'+(modelTools.join('+') || 'none')+'"');
+    if (protocol.length) metrics.push('model_protocol;desc="'+protocol.join('+')+'"');
     return metrics.join(', ');
   }
-  return {begin,header,recordJev};
+  return {begin,header,recordJev,recordModelReply,recordModelProtocol};
 }

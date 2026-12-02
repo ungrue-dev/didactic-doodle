@@ -57,6 +57,13 @@ function calendar(value,today){
   const ms=Date.parse(today+'T00:00:00Z')+86400000*offset;
   return Number.isFinite(ms)?new Date(ms).toISOString().slice(0,10):null;
 }
+// This tests the grammar only. A leap-year anchor allows February 29 in a
+// yearless expression. The bank still resolves its actual date when checking
+// the request. Compare the original alphabet before calendar() normalizes it.
+export function isPromiseDateText(value){
+  return typeof value==='string' && value.length<=48 && value===value.trim() &&
+    /^[а-я0-9. -]+$/u.test(value) && calendar(value,'2000-01-01')!==null;
+}
 // A single explicit destination in the latest account-bearing fragment wins.
 // Unknown or ambiguous destinations require clarification, and a model-supplied
 // account cannot fill a slot that the user never mentioned.

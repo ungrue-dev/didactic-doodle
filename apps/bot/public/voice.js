@@ -46,7 +46,14 @@ function speechChunks(text){
 }
 function stopTracks(stream){for(const track of stream?.getTracks()||[])track.stop()}
 
-export function installVoice({input,prepareSession}){
+export async function installVoice({input,prepareSession}){
+  // Both entry pages use the same static assets. Only the server knows whether
+  // this deployment may offer audio, so the controls start absent.
+  try{
+    const response=await fetch('/api/voice',{credentials:'same-origin',cache:'no-store'});
+    if(!response.ok || (await response.json()).enabled!==true)return;
+  }catch{return}
+
   const form=input.form,mic=button('voice-button voice-mic'),cancel=button('voice-button voice-cancel');
   const status=document.createElement('p');status.className='voice-status';status.setAttribute('role','status');
   icon(mic,'microphone','Надиктовать сообщение');icon(cancel,'cancel','Отменить диктовку');
@@ -142,7 +149,7 @@ export function installVoice({input,prepareSession}){
     const content=row.querySelector('.markdown');
     if(!content?.textContent.trim())return;
     const play=button('voice-button voice-speak');icon(play,'speaker','Озвучить ответ');play.setAttribute('aria-pressed','false');
-    row.append(play);
+    content.after(play);
     play.onclick=async()=>{
       const wasActive=reading?.button===play;reset();
       if(wasActive)return;

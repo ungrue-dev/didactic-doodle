@@ -65,3 +65,36 @@ test('silence, provider errors and per-session request limits preserve text chat
   for(let i=0;i<14;i++)assert.equal((await send(recording)).status,422);
   const limited=await send(speech);assert.equal(limited.status,429);assert.equal(limited.headers.get('Retry-After'),'60');assert.equal(calls,16);
 });
+
+test('protected Preview rejects both audio actions before touching payload, session or provider',async()=>{
+  const {makeVoice}=await import('./api/voice.js');
+  const env={VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'preview/protected-contour'};
+  const handle=makeVoice(env,()=>assert.fail('provider called'));
+  for(const action of ['transcribe','speak']){
+    const req={method:'POST',get body(){assert.fail(action+' payload read')},get headers(){assert.fail('session consulted')}};
+    const res={setHeader(){},end(data){this.json=JSON.parse(data)}};
+    await handle(req,res);
+    assert.equal(res.statusCode,403);
+    assert.match(res.json.error,/текстовый чат/);
+  }
+  for(const [config,enabled] of [[env,false],[{VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'feature/example'},true]]){
+    const res={setHeader(){},end(data){this.json=JSON.parse(data)}};
+    await makeVoice(config,()=>assert.fail('network used for capabilities'))({method:'GET'},res);
+    assert.equal(res.statusCode,200);assert.deepEqual(res.json,{enabled});
+  }
+});
+
+test('dictation and read-aloud stay uninstalled when the capability is disabled or unreadable',async t=>{
+  const {installVoice}=await import('./public/voice.js');
+  const cases=[()=>Response.json({enabled:false}),()=>Response.json({enabled:'true'}),
+    ()=>new Response(null,{status:503}),()=>{throw new Error('offline')}];
+  for(const response of cases){
+    const fetch=t.mock.method(globalThis,'fetch',response);
+    try {
+      assert.equal(await installVoice({}),undefined);
+      assert.equal(fetch.mock.callCount(),1);
+      const [url,options]=fetch.mock.calls[0].arguments;
+      assert.equal(url,'/api/voice');assert.equal(options.cache,'no-store');
+    }finally{fetch.mock.restore()}
+  }
+});

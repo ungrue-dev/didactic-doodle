@@ -1,3 +1,4 @@
+import {withVerifiedToolFields} from './bank-tool-contracts.js';
 import {createHash} from 'node:crypto';
 
 const identifier = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -83,9 +84,7 @@ export function boundPaymentTool(tool, transaction, terms) {
   let fields={};
   if(name==='transactionReference')fields={accountId:transaction.accountId,transactionId:transaction.id,mode:'repeat'};
   if(name==='propose')fields={accountId:terms.accountId,payeeId:terms.payeeId,amountMinor:terms.amountMinor,currency:terms.currency};
-  const properties=Object.fromEntries(Object.entries(fields).map(([field,value])=>
-    [field,{...tool.function.parameters.properties[field],enum:[value]}]));
-  return {...tool,function:{...tool.function,parameters:{...tool.function.parameters,properties,required:Object.keys(fields)}}};
+  return withVerifiedToolFields(tool,fields);
 }
 
 export function repeatChoicesText(result, accounts) {

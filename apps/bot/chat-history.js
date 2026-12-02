@@ -24,7 +24,11 @@ for i,old in ipairs(turns) do
  if old.id==turn.id then
   if old.user~=turn.user then return -2 end
   if turn.pending then return ARGV[8]=='snapshot' and raw or 1 end
-  if old.pending then
+  local retry=old.retryProof
+  local draft=turn.draftReplay
+  local recovered=old.source=='system' and retry and draft and turn.source~='system' and
+    retry.requestProof==draft.requestProof and retry.binding==draft.binding and draft.ids and #draft.ids>0
+  if old.pending or recovered then
    turns[i]=turn
    redis.call('HSET',KEYS[1],ARGV[1],cjson.encode(turns))
   elseif turn.workspaceReview and (not old.workspaceReview or old.workspaceReview.id~=turn.workspaceReview.id) then return 0 end
@@ -85,6 +89,12 @@ function payeeCheckpoint(turn,binding){
  if(!binding || !turn || turn.pending || !transfer || transfer.binding!==binding || !threadId(transfer.operation) || !transfer.terms || transfer.terms.payeeId)return;
  if(turn.actionLog?.some(event=>event==='payees_read' || event==='payees_empty') && !turn.actionLog.some(event=>event.startsWith('draft_')))return transfer;
 }
+function previousDraftProof(turns){
+  const index=turns.findLastIndex(turn=>turn.actionLog?.includes('draft_created'));
+  if(index<0 || turns.slice(index+1).some(turn=>turn.pending || !turn.actionLog?.includes('status_read')))return;
+  return turns[index].draftReplay;
+}
+
 export function chatHistory(env,request,sid,timing){
  const {command}=redisTransport(env,request,timing);
  const key=namespace(env)+':history:v2:'+encodeURIComponent(env.VERCEL_ENV||'local')+':'+sid;
@@ -111,10 +121,14 @@ export function chatHistory(env,request,sid,timing){
      if(!raw)return null;
      const turns=JSON.parse(raw);
      const messages=conversationMessages(turns.map(t=>t.pending?{...t,source:'system'}:t),requestId,query);
-     const position=turns.findLastIndex(turn=>turn.id!==requestId && Object.hasOwn(turn,'transferContext'));
+     // A recorded clear closes the order even in archives with no explicit null checkpoint.
+     const cleared=turn=>turn?.actionLog?.some(event=>event==='terms_cleared' || event==='terms_clear_checked');
+     const position=turns.findLastIndex(turn=>turn.id!==requestId && (Object.hasOwn(turn,'transferContext') || cleared(turn)));
      const last=turns[position];
+     const collectionStopped=Boolean(cleared(last));
+     const transferContext=collectionStopped?null:last?.transferContext;
      // Replay only user evidence after the last checkpoint of this specific payment.
-     const paymentTrail=last?.transferContext && turns.length-position<=12
+     const paymentTrail=transferContext && turns.length-position<=12
        ? turns.slice(position).filter(t=>t.id!==requestId && t.source!=='system').map(t=>t.user) : [];
      // Replaying a request must never borrow payer evidence from a later turn.
      const current=turns.findIndex(t=>t.id===requestId);
@@ -125,11 +139,11 @@ export function chatHistory(env,request,sid,timing){
      const later=priorTurns.slice(position+1);
      // Checking available accounts or recipients can be part of choosing payment details.
      // A separate banking task ends implicit continuation, including while Redis is warm.
-     const transferInterrupted=Boolean(last?.transferContext && later.some(turn=>
+     const transferInterrupted=Boolean(transferContext && later.some(turn=>
        turn.newDocumentForm || turn.workspaceReview || turn.promiseBinding ||
        turn.actionLog?.some(event=>!/^(?:accounts|payees|terms)_/u.test(event))));
 
-     const awaitingTransfer=Boolean(last?.transferContext?.operation && current===turns.length-1 && completed.pending &&
+     const awaitingTransfer=Boolean(transferContext?.operation && current===turns.length-1 && completed.pending &&
        later.every(t=>!t.pending && t.user===archiveText(query,'user') && t.actionLog?.length &&
          t.actionLog.every(event=>event==='terms_incomplete')) &&
        last.actionLog?.some(event=>['terms_incomplete','terms_collected','terms_insufficient'].includes(event)) &&
@@ -148,7 +162,7 @@ export function chatHistory(env,request,sid,timing){
      const lastReview=lastTurn?.actionLog?.includes('awaiting_confirmation')?'payment':
        lastTurn?.actionLog?.includes('promise_preview')?'promise':
        availableReviewKind(pointer?.preview?.kind)?'workspace:'+pointer.preview.kind:activeReminder;
-     return {remaining:100-turns.length,replay,replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,transferInterrupted,lastPaymentQuestion,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
+     return {remaining:100-turns.length,replay,retryProof:completed?.retryProof,retryOrEarlierTurn:current>=0 && (!completed.pending || current<turns.length-1),lastDraftProof:previousDraftProof(priorTurns),replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,transferInterrupted,collectionStopped,lastPaymentQuestion,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async payeeQuestion(id,questionId,binding){
      const raw=await command(['HGET',key,id],4*1024*1024);
@@ -167,7 +181,7 @@ export function chatHistory(env,request,sid,timing){
      const turns=JSON.parse(raw),end=Math.max(0,turns.length-cursor),start=allTurns?0:Math.max(0,end-25);
      return {chat,...(includeIndex?index:{}),...(start?{nextCursor:cursor+25}:{}),messages:turns.slice(start,end).flatMap(t=>[{role:'user',text:t.user},...(t.pending?[]:[{role:t.source==='system'?'notice':'assistant',text:displayPlanTerms(t.assistant),...quotedFunds(t),...(t===turns.at(-1) && !turns.some(row=>row.pending) && payeeCheckpoint(t,binding)?{payeeQuestionId:t.id}:{}),...(t.newDocumentForm?{documentForm:{mode:'create'}}:{}),...(binding && t===turns.at(-1) && t.promiseBinding===binding && t.payerDirectoryAvailable?{payerDirectoryAvailable:true}:{}),...(availableReviewKind(t.workspaceReview?.preview?.kind)?{workspaceReview:t.workspaceReview}:{}),...actionLogFields(t.actionLog)}])])};
    },
-   async append(id,requestId,message,response,transferContext,reference,reviewReminder,previousGuide,promiseBinding,counterpartyTurn,draftReplay){
+   async append(id,requestId,message,response,transferContext,reference,reviewReminder,previousGuide,promiseBinding,counterpartyTurn,draftReplay,retryProof){
      const user=archiveText(message,'user');
      const assistant=archiveText(response.error || response.message,'assistant');
      const review=response.workspaceReview;
@@ -176,7 +190,13 @@ export function chatHistory(env,request,sid,timing){
      const preview=review?.preview;
      const guide=preview?{kind:preview.kind,...(preview.mode?{mode:preview.mode}:{}),...(preview.status?{status:preview.status}:{}),...(preview.label?{label:preview.label}:{})}:
        reviewReminder?.startsWith('workspace:')?previousGuide:undefined;
+     if(draftReplay){
+       const cards=response.draft?[response]:(response.drafts || []);
+       const ids=cards.map(card=>card?.draft?.id).filter(threadId);
+       if(ids.length && ids.length<=8 && ids.length===cards.length)draftReplay={...draftReplay,ids};
+     }
      const turn={id:requestId||randomUUID(),user,assistant,...quotedFunds(response),...(draftReplay?{draftReplay}:{}),...(response.documentForm?.mode==='create'?{newDocumentForm:true}:{}),...(counterpartyTurn && promiseBinding?{counterpartyTurn:true}:{}),...(promiseBinding?{promiseBinding,...(response.payerDirectory?{payerDirectoryAvailable:true}:{})}:{}),...(guide?{reviewGuide:guide}:{}),...(pointer?{workspaceReview:pointer}:{}),...(reviewReminder?{reviewReminder}:{}),...(response.source==='system'?{source:'system'}:{}),...actionLogFields(response.actionLog),...(transferContext!==undefined?{transferContext}:{}),...(reference!==undefined?{reference}:{})};
+     if(retryProof && !draftReplay && response.source==='system')turn.retryProof=retryProof;
      return await save(id,turn)===1;
    }
  };

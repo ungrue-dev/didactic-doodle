@@ -49,6 +49,30 @@ function model(outage=false){
   };
 }
 
+test('saying yes to a proposed floor cannot claim a confirmation or change the bank setting',async t=>{
+  const original=model();let followups=0;
+  const responder=(url,options)=>{
+    const req=JSON.parse(options.body);
+    if(req.messages.findLast(m=>m.role==='user').content!=='Да, подтверждаю.')return original(url,options);
+    followups++;
+    assert.equal(req.tools,undefined);
+    return Response.json({choices:[{message:{content:'Вы подтвердили изменение. Нажмите «Проверить изменение порога», затем «Сохранить порог».'}}]});
+  };
+  const demo=await start(0,{model:responder,seed:()=>42});t.after(demo.close);
+  const a=client(demo.url),chatId=(await a.ok({action:'newChat'})).chat.id;
+  const ask=message=>a.ok({action:'chat',chatId,requestId:randomUUID(),message});
+  const before=await a.ok({action:'getFloors'});
+  const first=await ask(floorMessage);
+  assert.equal(first.workspaceReview.preview.floorMinor,50000);
+  const answer=await ask('Да, подтверждаю.');
+  assert.equal(followups,2);
+  assert.equal(answer.source,'bank');assert.match(answer.message,/Проверить изменение порога.*Сохранить порог/u);
+  assert.doesNotMatch(answer.message,/вы подтвердили|порог подтвержд[её]н/iu);
+  assert.deepEqual(await a.ok({action:'getFloors'}),before);
+  assert.equal(claimsWorkspaceExecution('Чтобы подтвердить изменение, нажмите «Сохранить порог».',{kind:'balanceFloor'}),false);
+  assert.equal(claimsWorkspaceExecution('Это не означает, что вы подтвердили изменение.',{kind:'balanceFloor'}),false);
+});
+
 test('a session-bound proposal persists a pointer, checks bank facts again and consumes at most one human confirmation',async t=>{
   const demo=await start(0,{model:model(),seed:()=>42});t.after(demo.close);
   const a=client(demo.url), b=client(demo.url),chatId=(await a.ok({action:'newChat'})).chat.id;
@@ -203,6 +227,13 @@ test('review guidance uses the human controls of each actual screen',async()=>{
   assert(conflatesReviewButtons('Нажмите «Проверить изменение порога» — именно она сохранит и вносит изменение.',floor));
   assert(!conflatesReviewButtons('«Проверить изменение порога» откроет форму. Эта кнопка не вносит изменения. Для сохранения нажмите «Сохранить порог».',floor));
   assert(!conflatesReviewButtons('«Проверить изменение порога» откроет форму. В ней нажмите «Сохранить порог» — именно она вносит изменение.',floor));
+  const preview={kind:'reviewPromise',mode:'cancel'},cancel=reviewPresentation(preview);
+  assert(!conflatesReviewButtons('Проверьте выбранное план-поступление в карточке.',cancel));
+  assert(conflatesReviewButtons('Нажмите «Проверить план-поступление», и запись отменится автоматически.',cancel));
+  assert(claimsWorkspaceExecution('Отмена уже подтверждена.',preview));
+  assert(claimsWorkspaceExecution('План-поступление уже отменено, но больше ничего делать не нужно.',preview));
+  assert(!claimsWorkspaceExecution('План-поступление не отменено. Откройте карточку для проверки.',preview));
+  assert(!claimsWorkspaceExecution('Запись будет отменена после нажатия «Подтвердить отмену».',preview));
 });
 
 test('stored currency-only chart action can reopen only on one bank-confirmed account',async()=>{

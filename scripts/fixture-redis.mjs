@@ -8,20 +8,21 @@ export function fixtureRedis(){
  const command=async args=>JSON.parse((await exec('redis-cli',['-h','127.0.0.1','-p',process.env.TEST_REDIS_PORT,'--json',...args.map(String)])).stdout);
  async function request(options){
    const args=JSON.parse(options.body),key=args[0]==='EVAL'?args[3]:args[1];
+   const isHistory=/^[^:{]+:history:v2:/u.test(key);
    keys.add(key);
    if(process.env.TEST_REDIS_PORT){
      const result=await command(args);
-     if(args[0]==='EVAL' && result===1 && !key.startsWith('vadarod:history:')){
+     if(args[0]==='EVAL' && result===1 && !isHistory){
        const ttl=await command(['TTL',key]);
        if(ttl<=0 || ttl>120)throw Error('Missing TTL');
      }
-     if(key.startsWith('vadarod:history:') && args[0]==='EVAL' && result===1 && await command(['TTL',key])!==-1)throw Error('Archive must persist');
+     if(isHistory && args[0]==='EVAL' && result===1 && await command(['TTL',key])!==-1)throw Error('Archive must persist');
      return Response.json({result});
    }
    if(key.includes(':voice:') && args[0]==='EVAL'){
      const n=(cache.get(key)||0)+1;cache.set(key,n);return Response.json({result:n});
    }
-   if(key.startsWith('vadarod:history:')){
+   if(isHistory){
      const hash=cache.get(key)||new Map();
      if(args[0]==='HGET')return Response.json({result:hash.get(args[2])??null});
      if(args[0]==='HEXISTS')return Response.json({result:Number(hash.has(args[2]))});
@@ -38,7 +39,10 @@ export function fixtureRedis(){
        if(position>=0){
          const previous=turns[position];
          if(previous.user!==turn.user)return Response.json({result:-2});
-         if(!turn.pending && previous.pending){turns[position]=turn;hash.set(id,JSON.stringify(turns))}
+         const proof=previous.retryProof,draft=turn.draftReplay;
+         const recovered=previous.source==='system' && proof && turn.source!=='system' && draft?.ids?.length &&
+           proof.requestProof===draft.requestProof && proof.binding===draft.binding;
+         if(!turn.pending && (previous.pending || recovered)){turns[position]=turn;hash.set(id,JSON.stringify(turns))}
          else if(!turn.pending && turn.workspaceReview && previous.workspaceReview?.id!==turn.workspaceReview.id)return Response.json({result:0});
          return Response.json({result:args[12]==='snapshot'?hash.get(id):1});
        }

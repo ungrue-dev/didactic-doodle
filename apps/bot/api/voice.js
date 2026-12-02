@@ -1,3 +1,4 @@
+import {isContour} from '../contour.js';
 import {boundedJson, codec, exactFields} from '../guards.js';
 import {exactHttpsOrigins} from '../embed-policy.js';
 import {sessionStore} from '../sessions.js';
@@ -77,6 +78,9 @@ export function makeVoice(env=process.env,request=fetch){
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
     function json(status,value){res.statusCode=status;res.setHeader('Content-Type','application/json; charset=utf-8');res.end(JSON.stringify(value))}
+    const enabled=!isContour(env);
+    if(req.method==='GET')return json(200,{enabled});
+    if(!enabled)return json(403,{error:'В этом режиме доступен текстовый чат.'});
     const disconnected=new AbortController();
     const onClose=()=>{if(!res.writableEnded)disconnected.abort()};
     res.on('close',onClose);

@@ -59,6 +59,9 @@ export function conflatesReviewButtons(answer,presentation){
   const opening=presentation.buttonLabel.toLowerCase().replace(/ё/g,'е');
   const final=presentation.finalButton.label.toLowerCase().replace(/ё/g,'е');
   const mentionsOpen=plain.includes(opening);
+  if(mentionsOpen && presentation.finalButton.label===decisionLabels.cancel && !plain.includes(final) &&
+    /(?:сразу|автоматически)\s+отмен(?:ит|яет|ится)|отменится\s+(?:сразу|автоматически)/u.test(plain) &&
+    !/не\s+отмен/u.test(plain))return true;
   const claimsChange=/(?:сохран|примен|вносит|внес[её]т|зафикс|вступит|изменит|подтвердит|подписать|подписывает|проводит|зачислит)/u;
   for(const claim of plain.matchAll(/(?:именно она|эта кнопка|сразу|автоматически)[^.?!]{0,40}(?:вносит|применяет|сохраняет|внесет|изменяет|изменит|установит|подписывает|зачисляет)/gu)){
     if(/(?:^|\s)не\s+(?:вносит|применяет|сохраняет|внесет|изменяет|изменит|установит|подписывает|зачисляет)/u.test(claim[0]))continue;
@@ -75,6 +78,15 @@ export function claimsWorkspaceExecution(text,preview){
   if(!preview)return false;
   const clauses=text.toLowerCase().replace(/ё/g,'е').split(/[.!?;\n]+/u);
   return clauses.some(clause=>{
+    if(preview.kind==='reviewPromise' && preview.mode==='cancel'){
+      const plain=clause.replace(/[*_`]/gu,'');
+      const completed=/(?:^|[,;:—])\s*(?:(?:я |мы )(?:уже )?отменил[аи]?\s+(?:ваш[ае]? |эт[оау] )?(?:план-поступление|обещание)|(?:план-поступление|обещание|запись)\s+(?:(?:был[ао]?|уже|успешно)\s+)*(?:отменен[ао]?|аннулирован[ао]?)|отмена\s+(?:(?:была|уже|успешно)\s+)*(?:выполнена|подтверждена|завершена)|отменено)(?!\p{L})/u;
+      if(completed.test(plain))return true;
+    }
+    if(preview.kind==='balanceFloor'){
+      const plain=clause.replace(/[*_`]/gu,'');
+      if(/(?:^|[,;:])\s*(?:вы (?:уже |успешно )?подтвердили (?:это |новое )?(?:изменение|порог)|изменение(?: порога)? подтверждено|порог подтвержден)(?!\p{L})/u.test(plain))return true;
+    }
     if(preview.kind==='document'){
       const change=/(?:документ|акт|смета|накладная)\s+(?:(?:уже|успешно|был[аио]?)\s+)*(отправлен|отозван|отменен|подписан)[ао]?/u.exec(clause)?.[1];
       if(change && preview.status==='pending')return true;
