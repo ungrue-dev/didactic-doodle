@@ -40,4 +40,6 @@ DEMO_APP_ORIGIN=https://vadarod-business-demo.vercel.app node --test scripts/dep
 DEMO_APP_ORIGIN=https://saldo-business-agent.vercel.app node scripts/deployment-transfer-matrix.mjs
 ```
 
+Матрица сверяет ход диалога с журналом инструментов и архивом чата. В частности, после выбора получателя из справочника проверяется, что ввод суммы и счёта в следующей реплике даёт одну карточку у того же получателя. Варианты с пропущенными или противоречивыми полями проверяются до появления карточки.
+
 Команда обращается к настроенной на сервере живой модели. Для проверки одного порядка задайте, например, `MATRIX_CASE='inferred/payee>account>amount'`. Результат выводится в формате JSON Lines.

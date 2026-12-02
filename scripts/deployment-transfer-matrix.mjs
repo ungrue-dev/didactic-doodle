@@ -23,7 +23,9 @@ function orderedPartitions(fields) {
 }
 const required = ['payee', 'amount', 'account']
 const inferred = orderedPartitions(required)
-const explicit = orderedPartitions([...required, 'currency'])
+const fields = [...required, 'currency']
+const explicit = orderedPartitions(fields)
+const seenMasks = new Set()
 assert.equal(inferred.length, 13)
 assert.equal(explicit.length, 75)
 
@@ -73,22 +75,42 @@ async function begin(output, recipientName) {
   const newChat = async () => (await client.action('newChat')).chat.id
   const chatId = await newChat()
   let draftId
+  let lastChatId
+  const knownPayees = new Set()
   async function say(message, options = {}) {
     const event = {message:message.replaceAll(payee.name, '<получатель>')}
     output.turns.push(event)
-    const {data, timing} = await client.request('/api/chat', {action:'chat', chatId: options.chatId || chatId,
+    lastChatId = options.chatId || chatId
+    const {data, timing} = await client.request('/api/chat', {action:'chat', chatId:lastChatId,
       message, requestId: randomUUID(), ...(options.selection && {selection: options.selection})})
     const calls = Number(/(?:^|,\s*)model;[^,]*desc="(\d+) calls"/u.exec(timing)?.[1] || 0)
     const actions = data.actionLog || []
     // Synthetic names can be shared as part of the test; hide session/ticket identifiers.
     const safeText = (data.error || data.message || '').replace(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/giu, '[id]')
-    Object.assign(event, {modelCalls:calls, actions, source:data.source})
+    Object.assign(event, {modelCalls:calls, actions, source:data.source, picker:Boolean(data.payeeDirectory)})
     if (!calls || data.source === 'system' || (!data.draft && !data.drafts)) event.reply = safeText.slice(0, 750)
     assert.ok(calls > 0, 'No live model call in Server-Timing')
     assert.doesNotMatch(safeText, /DSML|<\/?tool_call/iu)
     return data
   }
-  async function check(reply, wanted, accountId = 'main', allowExisting = false) {
+  async function check(reply, wanted, {accountId = 'main', allowExisting = false, knownPayee = false, mask, normal = true} = {}) {
+    const [archive, rows] = await Promise.all([
+      client.action('openArchive', {chatId:lastChatId, includeIndex:false}), client.activity('pending')
+    ])
+    const answer = archive.messages.at(-1)
+    assert.equal(archive.messages.at(-2)?.role, 'user', 'Missing user turn in history')
+    assert.ok(answer && ['notice','assistant'].includes(answer.role), 'Missing response in history')
+    if (normal) {
+      assert.ok(['bank','model'].includes(reply.source) && !reply.error, 'Service notice on a normal turn')
+      assert.equal(answer.role, 'assistant', 'Normal response is a service notice in history')
+    }
+    const actions = reply.actionLog || []
+    assert.deepEqual(answer.actionLog || [], actions, 'Tool outcomes changed in chat history')
+    if (knownPayee || wanted !== undefined) {
+      assert.ok(!reply.payeeDirectory && !answer.payeeQuestionId, 'Directory displayed for a known recipient')
+      if (knownPayees.has(lastChatId)) assert.ok(!actions.includes('payees_read'), 'Directory queried again for a known recipient')
+      knownPayees.add(lastChatId)
+    }
     const cards = reply.draft ? [reply] : reply.drafts || []
     if (wanted === undefined) {
       if (allowExisting && cards.length) {
@@ -110,34 +132,48 @@ async function begin(output, recipientName) {
       assert.ok(ticket && reply.actionLog?.includes('draft_created'), 'Missing ticket or draft creation tool event')
       draftId = draft.id
     }
-    const pending = new Set((await client.activity('pending')).map(row => row.id))
+    assert.equal(actions.filter(action => action === 'draft_created').length, wanted === undefined ? 0 : 1, 'Wrong number of draft creation events in this turn')
+    const pending = new Set(rows.map(row => row.id))
     assert.deepEqual(pending, new Set([...initial.map(row=>row.id), ...(draftId ? [draftId] : [])]), 'Wrong pending drafts')
+    if (mask !== undefined) {
+      output.turns.at(-1).mask = mask
+      seenMasks.add(mask)
+    }
   }
   async function unchanged() {
     const [after, transactions] = await Promise.all([client.action('getOverview'), client.activity('transactions')])
     assert.deepEqual(after.accounts,before.accounts,'Account balances changed')
     assert.deepEqual(transactions,ledger,'Statement changed')
   }
-  return {say, check, unchanged, payee, newChat}
+  return {say, check, unchanged, payee, newChat, accounts:before.accounts}
 }
 
-function partitionCase(kind, parts) {
+function partitionCase(kind, parts, index) {
   return {group:kind, name:kind+'/'+parts.map(part=>part.join('+')).join('>'), async run(ctx) {
-    const slots = {payee:'получателю '+ctx.payee.name, amount:'75', account:'с основного счёта', currency:'в BYN'}
+    const variants = [
+      {payee:'получателю '+ctx.payee.name, amount:'75', account:'с основного счёта', currency:'в BYN',
+        prefix:'Подготовь перевод', amountMinor:7500, accountId:'main'},
+      {payee:ctx.payee.name, amount:'93,50', account:'с резервного', currency:'в BYN',
+        prefix:'Переведи', amountMinor:9350, accountId:'reserve'},
+      {payee:'контрагенту '+ctx.payee.name, amount:'120', account:'с основного', currency:'в белорусских рублях',
+        prefix:'Нужно оплатить', amountMinor:12000, accountId:'main'},
+    ]
+    const slots = variants[index % variants.length]
     const seen = new Set()
     let prepared = false
     for (const [i, part] of parts.entries()) {
       const text = part.map(field=>slots[field]).join(' ')
-      const reply = await ctx.say((i === 0 ? 'Подготовь перевод ' : '') + text)
+      const reply = await ctx.say((i === 0 ? slots.prefix+' ' : '') + text)
       for (const field of part) seen.add(field)
       const ready = required.every(field => seen.has(field))
-      await ctx.check(reply, ready && !prepared ? 7500 : undefined, 'main', prepared)
+      const mask = fields.reduce((bits,field,i) => seen.has(field) ? bits | (1 << i) : bits, 0)
+      await ctx.check(reply, ready && !prepared ? slots.amountMinor : undefined, {accountId:slots.accountId, knownPayee:seen.has('payee'), allowExisting:prepared, mask})
       if (ready) prepared = true
     }
   }}
 }
 
-const cases = [...inferred.map(parts=>partitionCase('inferred', parts)), ...explicit.map(parts=>partitionCase('explicit', parts))]
+const cases = [...inferred.map((parts,i)=>partitionCase('inferred',parts,i)), ...explicit.map((parts,i)=>partitionCase('explicit',parts,i))]
 cases.push({group:'extras',name:'extras/recipient-click',async run(ctx) {
   const incomplete = await ctx.say('Подготовь перевод 75 BYN с основного счёта')
   await ctx.check(incomplete)
@@ -146,19 +182,74 @@ cases.push({group:'extras',name:'extras/recipient-click',async run(ctx) {
     selection:{id:ctx.payee.id,listId:incomplete.payeeDirectory.listId}})
   await ctx.check(reply,7500)
 }}, {group:'extras',name:'extras/correction-and-chat-isolation',async run(ctx) {
-  await ctx.check(await ctx.say('Переведи 117 BYN получателю '+ctx.payee.name))
-  await ctx.check(await ctx.say('Нет, пусть будет 93 BYN'))
-  await ctx.check(await ctx.say('основной',{chatId:await ctx.newChat()}))
-  await ctx.check(await ctx.say('с резервного счёта'),9300,'reserve')
+  await ctx.check(await ctx.say('Переведи 117 BYN получателю '+ctx.payee.name),undefined,{knownPayee:true})
+  await ctx.check(await ctx.say('Нет, пусть будет 93 BYN'),undefined,{knownPayee:true})
+  await ctx.check(await ctx.say('основной',{chatId:await ctx.newChat()}), undefined, {normal:false})
+  await ctx.check(await ctx.say('с резервного счёта'),9300,{accountId:'reserve'})
 }}, {group:'extras',name:'extras/typed-directory-name-and-amount',recipient:'Бумага «Крапинка»',async run(ctx) {
   await ctx.check(await ctx.say('Подготовь перевод с основного счёта'))
   await ctx.check(await ctx.say('получателю '+ctx.payee.name+' 75'),7500)
 }}, {group:'extras',name:'extras/currency-account-mismatch',async run(ctx) {
-  await ctx.check(await ctx.say('Переведи 5 USD с основного счёта получателю '+ctx.payee.name))
-  await ctx.check(await ctx.say('тогда с валютного счёта'),500,'usd')
+  await ctx.check(await ctx.say('Переведи 5 USD с основного счёта получателю '+ctx.payee.name),undefined,{knownPayee:true})
+  await ctx.check(await ctx.say('тогда с валютного счёта'),500,{accountId:'usd'})
 }}, {group:'extras',name:'extras/ambiguous-amount',async run(ctx) {
-  await ctx.check(await ctx.say('Переведи 75 BYN или 93 BYN с основного счёта получателю '+ctx.payee.name))
+  await ctx.check(await ctx.say('Переведи 75 BYN или 93 BYN с основного счёта получателю '+ctx.payee.name),undefined,{knownPayee:true})
   await ctx.check(await ctx.say('93 BYN'),9300)
+}})
+
+cases.push({group:'extras',name:'extras/empty-then-selected-then-reserve',async run(ctx) {
+  const first = await ctx.say('Переведи денег')
+  await ctx.check(first, undefined, {mask:0})
+  assert.ok(first.payeeDirectory?.payees.some(p => p.id === ctx.payee.id), 'Missing recipient picker for empty transfer')
+  assert.match(first.message, /сумм|сколько/iu, 'Missing question about the amount')
+  const chosen = await ctx.say('Выбираю получателя: '+ctx.payee.name+' ('+ctx.payee.id+')', {
+    selection:{id:ctx.payee.id, listId:first.payeeDirectory.listId}})
+  await ctx.check(chosen, undefined, {knownPayee:true})
+  await ctx.check(await ctx.say('121 BYN с резервного счёта'),12100,{accountId:'reserve'})
+}}, {group:'extras',name:'extras/typed-name-and-account-after-amount',async run(ctx) {
+  await ctx.check(await ctx.say('Переведи 500 рублей'))
+  await ctx.check(await ctx.say(ctx.payee.name+', с основного'),50000)
+}}, {group:'extras',name:'extras/amount-with-kopecks-then-exact-name',async run(ctx) {
+  await ctx.check(await ctx.say('Нужно оплатить 1 257 рублей 35 копеек с основного счёта'))
+  await ctx.check(await ctx.say(ctx.payee.name),125735)
+}}, {group:'extras',name:'extras/account-query',async run(ctx) {
+  const reply = await ctx.say('Сколько денег на резервном счёте?')
+  await ctx.check(reply)
+  assert.ok(reply.actionLog?.includes('accounts_read'), 'Missing bank account read')
+  assert.ok(!reply.payeeDirectory, 'Recipient picker on account lookup')
+}}, {group:'extras',name:'extras/operation-search',async run(ctx) {
+  const reply = await ctx.say('Покажи историю операций по основному счёту за вчера')
+  await ctx.check(reply)
+  assert.ok(reply.actionLog?.some(code => ['transactions_read','transactions_empty'].includes(code)), 'Missing transaction search')
+  assert.ok(!reply.payeeDirectory, 'Recipient picker on history lookup')
+}})
+
+cases.push({group:'extras',name:'extras/insufficient-funds',async run(ctx) {
+  const account = ctx.accounts.find(row => row.id === 'main')
+  const amount = Math.ceil(account.balanceMinor / 100) + 1
+  const reply = await ctx.say('Переведи '+amount+' BYN с основного счёта получателю '+ctx.payee.name)
+  await ctx.check(reply, undefined, {knownPayee:true})
+  assert.ok(reply.actionLog?.includes('terms_insufficient'), 'Missing bank funds check')
+  assert.match(reply.message, /недоста|не хват|нехват|превыша/iu, 'Shortfall not explained to user')
+}}, {group:'extras',name:'extras/cancel-incomplete',async run(ctx) {
+  await ctx.check(await ctx.say('Переведи 101 BYN получателю '+ctx.payee.name), undefined, {knownPayee:true})
+  await ctx.check(await ctx.say('Передумал, отмени подготовку этого перевода'))
+  await ctx.check(await ctx.say('основной'))
+}}, {group:'extras',name:'extras/status-after-draft',async run(ctx) {
+  const prepared = await ctx.say('Переведи 48 BYN получателю '+ctx.payee.name+' с основного')
+  await ctx.check(prepared,4800)
+  const reply = await ctx.say('Какой статус у этого черновика?')
+  await ctx.check(reply, undefined, {knownPayee:true,allowExisting:true})
+  assert.ok(reply.actionLog?.some(code => ['status_read','pending_drafts_read'].includes(code)), 'Draft status not checked at bank')
+  assert.match(reply.message, /подтверждени|проверке|ожидает|ожидании/iu, 'Expected pending status in the bank reply')
+}}, {group:'extras',name:'extras/negative-amount',async run(ctx) {
+  const reply = await ctx.say('Переведи -40 BYN с основного счёта получателю '+ctx.payee.name)
+  await ctx.check(reply, undefined, {knownPayee:true})
+  assert.match(reply.message, /сумм|положительн|отрицательн/iu, 'Invalid amount not identified')
+}}, {group:'extras',name:'extras/no-transfer-order',async run(ctx) {
+  const reply = await ctx.say('Просто объясни, что означает счёт списания, никакой платёж готовить не нужно')
+  await ctx.check(reply)
+  assert.ok(!reply.payeeDirectory, 'Recipient picker on an informational question')
 }})
 
 const selected = cases.filter(spec=>(group === 'all' || group === spec.group) && (!filter || spec.name === filter))
@@ -186,5 +277,7 @@ async function worker() {
   }
 }
 await Promise.all(Array.from({length:Math.min(concurrency,selected.length)},worker))
-console.log(JSON.stringify({total:selected.length,passed:selected.length-failed,failed}))
+const masks = [...seenMasks].sort((a,b) => a-b)
+console.log(JSON.stringify({total:selected.length,passed:selected.length-failed,failed,masks}))
+if (!failed && group === 'all' && !filter) assert.equal(masks.length, 16, 'Incomplete field coverage')
 if (failed) process.exitCode = 1

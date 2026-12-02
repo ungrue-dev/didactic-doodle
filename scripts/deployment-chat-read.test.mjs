@@ -130,10 +130,8 @@ test('Live assistant handles incomplete payments and an empty statement search',
   }
   function paymentQuestion(reply) {
     assert.ok(reply.actionLog?.includes('terms_incomplete'), 'The bank must verify that the order is incomplete')
-    if (reply.source === 'system') {
-      assert.ok(['payment_clarification','payment_summary_unverified'].includes(reply.code), reply.error)
-      return reply.error
-    }
+    assert.ok(['model','bank'].includes(reply.source), reply.error)
+    assert.equal(reply.error, undefined)
     return reply.message
   }
   await t.test('Asks for recipient and amount when neither was provided', async () => {

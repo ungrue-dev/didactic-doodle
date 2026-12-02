@@ -23,6 +23,9 @@ test('named payment survives an account question and archive expiry, and accepts
    const last=messages.at(-1),reply=content=>Response.json({choices:[{message:{content}}]});
    if(['в BYN','в USD'].includes(messages.findLast(m=>m.role==='user')?.content))
      return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:null}}]});
+   if(last.role==='user' && last.content==='Какие документы у меня есть?'){
+     return Response.json({choices:[{message:{tool_calls:[{id:'docs',type:'function',function:{name:'documents',arguments:'{}'}}]}}]});
+   }
    if(name==='collect')return Response.json({choices:[{message:{tool_calls:[{id:'one',type:'function',function:{name,arguments:'{"mode":"start"}'}}]}}]});
    if(name==='propose'){
      const user=messages.findLast(m=>m.role==='user').content;
@@ -66,6 +69,35 @@ test('named payment survives an account question and archive expiry, and accepts
  assert.equal((await ask(firstAccount,otherPayee.name)).draft,undefined);
  const amount=await ask(firstAccount,'Тогда 43 рубля 15 копеек');
  assert.deepEqual([amount.draft?.payeeId,amount.draft?.accountId,amount.draft?.amountMinor,amount.draft?.currency],[otherPayee.id,'main',4315,'BYN']);
+ const namedLast=await open();
+ const who=await ask(namedLast,'Нужно оплатить 1 257 рублей 35 копеек с основного счёта');
+ assert(who.payeeDirectory);assert.equal(who.draft,undefined);
+ const completed=await ask(namedLast,otherPayee.name);
+ assert.deepEqual([completed.draft?.payeeId,completed.draft?.amountMinor,completed.draft?.accountId],[otherPayee.id,125735,'main']);
+ const byId=await ask(await open(),'Переведи получателю p21 5 руб. с основного счёта');
+ assert.deepEqual([byId.draft?.payeeId,byId.draft?.amountMinor,byId.draft?.accountId],['p21',500,'main']);
+ const unclear=await open();
+ await ask(unclear,'Нужно оплатить 1 257 рублей 35 копеек с основного счёта');
+ assert.equal((await ask(unclear,'Кружок «Оттиск» или Бумага «Крапинка»')).draft,undefined);
+ const replaced=await open();
+ await ask(replaced,'Переведи 40 руб. получателю '+recipient);
+ await ask(replaced,'поправка: получатель — Неизвестная фирма');
+ const missingPayee=await ask(replaced,'основной');
+ assert.equal(missingPayee.draft,undefined);assert(missingPayee.payeeDirectory);
+ const wrongAmount=await open();
+ await ask(wrongAmount,'Переведи 40 руб. получателю '+recipient);
+ await ask(wrongAmount,'нет, лучше -35 BYN');
+ assert.equal((await ask(wrongAmount,'основной')).draft,undefined);
+ const negative=await open();
+ const invalid=await ask(negative,'Переведи -40 BYN с основного счёта получателю '+recipient);
+ assert.equal(invalid.draft,undefined);
+ const repaired=await ask(negative,'нет, 40 рублей');
+ assert.deepEqual([repaired.draft?.payeeId,repaired.draft?.amountMinor,repaired.draft?.accountId],['p1',4000,'main']);
+ const namedFirst=await open();
+ const named=await ask(namedFirst,'Нужно оплатить контрагенту '+recipient);
+ assert.equal(named.payeeDirectory,undefined);assert.equal(named.draft,undefined);
+ const withSource=await ask(namedFirst,'600 руб. с основного счёта');
+ assert.deepEqual([withSource.draft?.payeeId,withSource.draft?.amountMinor],['p1',60000]);
  const direct=await ask(await open(),'Переведи 48 руб. типографии «Демо-473» с основного счёта');
  assert.deepEqual([direct.draft?.payeeId,direct.draft?.amountMinor,direct.draft?.accountId],['p1',4800,'main']);
  const grouped=await open();
@@ -97,12 +129,18 @@ test('named payment survives an account question and archive expiry, and accepts
    const corrected=await ask(mismatch,'тогда с валютного счёта');
    assert.deepEqual([corrected.draft?.payeeId,corrected.draft?.amountMinor,corrected.draft?.accountId,corrected.draft?.currency],['p1',500,'usd','USD']);
  }
- const interrupted=await open();
- await ask(interrupted,'Переведи 8 BYN получателю '+recipient);
- now+=125000;
- assert.equal((await ask(interrupted,'Какие документы у меня есть?')).draft,undefined);
- assert.equal((await ask(interrupted,'основной')).draft,undefined);
- assert.equal(proposalCalls.length,9);
+ for(const elapsed of [0,125000]){
+   const interrupted=await open();
+   await ask(interrupted,'Переведи 8 BYN получателю '+recipient);
+   now+=elapsed;
+   const otherRequest=await ask(interrupted,'Какие документы у меня есть?');
+   assert.ok(otherRequest.actionLog.includes('documents_read'));
+   assert.equal(otherRequest.draft,undefined);
+   const answer=await ask(interrupted,'основной');
+   assert.equal(answer.draft,undefined,'An account name after a document request cannot complete an abandoned transfer');
+   assert.ok(!answer.actionLog?.includes('draft_created'));
+ }
+ assert.equal(proposalCalls.length,13);
  assert.deepEqual((await post({action:'getOverview'})).accounts,overview.accounts);
 });
 test('only an uninterrupted payment or the same previously rejected field can resume an archived collection',async()=>{
@@ -167,7 +205,7 @@ test('separate HTTP services, scoped sessions, human approvals and replay',async
    assert.deepEqual(body.provider,{sort:'latency',require_parameters:true,allow_fallbacks:true,max_price:{prompt:0.15,completion:0.40}});
    assert.equal(Object.hasOwn(body,'max_tokens'),false);
    if(body.tool_choice==='none')assert.equal(Object.hasOwn(body,'tools'),false);
-   else if(['prepareBalanceFloor','preparePromiseReview','reviewDestination','registerPromise'].includes(body.tool_choice?.function?.name))
+   else if(['propose','collect','prepareBalanceFloor','preparePromiseReview','reviewDestination','registerPromise'].includes(body.tool_choice?.function?.name))
      assert.deepEqual(body.tools.map(t=>t.function.name),[body.tool_choice.function.name]);
    else assert.deepEqual(body.tools.map(x=>x.function.name).sort(),[
      'transactionReference','collect','accounts','transactions','payees','status','propose','promises','incomeForecast','registerPromise','proposeBatch',
@@ -1609,9 +1647,12 @@ test('the last verified transfer field creates exactly one pending bank draft ev
   }
   async function activity(view){return (await (await fetch(demo.url+'/api/activity?view='+view,{headers:{Cookie:cookie()}})).json())[view]}
   const before=await post({action:'getOverview'}),ledger=await activity('transactions');
-  for(const [steps,expected] of [
+  for(const [steps,expected,expectedPayee='Кружок «Оттиск»'] of [
     [['7к','нет, пусть будет 7500 BYN','с основного','select'],750000],
     [['select','с основного','7500 BYN'],750000],
+    [['select','переведи 38 руб. с основного счёта'],3800],
+    [['select','сумма: 12,75 руб.','счёт списания — Основной'],1275],
+    [['select','поправка: получатель — Бумага «Крапинка»','с основного','22 BYN'],2200,'Бумага «Крапинка»'],
     [['с основного','select','999999 BYN'],null],
   ]){
     const chatId=(await post({action:'newChat'})).chat.id;
@@ -1630,7 +1671,7 @@ test('the last verified transfer field creates exactly one pending bank draft ev
     assert.equal(result.draft?.amountMinor??null,expected);
     assert(!result.message?.includes('уже появился'));
     if(expected){
-      assert.deepEqual([result.draft.payeeId,result.draft.accountId,result.draft.currency,result.draft.status],['p21','main','BYN','pending']);
+      assert.deepEqual([result.draft.payeeId,result.draft.accountId,result.draft.currency,result.draft.status],[directory.payees.find(p=>p.name===expectedPayee).id,'main','BYN','pending']);
       assert(result.actionLog.includes('awaiting_confirmation'));
       if(steps.at(-1)==='select'){
         const recovered=await post(click);
@@ -1641,7 +1682,7 @@ test('the last verified transfer field creates exactly one pending bank draft ev
     }else assert(result.actionLog.includes('terms_insufficient'));
     assert.equal((await activity('pending')).length,previous+(expected?1:0));
   }
-  assert.equal(required.length,3);assert.deepEqual(settled,['pending_human_review','pending_human_review','insufficient_funds']);
+  assert.equal(required.length,6);assert.deepEqual(settled,[...Array(5).fill('pending_human_review'),'insufficient_funds']);
   assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
   assert.deepEqual(await activity('transactions'),ledger);
 });
@@ -1736,7 +1777,7 @@ test('opening the directory preserves a fully specified amount and source until 
       const terms=system.find(m=>m?.verifiedTerms?.payeeId)?.verifiedTerms;
       seen.push(terms);message={tool_calls:[request('propose',terms)]};
     }else if(fresh){assert.deepEqual(fresh.missingFields,['получатель']);message={content:prompt.includes('75 BYN')?'Черновик готов.':'Выберите получателя из списка.'}}
-    else message={content:prompt.startsWith('Выбираю')?'Черновик доступен для проверки.':'Выберите получателя из списка.'};
+    else message={content:prompt.startsWith('Выбираю')?'Черновик платежа не создан. Для продолжения требуется справочник, выберите получателя.':'Выберите получателя из списка.'};
     return Response.json({choices:[{message:{role:'assistant',...message}}]});
   };
   const redis=fixtureRedis();
@@ -1760,11 +1801,15 @@ test('opening the directory preserves a fully specified amount and source until 
   assert.deepEqual(seen,[{payeeId:p.id,accountId:'main',currency:'BYN',amountMinor:750000}]);
   assert.deepEqual([result.draft.payeeId,result.draft.currency,result.draft.accountId,result.draft.amountMinor,result.draft.status],[p.id,'BYN','main',750000,'pending']);
   assert.deepEqual((await activity('pending')).map(p=>p.id),[result.draft.id]);
+  assert.equal(result.source,'bank');assert.match(result.message,/черновик.+готов/iu);
+  assert.doesNotMatch(result.message,/не создан|выберите получателя/iu);
+  const resultHistory=(await post({action:'getChat',chatId})).messages;
+  assert.equal(resultHistory.at(-1).role,'assistant');assert.equal(resultHistory.at(-1).text,result.message);
   const another=(await post({action:'newChat'})).chat.id;
   const askAgain=(message,extra={})=>post({action:'chat',chatId:another,requestId:randomUUID(),message,...extra});
   const fallback=await askAgain('Подготовь перевод 75 BYN с основного счёта');
-  assert.equal(fallback.code,'payment_summary_unverified');
-  assert.equal(fallback.source,'system');assert.match(fallback.error,/укажите получателя/iu);
+  assert.equal(fallback.source,'bank');assert.equal(fallback.error,undefined);
+  assert.match(fallback.message,/укажите получателя/iu);
   assert.ok(fallback.actionLog.includes('terms_incomplete'));
   assert.equal(fallback.draft,undefined);
   const offered=fallback.payeeDirectory;
@@ -1772,6 +1817,7 @@ test('opening the directory preserves a fully specified amount and source until 
   const refresh={action:'refreshPayeeDirectory',chatId:another,questionId:offered.questionId};
   const archived=await post({action:'openArchive',chatId:another,includeIndex:false});
   assert.equal(archived.messages.at(-1).payeeQuestionId,offered.questionId);
+  assert.equal(archived.messages.at(-1).role,'assistant');assert.equal(archived.messages.at(-1).text,fallback.message);
   assert(!JSON.stringify(archived).includes(offered.listId));
   async function denied(body,cookie=headers().Cookie){
     const result=await fetch(demo.url+'/api/chat',{method:'POST',headers:{Origin:demo.url,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(body)});
