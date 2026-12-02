@@ -1418,7 +1418,7 @@ export function makeHandler(config=process.env, request=fetch){
    const availableTools=(repeating && requestedTool===repeatStep || readyToPropose && requestedTool==='propose')?
      [boundPaymentTool(tools.find(t=>t.function.name===requestedTool),selected,active)]:
      (collecting && requestedTool==='collect' || numberedPlan && requestedTool==='proposeBatch')?tools.filter(t=>t.function.name===requestedTool):
-     specificStatement && requestedTool==='transactions'?[recordReadTool(tools.find(t=>t.function.name===requestedTool),{args:{}})]:
+     specificStatement && requestedTool==='transactions'?[withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),{})]:
      recordRequest && requestedTool===recordRequest.name?[withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),recordRequest.args)]:
      protectedModel && requestedTool==='registerPromise' && collection?.complete?
        [withVerifiedToolFields(tools.find(t=>t.function.name===requestedTool),collection.terms)]:
