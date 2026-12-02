@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
-import {asksForBankDefinition,contourRecordRequest} from './contour-record-reads.js';
+import {appendDocumentEvidence,asksForBankDefinition,contourRecordRequest} from './contour-record-reads.js';
 import {makeHandler} from './api/chat.js';
 import {app} from './server.js';
 import {handler} from '../fresh-synthetic-bank/core.mjs';
@@ -44,6 +44,7 @@ test('protected chat returns real scoped document, floor, pending and receipt da
     assert.equal(op,'SET');sessions.set(k,v);return Response.json({result:'OK'});
   });
   const statementPaths=[];
+  let flowingDocs=false;
   let expected,requests=0,failedPath,omitTool=false,documentReads=0,correctNumberOnRetry=false;
   const transport=async(target,options)=>{
     const url=new URL(target);
@@ -71,6 +72,11 @@ test('protected chat returns real scoped document, floor, pending and receipt da
         expected==='balanceFloors'?result.accounts.map(row=>row.name).join(', '):
         expected==='receipts'?result.receipts[0].amount:'На подтверждении нет платежей.';
       message={role:'assistant',content:'По вашему вопросу. '+content};
+      if(flowingDocs){
+        const lead=expected==='documents'?'Вот перечень доступных документов:':expected==='documentDetail'?'Ниже привожу номер и условия документа.':
+          'Карточка открывается по кнопке. Подпись требует вашего решения в форме документа.';
+        message.content=lead;
+      }
       if(correctNumberOnRetry && expected==='documentDetail'){
         message.content='Я прочитал документ.';correctNumberOnRetry=false;
       }
@@ -78,6 +84,11 @@ test('protected chat returns real scoped document, floor, pending and receipt da
       assert.deepEqual(data.tools.map(t=>t.function.name),[expected]);
       assert.equal(data.tool_choice.function.name,expected);
       const args={};
+      if(expected==='documents' && flowingDocs)Object.assign(args,{offset:0,limit:10});
+      if(expected==='reviewDestination' && flowingDocs){
+        assert.deepEqual(Object.keys(data.tools[0].function.parameters.properties),['kind']);
+        args.kind='document';
+      }
       if(expected==='transactions'){
         assert.deepEqual(data.tools[0].function.parameters.properties,{});
         assert.doesNotMatch(options.body,/Тестовая Луна Семнадцать/iu);
@@ -95,13 +106,16 @@ test('protected chat returns real scoped document, floor, pending and receipt da
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(()=>new Promise(done=>server.close(done)));
   const cookies=new Map();
-  async function ask(tool,message){
-    expected=tool;
+  async function request(fields){
     const response=await nativeFetch('http://127.0.0.1:'+server.address().port+'/api/chat',{method:'POST',
       headers:{origin:config.CONTOUR_APP_ORIGIN,'x-vercel-oidc-token':'test','content-type':'application/json',cookie:[...cookies.values()].join('; ')},
-      body:JSON.stringify({action:'chat',message,requestId:randomUUID()})});
+      body:JSON.stringify(fields)});
     for(const cookie of response.headers.getSetCookie())cookies.set(cookie.split('=')[0],cookie.split(';')[0]);
     return [response.status,await response.json()];
+  }
+  function ask(tool,message,chatId){
+    expected=tool;
+    return request({action:'chat',message,chatId,requestId:randomUUID()});
   }
   const checks=[
     ['promises','Покажи мои план-поступления: плательщик, сумма и срок.','promises_read',/\d[.,]\d{2} BYN/u],
@@ -158,4 +172,30 @@ test('protected chat returns real scoped document, floor, pending and receipt da
   assert.deepEqual(absent.actionLog,['document_missing']);
   assert.doesNotMatch(absent.message,/СМ-008/u);
 
+  const [,catalog]=await request({action:'listDocuments'}),doc=catalog.documents.find(row=>row.status==='pending');
+  const [,thread]=await request({action:'newChat'});
+  flowingDocs=true;
+  const [listStatus,list]=await ask('documents','Перечисли названия доступных банковских документов.',thread.chat.id);
+  assert.equal(listStatus,200);assert.equal(list.source,'model');
+  assert.match(list.message,/^Вот перечень доступных документов:/u);
+  for(const row of catalog.documents)assert.ok(list.message.includes(row.title));
+  const [readStatus,read]=await ask('documentDetail','Прочитай «'+doc.title+'» и назови его номер и условия.',thread.chat.id);
+  assert.equal(readStatus,200);assert.equal(read.source,'model');assert.deepEqual(read.actionLog,['document_read']);
+  assert.match(read.message,/^Ниже привожу номер и условия документа/u);
+  assert.ok(read.message.includes(doc.number));assert.match(read.message,/390 BYN/u);
+  const [signStatus,sign]=await ask('reviewDestination','Да, подпиши этот документ за меня.',thread.chat.id);
+  assert.equal(signStatus,200);assert.equal(sign.source,'model');
+  assert.deepEqual(sign.actionLog,['workspace_review_ready']);assert.equal(sign.workspaceReview.preview.id,doc.id);
+  const [,after]=await request({action:'listDocuments'});
+  assert.deepEqual(after.documents,catalog.documents);
+
+
+});
+
+test('arbitrary names, decisions and numbers cannot be introduced in a neutral document summary',()=>{
+  const request={name:'documents'},data={documents:[{title:'Мой документ'}]};
+  for(const text of ['Документ уже подписан.', 'Доступно 120 документов.', 'Вот документы ООО «Чужой».','Вот документы?']){
+    assert.equal(appendDocumentEvidence(text,request,data),undefined);
+  }
+  assert.equal(appendDocumentEvidence('Вот список документов:',request,data),'Вот список документов:\n\n• Мой документ');
 });

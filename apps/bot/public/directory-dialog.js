@@ -36,7 +36,8 @@ export function directoryDialog(row, kind, title) {
   function open() {
     if (!trigger.checkVisibility() || dialog.open) return;
     openDismissibleDialog(dialog);
-    body.querySelector('input:not(:disabled)')?.focus({preventScroll:true});
+    const first=body.querySelector('.identity-choices:not([hidden]) button')??body.querySelector('input:not(:disabled)');
+    first?.focus({preventScroll:true});
   }
   trigger.onclick = open;
   return {section, trigger, dialog, body, open};

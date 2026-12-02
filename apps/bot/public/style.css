@@ -558,6 +558,9 @@ dialog.counterparty-dialog {
 .counterparty-dialog .directory-heading h2 {margin:0; font-size:1.15rem; line-height:1.3}
 .counterparty-dialog .directory-heading button {width:auto; border:0; color:#176647}
 .counterparty-dialog .directory-content {padding:1rem}
+.counterparty-dialog .identity-choices {border:0;padding:0;margin:0;min-inline-size:0}
+.counterparty-dialog .identity-choices legend {font-weight:600;margin-bottom:.5rem}
+.counterparty-dialog .identity-choices button {width:100%;margin:.2rem 0;text-align:start;white-space:normal;overflow-wrap:anywhere}
 .counterparty-dialog .directory-content ul {margin-top:.75rem}
 .counterparty-dialog .directory-content li button {border-color:#dbe5e0}
 .counterparty-dialog .directory-content label {font-weight:600; margin-bottom:.65rem}

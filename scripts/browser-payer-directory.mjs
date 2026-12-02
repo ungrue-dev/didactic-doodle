@@ -214,6 +214,35 @@ export async function checkCounterpartyChat({evaluate,waitFor,view,press,api,com
     assert.deepEqual(await records(),before);
   }
   try{
+    const longName='ООО «Макет „Оченьдлинноеназваниетипографиибезпробеловдляэкранамобильного“»',unp='УНП 990653275';
+    const options=picker+' .identity-choices:not([hidden]) button';
+    for(const [index,expected] of [longName,unp].entries()){
+      await fresh();await send('Создай нового контрагента '+longName+', '+unp);
+      await waitFor(element(options)+' && '+ready);
+      assert.deepEqual(await evaluate('Array.from(document.querySelectorAll('+JSON.stringify(options)+'),b=>b.textContent)'),[longName,unp]);
+      assert.equal(await evaluate(element(options)+'.scrollWidth<='+element(options)+'.clientWidth+1'),true);
+      assert.equal(await evaluate(element(picker)+'.scrollWidth<='+element(picker)+'.clientWidth+1'),true);
+      assert.equal(await evaluate('Boolean('+nameInput+')'),false);
+      const previous=(await writes()).length;
+      if(index){
+        await evaluate(element(options)+'.focus()');
+        for(const [key,code] of [['Tab',9],['Enter',13]]){
+          for(const type of ['keyDown','keyUp'])await command('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:code,
+            text:type==='keyDown' && key==='Enter'?'\r':''});
+        }
+      }else await press(element(options));
+      await waitFor(nameInput);
+      assert.equal(await evaluate(nameInput+'.value'),expected);
+      assert.equal((await writes()).length,previous);
+      await save('Сохранить контрагента');
+      await waitFor(`[...document.querySelectorAll('#log [role=status]')].some(s=>s.textContent.includes(${JSON.stringify(expected)}))`);
+      const sent=await writes();
+      assert.equal(sent.length,previous+1);
+      assert.deepEqual(Object.keys(sent.at(-1)).sort(),['action','confirmed','name','requestId']);
+      assert.equal(sent.at(-1).name,expected);
+    }
+    assert.deepEqual(await records(),before);
+    await evaluate('window.counterpartyCalls.length=0');
     await standalone('Создай контрагента '+standaloneName,standaloneName,standaloneName);
     await standalone('Добавь контрагента',typedName,'');
     await fresh();await openEditor('Добавь контрагента '+declinedName,declinedName);
@@ -244,5 +273,6 @@ export async function checkCounterpartyChat({evaluate,waitFor,view,press,api,com
     const active=(await chats()).at(-1);assert.equal(active.message,'Плательщик: '+activeName);assert.ok(active.payerQuestionId);
     assert.deepEqual((await writes()).map(c=>c.name),[standaloneName,typedName,activeName]);
     assert.deepEqual(await records(),before);assert.deepEqual(await accounts(),balances);
+
   }finally{await evaluate('window.fetch=window.counterpartyFetch;delete window.counterpartyFetch;delete window.counterpartyCalls;true')}
 }

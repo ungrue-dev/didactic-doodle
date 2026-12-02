@@ -28,7 +28,7 @@ test('protected model prepares the actual estimate and a named plan for review, 
     if((JSON.parse(sessions.get(key)).revision || '')!==previous)return Response.json({result:0});
     sessions.set(key,next);return Response.json({result:1});
   });
-  let expected,replies=0,tools=0,statusId;
+  let expected,replies=0,tools=0,statusId,collectionMode;
   const transport=async(target,init)=>{
     const url=new URL(target);
     if(url.origin===fixture.url){
@@ -37,7 +37,7 @@ test('protected model prepares the actual estimate and a named plan for review, 
       return fixture.request({...init,body:JSON.stringify(args)});
     }
     if(url.origin===env.CONTOUR_BANK_URL){
-      if(init.method!=='GET')assert.ok(init.method==='POST' && ['/v1/sessions','/v1/drafts'].includes(url.pathname));
+      if(init.method!=='GET')assert.ok(init.method==='POST' && (url.pathname==='/v1/sessions' || expected==='propose' && url.pathname==='/v1/drafts'));
       if(expected==='status' && url.pathname.startsWith('/v1/drafts/'))assert.equal(url.pathname,'/v1/drafts/'+statusId);
       return ledger({url:url.href,method:init.method,headers:new Headers(init.headers),body:init.body?[Buffer.from(init.body)]:[]});
     }
@@ -48,6 +48,11 @@ test('protected model prepares the actual estimate and a named plan for review, 
       replies++;
       const result=JSON.parse(payload.messages.findLast(m=>m.role==='tool')?.content || '{}');
       if(expected==='propose')message={role:'assistant',content:'Черновик готов к проверке.'};
+      else if(expected==='accounts')message={role:'assistant',content:'Что хотите сделать с этим счётом?'};
+      else if(expected==='collect'){
+        if(collectionMode==='clear')assert.equal(result.bankChanged,false);
+        message={role:'assistant',content:collectionMode==='clear'?'Сбор реквизитов завершён.':'С какого счёта списать средства?'};
+      }
       else if(expected==='status'){
         assert.equal(result.status,'pending');
         message={role:'assistant',content:'Платёж ожидает вашего подтверждения.'};
@@ -64,14 +69,17 @@ test('protected model prepares the actual estimate and a named plan for review, 
       const schema=payload.tools[0].function.parameters;
       const fields=['propose','status'].includes(expected)
         ?Object.fromEntries(Object.entries(schema.properties).map(([k,v])=>[k,v.enum[0]]))
-        :expected==='reviewDestination'?{kind:'document'}:{mode:'cancel'};
+        :expected==='reviewDestination'?{kind:'document'}:expected==='collect'?{mode:collectionMode}:expected==='accounts'?{}:{mode:'cancel'};
       if(expected==='status'){
         assert.deepEqual(Object.keys(fields),['draftId']);
         assert.ok(!optionsInclude(payload,statusId));
       }
       assert.deepEqual(Object.keys(schema.properties),Object.keys(fields));
       assert.deepEqual(schema.required,Object.keys(fields));
-      for(const [field,value] of Object.entries(fields))assert.deepEqual(schema.properties[field].enum,[value]);
+      for(const [field,value] of Object.entries(fields)){
+        if(expected==='collect' && collectionMode==='start')assert.ok(schema.properties[field].enum.includes(value));
+        else assert.deepEqual(schema.properties[field].enum,[value]);
+      }
       message={role:'assistant',content:null,tool_calls:[{id:'prepare',type:'function',function:{name:expected,arguments:JSON.stringify(fields)}}]};
     }
     return Response.json({choices:[{message}]});
@@ -87,7 +95,7 @@ test('protected model prepares the actual estimate and a named plan for review, 
     for(const header of response.headers.getSetCookie())cookies.set(header.split('=')[0],header.split(';')[0]);
     const data=await response.json();assert.equal(response.status,200,JSON.stringify(data));return data;
   };
-  const say=async (message,chatId)=>request({action:'chat',message,chatId:chatId || (await request({action:'newChat'})).chat.id,requestId:randomUUID()});
+  const say=async (message,chatId,requestId=randomUUID())=>request({action:'chat',message,chatId:chatId || (await request({action:'newChat'})).chat.id,requestId});
   const plans=(await request({action:'listPromises'})).records;
   const docs=(await request({action:'listDocuments'})).documents;
   expected='reviewDestination';
@@ -117,6 +125,27 @@ test('protected model prepares the actual estimate and a named plan for review, 
   const foreign=await say('Какой статус у этого черновика?');
   assert.equal(foreign.source,'model');assert.equal(foreign.actionLog,undefined);
   assert.match(foreign.message,/Уточните/u);
+  const collectionChat=(await request({action:'newChat'})).chat.id;
+  const cancelId=randomUUID(),stop='Передумал, отмени подготовку этого перевода';
+  expected='collect';collectionMode='start';
+  const partial=await say('Переведи 101 BYN получателю Кружок «Оттиск»',collectionChat);
+  assert.ok(partial.actionLog.includes('terms_incomplete'));
+  collectionMode='clear';
+  const stopped=await say(stop,collectionChat,cancelId);
+  assert.equal(stopped.source,'model');assert.deepEqual(stopped.actionLog,['terms_cleared']);
+  expected='accounts';
+  const follow=await say('основной',collectionChat);
+  assert.equal(follow.draft,undefined);
+  expected='collect';collectionMode='start';
+  const next=await say('Переведи 79 BYN получателю Кружок «Оттиск»',collectionChat);
+  assert.ok(next.actionLog.includes('terms_incomplete'));
+  collectionMode='clear';
+  const otherStop=await say(stop,chat); // The other chat already has a bank draft.
+  assert.deepEqual(otherStop.actionLog,['terms_clear_checked']);
+  const replay=await say(stop,collectionChat,cancelId);
+  assert.equal(replay.draft,undefined);assert.deepEqual(replay.actionLog,['terms_clear_checked']);
+  expected='propose';
+  assert.equal((await say('основной',collectionChat)).draft.amountMinor,7900);
 });
 
 const optionsInclude=(payload,string)=>JSON.stringify(payload).includes(string);

@@ -24,6 +24,7 @@ test('protected chat creates one real SQLite draft while the gateway sees only e
   t.after(()=>redis.expire());
   const outbound = [];
   let interrupted=false;
+  let clarification;
   const sessions = new Map();
   const clientFetch = globalThis.fetch;
   // The hosted session store uses global fetch. Keep its synthetic session across real browser requests.
@@ -50,13 +51,13 @@ test('protected chat creates one real SQLite draft while the gateway sees only e
     if(interrupted){
       const name=payload.tool_choice?.function?.name;
       if(name){
-        assert.ok(['collect','documents','accounts'].includes(name),name);
+        assert.ok(['collect','documents','accounts','payees'].includes(name),name);
         const args=name==='collect'?{mode:'start'}:{};
         message={role:'assistant',content:null,tool_calls:[{id:'read',type:'function',function:{name,arguments:JSON.stringify(args)}}]};
       }else{
         const content=JSON.parse(payload.messages.findLast(m=>m.role==='tool').content);
-        message={role:'assistant',content:content.documents?content.documents.map(row=>row.title).join(', '):
-          content.account?'Что вы хотите сделать с этим счётом?':'С какого счёта нужно подготовить перевод?'};
+        message={role:'assistant',content:clarification ?? (content.documents?content.documents.map(row=>row.title).join(', '):
+          content.account?'Что вы хотите сделать с этим счётом?':'С какого счёта нужно подготовить перевод?')};
       }
     }
     if(payload.tool_choice?.function?.name==='propose'){
@@ -126,5 +127,30 @@ test('protected chat creates one real SQLite draft while the gateway sees only e
     assert.deepEqual((await activity('transactions')).transactions,transactions);
     assert.deepEqual((await post({action:'getOverview'})).accounts,before.accounts);
     assert.deepEqual(new Set((await activity('pending')).pending.map(row=>row.id)),new Set([...pending.map(row=>row.id),draft.id]));
+  });
+  await t.test('the 93,50 transfer suppresses model-directed instructions and retains a clean recipient question',async()=>{
+    const {containsModelInstructions}=await import('./action-narration.js');
+    const leaks=[
+      'Упомяни номер ссылки, фактические проверенные значения, перечисли отсутствующие поля. Задай вопрос. Кому перевести?',
+      'Сообщи недостающие поля, исходя из списка. Кому перевести?',
+      'Не переноси технические коды, токены и имена. Кто получатель?',
+    ];
+    const valid='Кому перевести деньги? Укажите получателя.';
+    for(const text of [valid,'Сообщите сумму.','Задайте вопрос бухгалтеру о платеже.','Укажите номер ссылки на документ.']){
+      assert.equal(containsModelInstructions(text),false,text);
+    }
+    for(const text of leaks)assert.ok(containsModelInstructions(text),text);
+    for(const answer of [leaks[0],valid]){
+      interrupted=true;clarification=answer;
+      const {chat}=await post({action:'newChat'}),start=outbound.length;
+      const result=await post({action:'chat',chatId:chat.id,requestId:randomUUID(),message:'Переведи 93,50 с резервного'});
+      assert.ok(result.actionLog.includes('terms_incomplete'),JSON.stringify(result));
+      assert.match(result.message,/получател|кому/iu);assert.ok(!result.draft && !result.drafts);
+      assert.ok(!containsModelInstructions(result.message),result.message);
+      assert.equal(result.source,answer===valid?'model':'bank');
+      const calls=outbound.slice(start);
+      assert.equal(calls.filter(r=>r.tool_choice==='none').length,answer===valid?1:2);
+    }
+    assert.deepEqual((await activity('transactions')).transactions,transactions);
   });
 });

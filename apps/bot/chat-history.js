@@ -154,7 +154,7 @@ export function chatHistory(env,request,sid,timing){
      const lastReview=lastTurn?.actionLog?.includes('awaiting_confirmation')?'payment':
        lastTurn?.actionLog?.includes('promise_preview')?'promise':
        availableReviewKind(pointer?.preview?.kind)?'workspace:'+pointer.preview.kind:activeReminder;
-     return {remaining:100-turns.length,replay,lastDraftProof:previousDraftProof(priorTurns),replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,transferInterrupted,lastPaymentQuestion,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
+     return {remaining:100-turns.length,replay,retryOrEarlierTurn:current>=0 && (!completed.pending || current<turns.length-1),lastDraftProof:previousDraftProof(priorTurns),replayPromise:Boolean(completed && !completed.pending && completed.actionLog?.includes('promise_preview')),messages,promiseInputs,promiseBinding,paymentTrail,awaitingTransfer,transferInterrupted,lastPaymentQuestion,lastReview,lastReviewGuide:lastReview?.startsWith('workspace:')?(lastTurn?.reviewGuide || pointer?.preview):undefined,transferContext:last?.transferContext,reference:turns.findLast(t=>Object.hasOwn(t,'reference'))?.reference};
    },
    async payeeQuestion(id,questionId,binding){
      const raw=await command(['HGET',key,id],4*1024*1024);

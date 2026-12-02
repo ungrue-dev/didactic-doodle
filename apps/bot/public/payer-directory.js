@@ -105,8 +105,24 @@ export function payerPicker({currentChat,busy,send,writeName,post}){
     }
     const selectName=name=>{dialog.close();return send('Плательщик: '+name,chatId,directory.questionId)};
     const choices=append(body,'div');
-    let search,addButton;
-    function create(value,focus=true){
+    let search,addButton,identityPanel;
+    function showForm(focus=true){
+      if(!form?.identityChoices){create(form?.name||'',focus);return}
+      choices.hidden=true;
+      if(!identityPanel){
+        identityPanel=append(body,'fieldset');
+        identityPanel.className='identity-choices';
+        append(identityPanel,'legend','Какой реквизит сохранить?');
+        const {name,unp}=form.identityChoices;
+        for(const value of [name,'УНП '+unp])button(identityPanel,value,()=>{
+          identityPanel.hidden=true;
+          create(value,true,true);
+        });
+      }
+      identityPanel.hidden=false;
+      if(focus)identityPanel.querySelector('button').focus();
+    }
+    function create(value,focus=true,fromChoice=false){
       choices.hidden=true;
       openCounterpartyEditor(body,{value,focus,current,
         saveLabel:standalone?'Сохранить контрагента':'Сохранить и выбрать',
@@ -123,12 +139,15 @@ export function payerPicker({currentChat,busy,send,writeName,post}){
           notice.textContent='Контрагент '+canonical+' сохранён в справочнике.';
           notice.tabIndex=-1;notice.focus({preventScroll:true});
         },
-        onCancel(){choices.hidden=false;(search??addButton).focus()}
+        onCancel(){
+          if(fromChoice){showForm();return}
+          choices.hidden=false;(search??addButton).focus();
+        }
       });
     }
-    if(standalone)addButton=button(choices,'Добавить контрагента',()=>create(form.name||''));
+    if(standalone)addButton=button(choices,'Добавить контрагента',()=>showForm());
     else search=directoryChoices(choices,directory,button,selectName,()=>{dialog.close();writeName()},create);
-    if(formOpen)create(form.name||'',false);
+    if(formOpen)showForm(false);
     if(autoOpen)open();
   }
   return {show,clear,submitted};

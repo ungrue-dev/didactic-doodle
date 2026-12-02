@@ -22,7 +22,7 @@ const structure=words(`
   decision state data found direction status kind mode currency order validation result reason field fields confirmation confirmed
   selectedId selectedAccount selectionRequired offerSelection restored authorizesDraft sufficient signed sent withdrawn changed saved
   accountChoices unassigned reviewed approved requiresIndividualHumanConfirmation completed excluded pending firstButton finalButton nextButton
-  buttonLabel label cardButton effect appliesChange location opensOnUserClick screenOpened requiresSeparateHumanClick
+  cleared alreadyHandled buttonLabel label cardButton effect appliesChange location opensOnUserClick screenOpened requiresSeparateHumanClick
   next operation type tooltip warning warnings funds paymentIssue requestedFields documentForm candidates criteria
   promiseCollection payerCandidates recipientDirectory records incoming columns method zone enabled currencies receivedToday
   ordinalRecipient transactionReference readReference destinations destinationChoice quotes requiredFields ambiguous complete registered showList

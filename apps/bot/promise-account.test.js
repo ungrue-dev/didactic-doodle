@@ -499,6 +499,14 @@ test('chat counterparty requests prepare a human form and only its explicit save
     await ask(other,'не надо');
   }
   assert.deepEqual((await ask(other,'Создай контрагента УНП ab1234567')).counterpartyForm,{mode:'standalone',name:'УНП AB1234567'});
+  const named='ООО «Макет „Тихий принт“»',unp='990653275';
+  const expectedPair={mode:'standalone',name:'',identityChoices:{name:named,unp}};
+  assert.deepEqual((await ask(other,'Добавь контрагента '+named+', УНП '+unp)).counterpartyForm,expectedPair);
+  assert.deepEqual((await ask(other,'по названию')).counterpartyForm,{mode:'standalone',name:named});
+  await ask(other,'Создай контрагента');
+  assert.deepEqual((await ask(other,'УНП '+unp+', '+named)).counterpartyForm,expectedPair);
+  assert.deepEqual((await ask(other,'по УНП')).counterpartyForm,{mode:'standalone',name:'УНП '+unp});
+  assert.deepEqual(writes,[]);
   const empty=await ask(chat,'Создай контрагента');
   assert.deepEqual(empty.counterpartyForm,{mode:'standalone',name:''});
   assert.equal(empty.source,'model');assert(!empty.message.includes('уже добавил'));
